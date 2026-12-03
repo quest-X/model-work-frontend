@@ -2,11 +2,13 @@ import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
 import {AutoSaveService} from '../services/AutoSaveService';
 import {QueueItemStatus, QueueItemType} from '../store/queue/types';
+import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {seedDemoExamples} from './DemoExamples';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
 jest.mock('../services/AutoSaveService', () => ({AutoSaveService: {saveCurrentState: jest.fn()}}));
+jest.mock('../utils/LocalStorageManager', () => ({LocalStorageManager: {getLastSavedTime: jest.fn()}}));
 jest.mock('./DemoMode', () => ({isDemoMode: true}));
 
 const userItem = {
@@ -33,6 +35,7 @@ beforeEach(() => {
         ok: true,
         blob: async () => new Blob(['sample'], {type: 'image/webp'}),
     });
+    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReturnValueOnce(10).mockReturnValue(11);
 });
 
 it('appends examples after a restored user file without changing the active file', async () => {
@@ -71,4 +74,19 @@ it('keeps the queue and seed marker untouched when an image fails to load', asyn
 
     expect(state.queue.items).toEqual([userItem]);
     expect(localStorage.getItem('opensight:demo-examples:v1')).toBeNull();
+});
+
+it('retries the seed after an IndexedDB save fails', async () => {
+    setup(false);
+    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReset().mockReturnValue(10);
+
+    await seedDemoExamples();
+
+    expect(localStorage.getItem('opensight:demo-examples:v1')).toBeNull();
+    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReset()
+        .mockReturnValueOnce(10).mockReturnValue(11);
+    await seedDemoExamples();
+    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem('opensight:demo-examples:v1')).toBe('1');
 });

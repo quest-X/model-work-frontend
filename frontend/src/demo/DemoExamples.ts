@@ -3,6 +3,7 @@ import {QueueActions} from '../logic/actions/QueueActions';
 import {AutoSaveService} from '../services/AutoSaveService';
 import {addQueueItems} from '../store/queue/actionCreators';
 import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
+import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {isDemoMode} from './DemoMode';
 
 const seededKey = 'opensight:demo-examples:v1';
@@ -34,13 +35,23 @@ const loadExample = async (example: typeof examples[number]): Promise<QueueItem>
     };
 };
 
+const rememberSeedAfterSave = async (): Promise<void> => {
+    const previousSave = LocalStorageManager.getLastSavedTime();
+    await AutoSaveService.saveCurrentState(true);
+    // AutoSaveService keeps the previous snapshot when IndexedDB rejects a
+    // write. Only remember the one-time seed after a durable save advances.
+    if (LocalStorageManager.getLastSavedTime() > previousSave) {
+        localStorage.setItem(seededKey, '1');
+    }
+};
+
 export const seedDemoExamples = async (): Promise<void> => {
     if (!isDemoMode || localStorage.getItem(seededKey) === '1') return;
 
     const existingIds = new Set(store.getState().queue.items.map(item => item.id));
     const missing = examples.filter(example => !existingIds.has(example.id));
     if (missing.length === 0) {
-        localStorage.setItem(seededKey, '1');
+        await rememberSeedAfterSave();
         return;
     }
 
@@ -56,6 +67,5 @@ export const seedDemoExamples = async (): Promise<void> => {
     if (shouldOpenFirst) {
         await QueueActions.switchToQueueItem(fresh[0], []);
     }
-    await AutoSaveService.saveCurrentState(true);
-    localStorage.setItem(seededKey, '1');
+    await rememberSeedAfterSave();
 };
