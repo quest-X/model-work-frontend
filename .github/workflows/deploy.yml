@@ -17,16 +17,25 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: community/frontend
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the community frontend snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: e0f38232f356e41f52f09c78c13edbf9ddfd7cdd # community-pages
+          path: community
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 22
           cache: npm
+          cache-dependency-path: community/frontend/package-lock.json
 
       - run: npm ci
 
@@ -34,11 +43,21 @@ jobs:
         env:
           VITE_OPENSIGHT_DEMO: '1'
 
+      - name: Include corresponding source and licenses
+        run: |
+          revision=$(git rev-parse HEAD)
+          printf 'OpenSight community edition frontend\nCorresponding source: https://github.com/%s/tree/%s\n' \
+            "$GITHUB_REPOSITORY" "$revision" > dist/SOURCE.txt
+          printf 'Licenses: /LICENSE-AGPL-3.0, /LICENSE-GPL-3.0, /NOTICE\n' >> dist/SOURCE.txt
+          cp ../LICENSE dist/LICENSE-AGPL-3.0
+          cp LICENSE dist/LICENSE-GPL-3.0
+          cp ../NOTICE dist/NOTICE
+
       - uses: actions/configure-pages@v4
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: community/frontend/dist
 
       - id: deployment
         uses: actions/deploy-pages@v4
