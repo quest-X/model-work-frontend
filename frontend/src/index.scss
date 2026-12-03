@@ -1,3 +1,5 @@
+@use './settings/Settings' as settings;
+
 body {
   height: 100vh;
   width: 100vw;
@@ -37,8 +39,8 @@ code {
 
 .DemoBanner {
   position: fixed;
-  z-index: 100000;
-  right: 14px;
+  z-index: 900;
+  right: settings.$sideNavigationBarCompanionWidth + 14px;
   bottom: 12px;
   border: 1px solid rgba(92, 201, 128, 0.35);
   border-radius: 999px;
