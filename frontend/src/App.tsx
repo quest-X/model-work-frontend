@@ -14,6 +14,8 @@ import { AutoSaveService } from './services/AutoSaveService';
 import { ProjectRestoreService } from './services/ProjectRestoreService';
 import {IndexedDBManager, RecoveryStorageReadError} from './utils/IndexedDBManager';
 import {RestorePrompt, StoredDataInfo} from './views/Common/RestorePrompt';
+import {isDemoMode} from './demo/DemoMode';
+import {seedDemoExamples} from './demo/DemoExamples';
 
 interface IProps {
     projectType: ProjectType;
@@ -103,6 +105,14 @@ export const App: React.FC<IProps> = (
         initializationStarted.current = true;
         initializeApp();
     }, []);
+
+    const examplesStarted = useRef(false);
+    useEffect(() => {
+        if (!isDemoMode || isRestoring || showRestorePrompt || storageUnavailable ||
+            storedDataInfo?.hasProject || examplesStarted.current) return;
+        examplesStarted.current = true;
+        void seedDemoExamples().catch(error => console.warn('演示素材加载失败:', error));
+    }, [isRestoring, showRestorePrompt, storageUnavailable, storedDataInfo?.hasProject]);
 
     const handleRestoreConfirm = async () => {
         setRestoreError(null);
