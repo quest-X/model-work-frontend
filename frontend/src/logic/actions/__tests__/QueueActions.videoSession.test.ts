@@ -19,6 +19,12 @@ import {ImageRepository} from '../../imageRepository/ImageRepository';
 import {TaskTracker} from '../../../services/TaskTracker';
 import {ImageDataUtil} from '../../../utils/ImageDataUtil';
 
+jest.mock('../../../demo/DemoMode', () => ({
+    ...jest.requireActual('../../../demo/DemoMode'),
+    isDemoMode: false,
+}));
+const mockDemo = jest.requireMock<{isDemoMode: boolean}>('../../../demo/DemoMode');
+
 jest.mock('../../../index', () => ({
     store: {
         dispatch: jest.fn(),
@@ -444,6 +450,25 @@ describe('QueueActions video session ownership', () => {
                 },
             },
         });
+    });
+
+    it('switches to a local demo video without checking or reopening its old session', async () => {
+        mockDemo.isDemoMode = true;
+        try {
+            const item = makeQueueItem({videoSessionId: 'old-session'});
+            useState(item, {isVideoMode: false, activeVideo: null, videos: [], activeVideoIndex: -1});
+
+            await QueueActions.switchToQueueItem(item, []);
+
+            expect(global.fetch).not.toHaveBeenCalled();
+            expect(FrameExtractorService.openSession).not.toHaveBeenCalled();
+            const videoData = dispatched(Action.ADD_VIDEO_DATA)[0].payload.videoData;
+            expect(videoData.fileData).toBe(item.file);
+            expect(videoData.sessionId).toBeUndefined();
+            expect(EditorModel.videoSessionId).toBe('');
+        } finally {
+            mockDemo.isDemoMode = false;
+        }
     });
 
     it('validates and replaces a stale persisted runtime lease before committing', async () => {

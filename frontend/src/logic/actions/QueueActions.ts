@@ -20,6 +20,7 @@ import { LanguageConfig } from '../../data/LanguageConfig';
 import { FrameExtractorService } from '../../services/FrameExtractorService';
 import { getEngineBaseUrl } from '../../utils/DefaultBackendUrl';
 import {updateProjectData} from '../../store/general/actionCreators';
+import {isDemoMode} from '../../demo/DemoMode';
 
 type VideoRuntime = {
     sessionId?: string;
@@ -124,6 +125,7 @@ export class QueueActions {
         targetItem: QueueItem,
         videoState: VideoState,
     ): Promise<ResolvedVideoSession> {
+        if (isDemoMode) return {stale: true};
         const sessionId = QueueActions.resolveVideoSession(targetItem, videoState);
         if (!sessionId) return {stale: false};
         const usable = await QueueActions.validateVideoSession(sessionId);
@@ -132,7 +134,7 @@ export class QueueActions {
 
     private static shouldReopenVideo(targetItem: QueueItem, staleSession: boolean): boolean {
         const needsRuntime = !targetItem.extractedFrames || staleSession;
-        return needsRuntime && Boolean(targetItem.file?.size);
+        return !isDemoMode && needsRuntime && Boolean(targetItem.file?.size);
     }
 
     private static createVideoData(

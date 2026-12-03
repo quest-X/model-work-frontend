@@ -12,6 +12,8 @@ import { addQueueItems as addQueueItemsAction } from '../../../store/queue/actio
 import { QueueActions } from '../../../logic/actions/QueueActions';
 import { v4 as uuidv4 } from 'uuid';
 import { sortBy } from 'lodash';
+import {isDemoMode} from '../../../demo/DemoMode';
+import {createDemoVideoQueueItem, isVideoImportFile} from '../../EditorView/EditorContainer/EditorFileImport';
 
 interface IProps {
     addQueueItems: typeof addQueueItemsAction;
@@ -88,7 +90,7 @@ const LoadMoreMediaPopup: React.FC<IProps> = ({ addQueueItems, imagesData, langu
         if (acceptedFiles.length > 0) {
             const sortedFiles = sortBy(acceptedFiles, (item: File) => item.name);
             const imageFiles = sortedFiles.filter(file => file.type.startsWith('image/'));
-            const videoFiles = sortedFiles.filter(file => file.type.startsWith('video/'));
+            const videoFiles = sortedFiles.filter(isVideoImportFile);
 
             // 图像文件直接添加到当前项目
             if (imageFiles.length > 0) {
@@ -118,6 +120,11 @@ const LoadMoreMediaPopup: React.FC<IProps> = ({ addQueueItems, imagesData, langu
             if (videoFiles.length > 0) {
                 const newQueueItems: QueueItem[] = [];
                 for (const videoFile of videoFiles) {
+                    if (isDemoMode) {
+                        const item = await createDemoVideoQueueItem(videoFile);
+                        if (item) newQueueItems.push(item);
+                        continue;
+                    }
                     const thumbnail = await generateThumbnail(videoFile);
                     const item: QueueItem = {
                         id: uuidv4(),

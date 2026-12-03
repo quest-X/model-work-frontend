@@ -20,6 +20,7 @@ import {TaskTracker} from './TaskTracker';
 import {TaskType} from '../store/tasks/types';
 import {store} from '../index';
 import {LanguageConfig} from '../data/LanguageConfig';
+import {isDemoMode} from '../demo/DemoMode';
 
 // ── ZIP-parse worker ──────────────────────────────────────────────────────
 // Vite picks up `new Worker(new URL(...), { type: 'module' })` and emits a
@@ -121,6 +122,7 @@ export class FrameExtractorService {
         targetFps: number = 0,
         onProgress?: ProgressCallback,
     ): Promise<FrameExtractionResult> {
+        if (isDemoMode) throw new Error('Server-side video sessions are unavailable in the online demo.');
 
         // P1 Task Manager 行：后端 session 不可由前端取消。
         const tmTexts = LanguageConfig[store.getState().general.language].taskManager;

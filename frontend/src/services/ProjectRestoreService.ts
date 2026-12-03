@@ -44,6 +44,7 @@ import {FrameExtractorService} from './FrameExtractorService';
 import {Action} from '../store/Actions';
 import {RestoreFlag, UndoStack} from '../logic/undo/UndoStack';
 import {TaskType} from '../store/tasks/types';
+import {isDemoMode} from '../demo/DemoMode';
 
 type StoredVideoRecoveryWithLease = StoredVideoRecoveryData & {
     /** Legacy/runtime fallback only. A fresh source or dataset session wins. */
@@ -546,7 +547,9 @@ export class ProjectRestoreService {
             // An incomplete pre-extracted cache is still recoverable from its source.
             if (mode === 'pre-extracted') mode = 'on-demand';
 
-            if (!sessionId && sourceFile && mode !== 'raw') {
+            if (isDemoMode && sourceFile) {
+                mode = 'raw';
+            } else if (!sessionId && sourceFile && mode !== 'raw') {
                 onProgress?.('正在重新打开本地视频...');
                 try {
                     const reopened = await FrameExtractorService.openSession(sourceFile);
@@ -568,7 +571,7 @@ export class ProjectRestoreService {
             }
 
             const previousLease = recovery?.sessionId || activeQueueItem?.videoSessionId;
-            if (!sessionId && !sourceFile && previousLease) {
+            if (!isDemoMode && !sessionId && !sourceFile && previousLease) {
                 onProgress?.('正在验证原视频会话...');
                 try {
                     await this.validateSession(previousLease, Math.min(
@@ -583,6 +586,7 @@ export class ProjectRestoreService {
             }
 
             if (!sessionId && !sourceFile) {
+                if (isDemoMode) throw new Error('视频源当前不可用，请重新选择原视频');
                 const reason = reconnectError instanceof Error ? `：${reconnectError.message}` : '';
                 throw new Error(`视频源当前不可用，请确认核心引擎在线后重试${reason}`);
             }

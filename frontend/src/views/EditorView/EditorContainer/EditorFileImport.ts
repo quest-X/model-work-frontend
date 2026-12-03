@@ -5,8 +5,46 @@ import {EditorModel} from '../../../staticModels/EditorModel';
 import {store} from '../../../index';
 import {submitNewNotification, deleteNotificationById} from '../../../store/notifications/actionCreators';
 import {NotificationUtil} from '../../../utils/NotificationUtil';
+import {isDemoMode} from '../../../demo/DemoMode';
+import {Language} from '../../../data/LanguageConfig';
+import {VideoThumbnailService} from '../../../services/VideoThumbnailService';
+import {FileUtil} from '../../../utils/FileUtil';
 
 export type VideoImportProgress = {phase: string; progress: number; fileName: string};
+
+export const isVideoImportFile = (file: File): boolean =>
+    file.type.startsWith('video/') ||
+    (isDemoMode && (!file.type || file.type === 'application/octet-stream') && /\.(mp4|mov|avi|webm)$/i.test(file.name));
+
+const createBrowserVideoItem = (file: File, thumbnail?: string): QueueItem => ({
+    id: uuidv4(),
+    name: file.name,
+    type: QueueItemType.VIDEO,
+    file,
+    status: QueueItemStatus.PENDING,
+    uploadedAt: Date.now(),
+    thumbnail,
+});
+
+export const createDemoVideoQueueItem = async (file: File): Promise<QueueItem | null> => {
+    const frame = await VideoThumbnailService.capture(file, 0, new AbortController().signal).catch(() => null);
+    if (!frame) {
+        const zh = store.getState().general.language === Language.CHINESE;
+        const error = NotificationUtil.createErrorNotification({
+            header: zh ? `无法打开视频: ${file.name}` : `Could not open video: ${file.name}`,
+            description: zh
+                ? '浏览器无法读取该视频。请检查文件是否完整，或尝试 H.264 编码的 MP4 或 MOV。'
+                : 'The browser could not read this video. Check the file or try an H.264 MP4 or MOV.',
+        });
+        store.dispatch(submitNewNotification(error));
+        setTimeout(() => store.dispatch(deleteNotificationById(error.id)), 8000);
+        return null;
+    }
+
+    const thumbnail = await FileUtil.loadImageBase64(new File([frame], 'thumbnail.jpg', {type: frame.type}))
+        .catch(() => undefined);
+    return createBrowserVideoItem(file, typeof thumbnail === 'string' ? thumbnail : undefined);
+};
 
 // A thumbnail is optional: unreadable images must still enter the queue.
 const generateImageThumbnail = (file: File): Promise<string | undefined> => new Promise((resolve) => {
@@ -121,7 +159,9 @@ const getFolderName = (path: string): string | null => {
 const createVideoQueueItem = async (
     videoFile: File,
     setVideoProcessing: (progress: VideoImportProgress | null) => void,
-): Promise<QueueItem> => {
+): Promise<QueueItem | null> => {
+    if (isDemoMode) return createDemoVideoQueueItem(videoFile);
+
     try {
         console.log(`[FFmpeg] 开始拆帧: ${videoFile.name}`);
         setVideoProcessing({ phase: '上传视频...', progress: 0, fileName: videoFile.name });
@@ -202,17 +242,7 @@ const createVideoQueueItem = async (
         const ttl = typeof detail === 'string' && detail.trim() ? 12000 : 5000;
         setTimeout(() => store.dispatch(deleteNotificationById(errorNotification.id)), ttl);
         // Fallback: raw_browser_mode (browser-native <video> element, no pre-extracted frames)
-        const thumbnail = await generateThumbnail(videoFile);
-        const item: QueueItem = {
-            id: uuidv4(),
-            name: videoFile.name,
-            type: QueueItemType.VIDEO,
-            file: videoFile,
-            status: QueueItemStatus.PENDING,
-            uploadedAt: Date.now(),
-            thumbnail
-        };
-        return item;
+        return createBrowserVideoItem(videoFile, await generateThumbnail(videoFile));
     }
 };
 
@@ -235,12 +265,13 @@ export const createDroppedMediaQueueItems = async (
     sortedFiles: File[],
     setVideoProcessing: (progress: VideoImportProgress | null) => void,
 ): Promise<QueueItem[]> => {
-    const videoFiles = sortedFiles.filter(file => file.type.startsWith('video/'));
+    const videoFiles = sortedFiles.filter(isVideoImportFile);
     const imageFiles = sortedFiles.filter(file => file.type.startsWith('image/'));
     const filesByFolder = groupDroppedImages(imageFiles);
     const newQueueItems: QueueItem[] = [];
     for (const videoFile of videoFiles) {
-        newQueueItems.push(await createVideoQueueItem(videoFile, setVideoProcessing));
+        const item = await createVideoQueueItem(videoFile, setVideoProcessing);
+        if (item) newQueueItems.push(item);
     }
     for (const [folderName, folderFiles] of filesByFolder.entries()) {
         if (folderFiles.length === 1) {

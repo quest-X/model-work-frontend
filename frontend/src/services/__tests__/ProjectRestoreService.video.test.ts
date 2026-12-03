@@ -11,6 +11,12 @@ import {LabelStatus} from '../../data/enums/LabelStatus';
 import {QueueItemStatus, QueueItemType} from '../../store/queue/types';
 import {ProjectType} from '../../data/enums/ProjectType';
 
+jest.mock('../../demo/DemoMode', () => ({
+    ...jest.requireActual('../../demo/DemoMode'),
+    isDemoMode: false,
+}));
+const mockDemo = jest.requireMock<{isDemoMode: boolean}>('../../demo/DemoMode');
+
 type RestoreAction = LabelsActionTypes | VideoActionTypes | QueueActionTypes;
 const mockDispatch = jest.fn<void, [RestoreAction]>();
 
@@ -196,6 +202,25 @@ describe('ProjectRestoreService video durability', () => {
         expect(videoAction.payload.videoData.fileData).toBe(source);
         expect(videoAction.payload.videoData.sessionId).toBeUndefined();
         expect(videoAction.payload.videoData.preExtractedFrames).toBeUndefined();
+    });
+
+    it('restores older demo video projects from the original file without uploading it', async () => {
+        mockDemo.isDemoMode = true;
+        try {
+            const source = new File(['video'], 'coil.mp4', {type: 'video/mp4'});
+            jest.spyOn(IndexedDBManager, 'loadProject').mockResolvedValue(videoProject(source));
+
+            await expect(ProjectRestoreService.restoreProject()).resolves.toBe(true);
+
+            expect(FrameExtractorService.openSession).not.toHaveBeenCalled();
+            const restored = dispatchedAction(Action.ADD_VIDEO_DATA).payload.videoData;
+            expect(restored.fileData).toBe(source);
+            expect(restored.sessionId).toBeUndefined();
+            const images = dispatchedAction(Action.UPDATE_IMAGES_DATA).payload.imageData;
+            expect(images[2].labelRects).toEqual([expect.objectContaining({id: 'rect-2'})]);
+        } finally {
+            mockDemo.isDemoMode = false;
+        }
     });
 
     it('reconciles the restored timeline to freshly probed video metadata', async () => {

@@ -3,12 +3,53 @@ import {FrameExtractorService} from '../../../../services/FrameExtractorService'
 import {QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
 import {EditorModel} from '../../../../staticModels/EditorModel';
 import {store} from '../../../../index';
+import {VideoThumbnailService} from '../../../../services/VideoThumbnailService';
+import {FileUtil} from '../../../../utils/FileUtil';
+
+jest.mock('../../../../demo/DemoMode', () => ({
+    ...jest.requireActual('../../../../demo/DemoMode'),
+    isDemoMode: false,
+}));
+const mockDemo = jest.requireMock<{isDemoMode: boolean}>('../../../../demo/DemoMode');
 
 jest.mock('../../../../services/FrameExtractorService', () => ({
     FrameExtractorService: {openSession: jest.fn(), fetchFrameRange: jest.fn()},
 }));
 
 const metadata = {fps: 25, duration: 4, totalFrames: 100, width: 1920, height: 1080};
+
+it('imports a local demo MOV without MIME or a server session and reports only the unreadable file', async () => {
+    mockDemo.isDemoMode = true;
+    jest.useFakeTimers();
+    jest.mocked(FrameExtractorService.openSession).mockClear();
+    const broken = new File(['invalid'], 'broken.mov', {type: 'video/quicktime'});
+    const valid = new File(['video'], 'local.MOV');
+    const capture = jest.spyOn(VideoThumbnailService, 'capture')
+        .mockRejectedValueOnce(new Error('decode failed'))
+        .mockResolvedValueOnce(new Blob(['frame'], {type: 'image/jpeg'}));
+    const encode = jest.spyOn(FileUtil, 'loadImageBase64').mockResolvedValue('data:image/jpeg;thumbnail');
+    const dispatch = jest.spyOn(store, 'dispatch');
+    try {
+        const progress = jest.fn();
+        const items = await createDroppedMediaQueueItems([broken, valid], progress);
+        expect(items).toEqual([expect.objectContaining({
+            file: valid, type: QueueItemType.VIDEO, thumbnail: 'data:image/jpeg;thumbnail',
+        })]);
+        expect(items[0].videoSessionId).toBeUndefined();
+        expect(capture).toHaveBeenLastCalledWith(valid, 0, expect.any(AbortSignal));
+        expect(FrameExtractorService.openSession).not.toHaveBeenCalled();
+        expect(progress).not.toHaveBeenCalled();
+        expect(dispatch).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(dispatch.mock.calls)).toContain('broken.mov');
+    } finally {
+        mockDemo.isDemoMode = false;
+        capture.mockRestore();
+        encode.mockRestore();
+        dispatch.mockRestore();
+        jest.clearAllTimers();
+        jest.useRealTimers();
+    }
+});
 
 it('keeps directory grouping and per-video session ownership during imports', async () => {
     const image = new File(['image'], 'a.jpg', {type: 'image/jpeg'});
