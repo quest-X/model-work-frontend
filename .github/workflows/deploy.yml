@@ -28,7 +28,7 @@ jobs:
       - name: Check out the community frontend snapshot
         uses: actions/checkout@v4
         with:
-          ref: 397a55e38f33dc12b8ed8498d1836d52f5c47ba2 # community-pages
+          ref: 4bed19d52261d1b1930a374ca9190f2b6291c7be # community-pages
           path: community
           persist-credentials: false
 
@@ -44,12 +44,16 @@ jobs:
         env:
           VITE_OPENSIGHT_DEMO: '1'
 
+      - name: Stage browser inference assets
+        run: bash scripts/stage-browser-yolo.sh dist
+
       - name: Include corresponding source and licenses
         run: |
           revision=$(git rev-parse HEAD)
           printf 'OpenSight community edition frontend\nCorresponding source: https://github.com/%s/tree/%s\n' \
             "$GITHUB_REPOSITORY" "$revision" > dist/SOURCE.txt
           printf 'Licenses: /LICENSE-AGPL-3.0, /LICENSE-GPL-3.0, /NOTICE\n' >> dist/SOURCE.txt
+          printf 'Browser inference sources and licenses: /models/NOTICE.txt\n' >> dist/SOURCE.txt
           cp ../LICENSE dist/LICENSE-AGPL-3.0
           cp LICENSE dist/LICENSE-GPL-3.0
           cp ../NOTICE dist/NOTICE
