@@ -28,7 +28,7 @@ jobs:
       - name: Check out the community frontend snapshot
         uses: actions/checkout@v4
         with:
-          ref: e71840243c829ca65211ea3ad0907e6736cded59 # community-pages
+          ref: c812c19cf36a6e8252f1c5663984390a6f2b2c8a # community-pages
           path: community
           persist-credentials: false
 
@@ -54,6 +54,7 @@ jobs:
             "$GITHUB_REPOSITORY" "$revision" > dist/SOURCE.txt
           printf 'Licenses: /LICENSE-AGPL-3.0, /LICENSE-GPL-3.0, /NOTICE\n' >> dist/SOURCE.txt
           printf 'Browser inference sources and licenses: /models/NOTICE.txt\n' >> dist/SOURCE.txt
+          printf 'Demo image sources and licenses: /demo/examples/SOURCES.md\n' >> dist/SOURCE.txt
           cp ../LICENSE dist/LICENSE-AGPL-3.0
           cp LICENSE dist/LICENSE-GPL-3.0
           cp ../NOTICE dist/NOTICE
