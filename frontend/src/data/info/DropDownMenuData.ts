@@ -2,6 +2,7 @@ import {updateActivePopupType} from '../../store/general/actionCreators';
 import {PopupWindowType} from '../enums/PopupWindowType';
 import {store} from '../../index';
 import {Language, LanguageConfig} from '../LanguageConfig';
+import {isDemoMode} from '../../demo/DemoMode';
 
 export type DropDownMenuNode = {
     name: string
@@ -62,6 +63,8 @@ export const getDropDownMenuData = (
             ]
         }
     ];
+
+    if (isDemoMode) return menu;
 
     if (hasCoreEngine) {
         menu[0].children.push({

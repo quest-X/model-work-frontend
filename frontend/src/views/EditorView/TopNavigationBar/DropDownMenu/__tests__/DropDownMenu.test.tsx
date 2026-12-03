@@ -5,6 +5,12 @@ import {Language} from '../../../../../data/LanguageConfig';
 import {store} from '../../../../../index';
 import DropDownMenu from '../DropDownMenu';
 
+jest.mock('../../../../../demo/DemoMode', () => ({
+    ...jest.requireActual('../../../../../demo/DemoMode'),
+    isDemoMode: false,
+}));
+const mockDemo = jest.requireMock<{isDemoMode: boolean}>('../../../../../demo/DemoMode');
+
 describe('DropDownMenu', () => {
     const actions = ['编辑标签', '上传文件', '导入标注', '导出标注'];
 
@@ -25,7 +31,7 @@ describe('DropDownMenu', () => {
     it.each([
         [Language.CHINESE, '推理系统', '透视'],
         [Language.ENGLISH, 'Inference System', 'Inspect'],
-    ])('opens available model tools from Actions in %s', (language, inference, inspector) => {
+    ])('opens available self-hosted model tools from Actions in %s', (language, inference, inspector) => {
         const {rerender} = render(<DropDownMenu language={language} hasCoreEngine/>);
 
         expect(screen.queryByText(inspector, {exact: true})).not.toBeInTheDocument();
@@ -36,5 +42,20 @@ describe('DropDownMenu', () => {
         expect(screen.queryByText(inference, {exact: true})).not.toBeInTheDocument();
         fireEvent.click(screen.getByText(inspector, {exact: true}));
         expect(store.getState().general.activePopupType).toBe(PopupWindowType.MODEL_INSPECTOR);
+    });
+
+    it.each([
+        [Language.CHINESE, '推理系统', '透视'],
+        [Language.ENGLISH, 'Inference System', 'Inspect'],
+    ])('shows only annotation actions in the online demo in %s', (language, inference, inspector) => {
+        mockDemo.isDemoMode = true;
+        try {
+            render(<DropDownMenu language={language} hasCoreEngine hasExtensionEngine/>);
+            expect(screen.getAllByRole('button')).toHaveLength(4);
+            expect(screen.queryByText(inference, {exact: true})).not.toBeInTheDocument();
+            expect(screen.queryByText(inspector, {exact: true})).not.toBeInTheDocument();
+        } finally {
+            mockDemo.isDemoMode = false;
+        }
     });
 });

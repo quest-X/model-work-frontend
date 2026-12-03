@@ -36,6 +36,7 @@ import { submitNewNotification, deleteNotificationById } from '../../../store/no
 import { getTimelineRange, FrameRange } from '../VideoTimeline/VideoTimeline';
 import { NotificationUtil } from '../../../utils/NotificationUtil';
 import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
+import { isDemoMode } from '../../../demo/DemoMode';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
 
@@ -380,7 +381,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 目标跟踪需要 memory-based SAM 家族（SAM 2 / SAM 3），只有它们有跨帧 memory attention
     // SAM 1 / MobileSAM / FastSAM / YOLO-seg 没有 tracking 能力，按钮保持 disabled
     const isTrackingModelLoaded = useMemo(
-        () => loadedModels.some(name => /^(sam2|sam3)/i.test(name)),
+        () => !isDemoMode && loadedModels.some(name => /^(sam2|sam3)/i.test(name)),
         [loadedModels]
     );
 
@@ -1426,7 +1427,7 @@ const mapStateToProps = (state: AppState) => ({
     imageDragMode: state.general.imageDragMode,
     smartAnnotationActive: state.general.smartAnnotationActive,
     samNegativeMode: state.general.samNegativeMode ?? false,
-    trackingMode: state.general.trackingMode ?? false,
+    trackingMode: !isDemoMode && (state.general.trackingMode ?? false),
     eraserMode: state.general.eraserMode ?? false,
     eraserFineMode: state.general.eraserFineMode ?? false,
     isFullImageInferenceInProgress: state.ai.isFullImageInferenceInProgress,
