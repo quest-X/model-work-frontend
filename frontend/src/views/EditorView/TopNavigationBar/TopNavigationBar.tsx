@@ -25,13 +25,10 @@ interface IProps {
     hasExtensionEngine: boolean;
 }
 
-type ServicesDropdown = 'core' | 'extension' | null;
-
 export const TopNavigationBar: React.FC<IProps> = (props) => {
     const currentTexts = LanguageConfig[props.language];
     const projectName = props.projectData.name;
     const [showActionsDropdown, setShowActionsDropdown] = useState(false);
-    const [activeServicesDropdown, setActiveServicesDropdown] = useState<ServicesDropdown>(null);
     const activeQueueItem = props.queueItems.find(item => item.id === props.activeQueueItemId);
 
     const onFocus = (event: React.FocusEvent<HTMLInputElement>) => {
@@ -63,30 +60,12 @@ export const TopNavigationBar: React.FC<IProps> = (props) => {
 
     const showKeyboardShortcuts = () => props.updateActivePopupTypeAction(PopupWindowType.KEYBOARD_SHORTCUTS);
 
-    const toggleServicesDropdown = (dropdown: Exclude<ServicesDropdown, null>) => {
-        setShowActionsDropdown(false);
-        setActiveServicesDropdown(activeDropdown => activeDropdown === dropdown ? null : dropdown);
-    };
-
-    const openLocalModelManager = () => {
-        setActiveServicesDropdown(null);
-        props.updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
-    };
-
-    const openModelInspector = () => {
-        setActiveServicesDropdown(null);
-        props.updateActivePopupTypeAction(PopupWindowType.MODEL_INSPECTOR);
-    };
-
     const toggleLanguage = () => {
         const newLanguage = props.language === Language.CHINESE ? Language.ENGLISH : Language.CHINESE;
         props.updateLanguageAction(newLanguage);
     };
 
-    const toggleActionsDropdown = () => {
-        setActiveServicesDropdown(null);
-        setShowActionsDropdown(!showActionsDropdown);
-    };
+    const toggleActionsDropdown = () => setShowActionsDropdown(visible => !visible);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -102,41 +81,6 @@ export const TopNavigationBar: React.FC<IProps> = (props) => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
     }, [showActionsDropdown]);
-
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            const target = event.target as Element;
-            if (!target.closest('.ServicesDropdownContainer')) {
-                setActiveServicesDropdown(null);
-            }
-        };
-        if (activeServicesDropdown) {
-            document.addEventListener('mousedown', handleClickOutside);
-        }
-        return () => {
-            document.removeEventListener('mousedown', handleClickOutside);
-        };
-    }, [activeServicesDropdown]);
-
-    const renderCoreServiceOptions = () => (
-        <button type='button'
-            className='DropDownMenuContentOption active'
-            onClick={openLocalModelManager}>
-            <div className='Marker'/>
-            <img src='ico/ai.png' alt='local-models'/>
-            {currentTexts.modelManagement.callModels}
-        </button>
-    );
-
-    const renderExtensionServiceOptions = () => (
-        <button type='button'
-            className='DropDownMenuContentOption active'
-            onClick={openModelInspector}>
-            <div className='Marker'/>
-            <img src='ico/eye.png' alt='model-inspector'/>
-            {currentTexts.modelManagement.modelInspector}
-        </button>
-    );
 
     return (
         <div className='TopNavigationBar'>
@@ -162,37 +106,10 @@ export const TopNavigationBar: React.FC<IProps> = (props) => {
                         />
                         {showActionsDropdown && <DropDownMenu
                             language={props.language}
-                            isVisible={true}
+                            hasCoreEngine={props.hasCoreEngine}
+                            hasExtensionEngine={props.hasExtensionEngine}
                         />}
                     </div>
-                    {props.hasCoreEngine && (
-                        <div className='ServicesDropdownContainer services-core'>
-                            <TextButton
-                                label={currentTexts.modelManagement.coreServices}
-                                onClick={() => toggleServicesDropdown('core')}
-                                externalClassName={'services-button'}
-                            />
-                            {activeServicesDropdown === 'core' && (
-                                <div className='DropDownMenuContent ServicesDropdown'>
-                                    {renderCoreServiceOptions()}
-                                </div>
-                            )}
-                        </div>
-                    )}
-                    {props.hasExtensionEngine && (
-                        <div className='ServicesDropdownContainer services-extension'>
-                            <TextButton
-                                label={currentTexts.modelManagement.extensionServices}
-                                onClick={() => toggleServicesDropdown('extension')}
-                                externalClassName={'services-button'}
-                            />
-                            {activeServicesDropdown === 'extension' && (
-                                <div className='DropDownMenuContent ServicesDropdown'>
-                                    {renderExtensionServiceOptions()}
-                                </div>
-                            )}
-                        </div>
-                    )}
                 </div>
                 <div className='ProjectNameContainer'>
                     <div className='ProjectName'>{currentTexts.projectName}</div>

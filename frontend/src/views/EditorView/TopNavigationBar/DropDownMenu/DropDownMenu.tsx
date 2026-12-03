@@ -8,24 +8,29 @@ interface IProps {
     language: Language;
     isVisible?: boolean;
     forceDisabled?: boolean;
+    hasCoreEngine?: boolean;
+    hasExtensionEngine?: boolean;
 }
 
 const DropDownMenu: React.FC<IProps> = ({
     language,
     isVisible = true,
     forceDisabled = false,
+    hasCoreEngine = false,
+    hasExtensionEngine = false,
 }) => {
     if (!isVisible) return null;
     const disabledTitle = language === Language.CHINESE ? '暂未开放' : 'Not available yet';
+    const options = getDropDownMenuData(language, {hasCoreEngine, hasExtensionEngine})[0].children;
 
     return(<div className='DropDownMenuWrapper'>
         <div className='DropDownMenuContent' style={{
             position: 'absolute',
             top: '100%',
             left: 0,
-            height: 40 * getDropDownMenuData(language)[0].children.length
+            height: 40 * options.length
         }}>
-            {getDropDownMenuData(language)[0].children.map((element, index) => {
+            {options.map((element, index) => {
                 const disabled = forceDisabled || element.disabled;
                 return <button
                     type='button'

@@ -14,10 +14,13 @@ export type DropDownMenuNode = {
     children?: DropDownMenuNode[]
 }
 
-export const getDropDownMenuData = (language: Language): DropDownMenuNode[] => {
+export const getDropDownMenuData = (
+    language: Language,
+    {hasCoreEngine = false, hasExtensionEngine = false} = {},
+): DropDownMenuNode[] => {
     const texts = LanguageConfig[language];
-    
-    return [
+
+    const menu: DropDownMenuNode[] = [
         {
             name: texts.actions.title,
             imageSrc: 'ico/actions.png',
@@ -58,8 +61,29 @@ export const getDropDownMenuData = (language: Language): DropDownMenuNode[] => {
                 },
             ]
         }
-        // Community 部分已移除
     ];
+
+    if (hasCoreEngine) {
+        menu[0].children.push({
+            name: texts.modelManagement.callModels,
+            imageSrc: 'ico/ai.png',
+            imageAlt: 'local-models',
+            disabled: false,
+            onClick: () => store.dispatch(updateActivePopupType(PopupWindowType.CALL_MODEL)),
+        });
+    }
+
+    if (hasExtensionEngine) {
+        menu[0].children.push({
+            name: texts.modelManagement.modelInspector,
+            imageSrc: 'ico/eye.png',
+            imageAlt: 'model-inspector',
+            disabled: false,
+            onClick: () => store.dispatch(updateActivePopupType(PopupWindowType.MODEL_INSPECTOR)),
+        });
+    }
+
+    return menu;
 };
 
 // 保持向后兼容性，默认使用英文
