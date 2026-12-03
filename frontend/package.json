@@ -13,6 +13,7 @@
     "@ffmpeg/util": "^0.12.2",
     "@mui/material": "^5.9.1",
     "@mui/system": "^5.9.1",
+    "@ultralytics/yolo": "0.0.63",
     "@xterm/addon-fit": "0.10.0",
     "@xterm/xterm": "5.5.0",
     "axios": "^1.1.3",

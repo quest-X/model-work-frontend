@@ -7,6 +7,8 @@ import {store} from '../index';
 import {AIModelsSelector} from '../store/selectors/AIModelsSelector';
 import {getDefaultCoreServiceUrl, getEngineBaseUrl} from '../utils/DefaultBackendUrl';
 import {FrameExtractorService} from '../services/FrameExtractorService';
+import {isDemoMode} from '../demo/DemoMode';
+import {BROWSER_DETECTION_MODEL, browserDetectionClassNames, predictInBrowser} from '../demo/BrowserObjectDetector';
 
 export interface InferenceParams {
     conf: number;
@@ -358,6 +360,17 @@ export class DetectionAPIDetector {
         return errorMessage;
     }
 
+    private static async predictLocally(blob: Blob): Promise<DetectionResult[]> {
+        const params = this.inferenceParams;
+        const results = await predictInBrowser(blob, {
+            conf: params.conf_enabled ? params.conf : DEFAULT_INFERENCE_PARAMS.conf,
+            iou: params.iou_enabled ? params.iou : DEFAULT_INFERENCE_PARAMS.iou,
+            max_det: params.max_det_enabled ? params.max_det : DEFAULT_INFERENCE_PARAMS.max_det,
+            classes: params.classes_enabled ? params.classes : '',
+        });
+        return this.filterAnnotationTargets(results);
+    }
+
     /**
      * 调用检测API接口
      * @param imageData 当前图片数据
@@ -381,6 +394,13 @@ export class DetectionAPIDetector {
             const formData = new FormData();
 
             await this.appendImageSource(formData, imageData);
+
+            if (isDemoMode) {
+                const file = formData.get('file');
+                if (!(file instanceof Blob)) throw new Error('No image file data available');
+                onSuccess?.(await this.predictLocally(file));
+                return;
+            }
 
             this.appendInferenceParams(formData);
 
@@ -491,10 +511,14 @@ export class DetectionAPIDetector {
         if (!sync.ok) throw new Error(sync.reason || 'Detection API is disabled');
         let status: {state?: string; model?: string; class_names?: unknown};
         try {
-            const response = await axios.get(this.config.url.replace(/\/detect$/, '/load-status'), {
-                params: {service: 'detection'}, timeout: 5000,
-            });
-            status = response.data;
+            if (isDemoMode) {
+                status = {state: 'ready', model: BROWSER_DETECTION_MODEL, class_names: await browserDetectionClassNames()};
+            } else {
+                const response = await axios.get(this.config.url.replace(/\/detect$/, '/load-status'), {
+                    params: {service: 'detection'}, timeout: 5000,
+                });
+                status = response.data;
+            }
         } catch {
             throw new Error('无法读取当前检测模型的类别表，已停止推理。请检查检测引擎后重试。');
         }
@@ -529,6 +553,7 @@ export class DetectionAPIDetector {
     }
 
     public static async predictFromBlob(blob: Blob, filename: string = 'frame.jpg'): Promise<DetectionResult[]> {
+        if (isDemoMode) return this.predictLocally(blob);
         const sync = this.syncFromActiveModel();
         if (!sync.ok) {
             throw new Error(sync.reason || 'Detection API is disabled');
@@ -564,6 +589,11 @@ export class DetectionAPIDetector {
         filenames?: string[]
     ): Promise<DetectionResult[][]> {
         if (blobs.length === 0) return [];
+        if (isDemoMode) {
+            const results: DetectionResult[][] = [];
+            for (const blob of blobs) results.push(await this.predictLocally(blob));
+            return results;
+        }
         const sync = this.syncFromActiveModel();
         if (!sync.ok) {
             throw new Error(sync.reason || 'Detection API is disabled');

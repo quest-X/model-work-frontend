@@ -13,7 +13,7 @@ export const demoEngines = (): AIModel[] => {
         name: 'OpenSight Platform Demo Core',
         url: `${origin}/core_service`,
         modelType: 'core',
-        description: '大鹅数据检测与分割演示引擎',
+        description: 'YOLO26n 浏览器目标检测与大鹅示例数据',
         createdAt,
         isActive: true,
     }, {

@@ -923,7 +923,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 )
             }
             {
-                getButtonWithTooltip(
+                !isDemoMode && getButtonWithTooltip(
                     'smart-annotation',
                     getSmartAnnotationTooltip(smartAnnotationActive, samNegativeMode, language, isSAMLoaded),
                     'ico/point.png',
@@ -1073,7 +1073,14 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const summaryChoices = [...new Map([...retainedInferenceChoices, ...selectedInferenceChoices].map(choice => [choice.id, choice])).values()];
 
-    const renderInferenceChoices = () => (
+    const renderInferenceChoices = () => isDemoMode ? (
+        <>
+            {modelDropdownEntries.filter(entry => entry.group === 'models' && entry.task === 'detect').map(renderModelRow)}
+            <div className='InferenceMenuStatus'>{language === 'zh'
+                ? '首次推理需下载模型，图像和视频在浏览器内处理。'
+                : 'The first run downloads the model. Images and video are processed in your browser.'}</div>
+        </>
+    ) : (
         <>
             <details open>
                 <summary>{language === 'zh' ? '已选模型' : 'Selected models'} ({selectedInferenceChoices.length})</summary>

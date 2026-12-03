@@ -84,16 +84,11 @@ const session = () => ({
   csrf_token: 'opensight-demo-csrf',
   expires_at: Math.floor(Date.now() / 1000) + 86400,
 });
-const model = (id, name, type, size) => ({
-  id, name, type, format: 'onnx', size_bytes: size,
-  modified_at: '2026-09-07T00:00:00Z', source: 'managed',
-  project: 'goose-demo', category: type, path: `/models/demo/${name}`,
-  relative_path: `demo/${name}`, callable: true,
-});
-const models = [
-  model('demo:goose-detect', 'goose-detector-demo.onnx', 'detection', 42900000),
-  model('demo:goose-segment', 'sam2-goose-demo.onnx', 'segmentation', 168000000),
-];
+const browserModel = {
+  id: 'demo:yolo26n', name: 'yolo26n.onnx', type: 'detection', format: 'onnx',
+  size_bytes: 9941957, source: 'managed', category: 'detection',
+  path: '/models/yolo26n.onnx', relative_path: 'yolo26n.onnx', callable: true,
+};
 const collection = granularity => ({
   name: `goose_demo_${granularity}`,
   display_name: `goose_raw · ${granularity === 'image' ? '整图' : '目标框'}`,
@@ -262,19 +257,18 @@ const handleDemoRequest = async request => {
 
   if (pathname === '/core_service/health') return json({
     status: 'ok', engine: {type: 'core', name: 'OpenSight Platform Demo Core', api_version: '1',
-      base_path: '/core_service', capabilities: ['detection', 'segmentation', 'datasets']},
-    model: models[0].name, model_asset_id: models[0].id, model_type: 'detection',
-    segmentation_model: models[1].name, segmentation_model_asset_id: models[1].id,
-    segmentation_model_type: 'segmentation', loaded_models: models.map(item => item.name),
-    model_tasks: {[models[0].name]: 'detect', [models[1].name]: 'segment'},
-    services: {detection: 'ready', segmentation: 'ready', datasets: 'ready'},
-    resources: {cpu_percent: 31, ram_used_gb: 11.4, ram_total_gb: 32, gpu_percent: 56},
+      base_path: '/core_service', capabilities: ['detection', 'datasets']},
+    model: browserModel.name, model_asset_id: browserModel.id, model_type: 'detection',
+    loaded_models: [browserModel.name], model_tasks: {[browserModel.name]: 'detect'},
+    services: {detection: 'ready', datasets: 'ready'},
   });
-  if (pathname === '/core_service/available-models') return json({models});
+  if (pathname === '/core_service/available-models') return json({models: [browserModel]});
   if (pathname === '/core_service/switch-model' && method === 'POST') {
     const body = await request.clone().json().catch(() => ({}));
-    const selected = models.find(item => item.id === body.model || item.name === body.model) || models[0];
-    return json({status: 'success', active: selected.name, model_asset_id: selected.id});
+    if (body.model !== browserModel.id && body.model !== browserModel.name) {
+      return json({detail: 'Model is unavailable in the online demo'}, 404);
+    }
+    return json({status: 'success', active: browserModel.name, model_asset_id: browserModel.id});
   }
   if (pathname === '/core_service/datasets') return json({datasets: [DEMO_DATASET]});
   if (pathname === `/core_service/datasets/${DEMO_DATASET.id}`) return json(DEMO_DATASET);
@@ -294,22 +288,6 @@ const handleDemoRequest = async request => {
     return index >= 0 && index < FRAMES.length ? fetch(assetUrl(index)) : json({detail: 'image not found'}, 404);
   }
   if (pathname === `/core_service/datasets/${DEMO_DATASET.id}/export`) return fetch('/demo/goose-workspace.zip');
-  if (pathname === '/core_service/detect' && method === 'POST') return json({
-    status: 'success', total: 1, results: [{info: {id: 0, name: 'bird', confidence: 0.97}, bbox: BOXES[0]}],
-  });
-  if (pathname === '/core_service/batch_detect' && method === 'POST') {
-    const form = await request.clone().formData().catch(() => new FormData());
-    const count = Math.max(1, form.getAll('images').length);
-    return json({status: 'success', results: Array.from({length: count}, (_, index) => [
-      {info: {id: 0, name: 'bird', confidence: 0.97}, bbox: BOXES[index % BOXES.length]},
-    ])});
-  }
-  if (pathname === '/core_service/segment' && method === 'POST') return json({
-    status: 'success', total: 1, results: [{info: {id: 0, name: 'bird', confidence: 0.96},
-      bbox: BOXES[0], mask: [[1147, 760], [1210, 690], [1390, 675], [1570, 790], [1655, 1080],
-        [1510, 1215], [1260, 1160], [1150, 980]]}],
-  });
-
   if (pathname === '/extension_service/health') return json({
     status: 'ok', engine: {type: 'extension', name: 'OpenSight Platform Demo Extension', api_version: '1',
       base_path: '/extension_service', capabilities: ['vector_db', 'compute_cluster']},
@@ -399,6 +377,16 @@ if (typeof module !== 'undefined') {
         body: JSON.stringify({username: 'admin', password: 'admin'}),
       }));
       assert.equal(login.status, 200);
+      const {models} = await (await handleDemoRequest(
+        new Request('http://demo/core_service/available-models'),
+      )).json();
+      assert.deepEqual(models.map(item => item.name), ['yolo26n.onnx']);
+      for (const path of ['detect', 'batch_detect', 'segment', 'load-model']) {
+        const response = await handleDemoRequest(
+          new Request(`http://demo/core_service/${path}`, {method: 'POST'}),
+        );
+        assert.equal(response.status, 403);
+      }
       const datasets = await (await handleDemoRequest(
         new Request('http://demo/core_service/datasets'),
       )).json();
