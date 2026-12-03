@@ -371,6 +371,20 @@ export class DetectionAPIDetector {
         return this.filterAnnotationTargets(results);
     }
 
+    private static async predictLocalImage(imageData: ImageData): Promise<DetectionResult[]> {
+        if (store.getState().video.isVideoMode) {
+            // Native playback keeps paused pixels in the video, not the frame placeholder.
+            const video = EditorModel.videoElement;
+            if (!video || video.readyState < 2 || video.seeking) {
+                throw new Error('Video not ready. Please wait for the current frame to load.');
+            }
+            const frame = await this.captureFrame(video, video.videoWidth, video.videoHeight, 'Failed to capture video frame');
+            return this.predictLocally(frame);
+        }
+        if (!imageData.fileData?.size) throw new Error('No image file data available');
+        return this.predictLocally(imageData.fileData);
+    }
+
     /**
      * 调用检测API接口
      * @param imageData 当前图片数据
@@ -390,17 +404,14 @@ export class DetectionAPIDetector {
         }
 
         try {
+            if (isDemoMode) {
+                onSuccess?.(await this.predictLocalImage(imageData));
+                return;
+            }
             // 准备form-data
             const formData = new FormData();
 
             await this.appendImageSource(formData, imageData);
-
-            if (isDemoMode) {
-                const file = formData.get('file');
-                if (!(file instanceof Blob)) throw new Error('No image file data available');
-                onSuccess?.(await this.predictLocally(file));
-                return;
-            }
 
             this.appendInferenceParams(formData);
 
