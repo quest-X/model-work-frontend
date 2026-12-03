@@ -39,9 +39,8 @@ ort_archive="$staging/ort.tgz"
 download https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz "$ort_archive"
 verify_npm_archive "$ort_archive" 'q0y+JrrtukXSzsBWEMccVfqX25LRmosXHF+CaRJmg8pZClzcV7svNc4rKY3jL02Vb7QmRMDs1SigqR4CXAfKYQ=='
 mkdir "$staging/ort"
-# These are the CPU and WebGPU files loaded by ort-web in @ultralytics/yolo 0.0.63.
-for file in ort.wasm.min.js ort.webgpu.min.js \
-    ort-wasm-simd-threaded.{mjs,wasm} ort-wasm-simd-threaded.jsep.{mjs,wasm}; do
+# Match the CPU runtime selected by BrowserObjectDetector.
+for file in ort.wasm.min.js ort-wasm-simd-threaded.{mjs,wasm}; do
     tar -xOf "$ort_archive" "package/dist/$file" > "$staging/ort/$file"
 done
 

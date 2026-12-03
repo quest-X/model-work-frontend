@@ -14,6 +14,7 @@ const loadDetector = (): Promise<YOLO> => {
             const model = await YOLO.load(`/models/${BROWSER_DETECTION_MODEL}`, {
                 wasmUrl,
                 ortBaseUrl: new URL('/models/ort/', window.location.origin),
+                device: 'cpu',
             });
             if (model.task !== 'detect' || Object.keys(model.names).length === 0) {
                 model.free();
