@@ -13,6 +13,7 @@ import {LabelActions} from '../../../logic/actions/LabelActions';
 import {EditorActions} from '../../../logic/actions/EditorActions';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {inferenceThumbnailCache} from '../../../utils/InferenceThumbnailCache';
+import {VideoThumbnailService} from '../../../services/VideoThumbnailService';
 
 type DisplayResult = SegmentationResult & {
     _labelRectId?: string;
@@ -70,42 +71,47 @@ function getThumbnailKey(imageId: string, result: DisplayResult): string {
     return `${imageId}:${linkedAnnotationId || `${className}:${geometryKey}`}`;
 }
 
-function getReadyFrameSource(): CanvasImageSource | null {
-    const frameImage = EditorModel.videoFrameImage;
-    if (frameImage && (frameImage.naturalWidth > 0 || frameImage.width > 0)) return frameImage;
+async function resolveVideoThumbnailFrame(
+    imageData: ImageData, isVideoFile: boolean, signal: AbortSignal
+): Promise<File | HTMLCanvasElement | null> {
+    const state = store.getState();
+    const frameIndex = state.labels.imagesData.findIndex(frame => frame.id === imageData.id);
+    if (frameIndex < 0) return null;
+    const video = state.video?.activeVideo;
+    const sessionId = video?.sessionId || EditorModel.videoSessionId;
+    try {
+        if (sessionId) {
+            return (await FrameExtractorService.fetchFrameRange(sessionId, frameIndex, 1))[0] || null;
+        }
+        const extracted = video?.preExtractedFrames?.[frameIndex] || EditorModel.videoFrameFiles[frameIndex];
+        if (extracted?.size) return extracted;
 
-    const videoCanvas = document.querySelector('.VideoCanvas') as HTMLCanvasElement | null;
-    if (videoCanvas && videoCanvas.width > 0 && videoCanvas.height > 0) return videoCanvas;
-
-    const video = EditorModel.videoElement || document.querySelector('video');
-    if (video && video.readyState >= 2 && video.videoWidth > 0) return video;
-    return null;
+        // The playback image may only carry geometry. Crop a decoded snapshot of the requested frame.
+        const original = isVideoFile ? imageData.fileData : video?.fileData;
+        if (!original?.size || !(video?.fps > 0)) return null;
+        return await VideoThumbnailService.captureFullFrame(original, frameIndex / video.fps, signal);
+    } catch {
+        return null;
+    }
 }
 
 async function resolveThumbnailSource(
     imageData: ImageData,
-    isCancelled: () => boolean
+    signal: AbortSignal
 ): Promise<CanvasImageSource | null> {
     let fileData = imageData.fileData;
     if (!fileData) return null;
 
     const isVideo = fileData.type?.startsWith('video/') ||
         /\.(mp4|webm|mov|avi|mkv)$/i.test(fileData.name || '');
-    const isOnDemandFrame = fileData instanceof File && fileData.size === 0;
-    if (isVideo || isOnDemandFrame) {
-        const state = store.getState();
-        const frameIndex = state.labels.imagesData.findIndex(frame => frame.id === imageData.id);
-        if (EditorModel.videoSessionId && frameIndex >= 0) {
-            try {
-                // Fetch the inferred frame without seeking the playing video.
-                fileData = (await FrameExtractorService.fetchFrameRange(EditorModel.videoSessionId, frameIndex, 1))[0];
-                if (!fileData || isCancelled()) return null;
-            } catch { return null; }
-        } else {
-            const activeId = state.labels.imagesData[state.labels.activeImageIndex]?.id;
-            return activeId === imageData.id ? getReadyFrameSource() : null;
-        }
+    const isFramePlaceholder = fileData instanceof File && fileData.size === 0;
+    if (isVideo || isFramePlaceholder) {
+        const frame = await resolveVideoThumbnailFrame(imageData, isVideo, signal);
+        if (!frame) return null;
+        if (frame instanceof HTMLCanvasElement) return frame;
+        fileData = frame;
     }
+    if (signal.aborted) return null;
 
     return new Promise<CanvasImageSource | null>((resolve) => {
         const image = new Image();
@@ -113,7 +119,7 @@ async function resolveThumbnailSource(
         let objectUrl: string | null = null;
         const finish = (source: CanvasImageSource | null) => {
             if (objectUrl) URL.revokeObjectURL(objectUrl);
-            resolve(isCancelled() ? null : source);
+            resolve(signal.aborted ? null : source);
         };
         image.onload = () => finish(image);
         image.onerror = () => finish(null);
@@ -448,7 +454,8 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
             return undefined;
         }
 
-        let cancelled = false;
+        const controller = new AbortController();
+        const {signal} = controller;
         const thumbnailJobs = displayResults.map(result => {
             const displayResult = result as DisplayResult;
             return {
@@ -471,8 +478,8 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
         }
 
         const generateMissingThumbnails = async () => {
-            const source = await resolveThumbnailSource(activeImageData, () => cancelled);
-            if (cancelled) return;
+            const source = await resolveThumbnailSource(activeImageData, signal);
+            if (signal.aborted) return;
             if (!source) {
                 const failures = Object.fromEntries(uncachedJobs.map(job => [job.key, true]));
                 setFailedThumbnailKeys(failures);
@@ -481,13 +488,13 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
 
             let cursor = 0;
             const worker = async (): Promise<void> => {
-                if (cancelled || cursor >= uncachedJobs.length) return;
+                if (signal.aborted || cursor >= uncachedJobs.length) return;
                 const job = uncachedJobs[cursor++];
                 const url = await inferenceThumbnailCache.getOrCreate(
                     job.key,
                     () => cropThumbnail(source, job.result)
                 );
-                if (cancelled) return;
+                if (signal.aborted) return;
                 if (url) {
                     setThumbnails(previous => ({...previous, [job.key]: url}));
                 } else {
@@ -500,9 +507,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
         };
 
         void generateMissingThumbnails();
-        return () => {
-            cancelled = true;
-        };
+        return () => controller.abort();
     }, [activeImageData, displayResults, imageId]);
 
     return (

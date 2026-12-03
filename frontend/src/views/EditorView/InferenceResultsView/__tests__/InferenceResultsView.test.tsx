@@ -1,5 +1,6 @@
 import {waitFor} from '@testing-library/react';
 import {FrameExtractorService} from '../../../../services/FrameExtractorService';
+import {VideoThumbnailService} from '../../../../services/VideoThumbnailService';
 import {EditorModel} from '../../../../staticModels/EditorModel';
 import React from 'react';
 import {fireEvent, render, screen} from '@testing-library/react';
@@ -11,6 +12,7 @@ import {SegmentationResult} from '../../../../store/ai/types';
 import {updateSegmentationResults} from '../../../../store/ai/actionCreators';
 import {updateActiveImageIndex, updateImageData, updateLabelNames} from '../../../../store/labels/actionCreators';
 import {updateLanguage} from '../../../../store/general/actionCreators';
+import {addVideoData, updateActiveVideoIndex, updateVideoMode} from '../../../../store/video/actionCreators';
 import {Language} from '../../../../data/LanguageConfig';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {LabelUtil} from '../../../../utils/LabelUtil';
@@ -169,4 +171,34 @@ it('builds a live preview from its inference frame without seeking the playing v
         EditorModel.videoElement = null;
         EditorModel.videoSessionId = '';
     }
+});
+
+it('crops native video results from the requested frame even when playback is on another frame', async () => {
+    const source = new File(['video'], 'video.mov', {type: 'video/quicktime'});
+    const first = {...image(), id: 'playback-frame', fileData: new File([], 'frame_000000.jpg')};
+    const second = {...image(), id: 'inferred-frame', fileData: new File([], 'frame_000001.jpg'),
+        labelRects: [{...LabelUtil.createLabelRect('person', {x: 210, y: 110, width: 60, height: 80}), isCreatedByAI: true}]};
+    testStore.dispatch(updateVideoMode(true));
+    testStore.dispatch(addVideoData({
+        id: 'native-video', fileData: source, loadStatus: true, duration: 1, fps: 30, totalFrames: 30,
+        videoSize: {width: 1920, height: 1080}, currentFrame: 0, currentTime: 0, isPlaying: true, frames: new Map(),
+    }));
+    testStore.dispatch(updateActiveVideoIndex(0));
+    testStore.dispatch(updateImageData([first, second]));
+    const frame = document.createElement('canvas');
+    const drawImage = jest.fn();
+    const capture = jest.spyOn(VideoThumbnailService, 'captureFullFrame').mockResolvedValue(frame);
+    jest.mocked(inferenceThumbnailCache.get).mockReturnValue(undefined);
+    jest.spyOn(inferenceThumbnailCache, 'getOrCreate').mockImplementation(async (_key, crop) =>
+        await crop() ? 'blob:native-crop' : null);
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D);
+    jest.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob(['crop'], {type: 'image/jpeg'})));
+
+    const {container, unmount} = render(<Provider store={testStore}><InferenceResultsView previewImageId={second.id}/></Provider>);
+    await waitFor(() => expect(container.querySelector('.ThumbnailImage')).toHaveAttribute('src', 'blob:native-crop'));
+    expect(capture).toHaveBeenCalledWith(source, 1 / 30, expect.any(AbortSignal));
+    expect(drawImage).toHaveBeenCalledWith(frame, 210, 110, 60, 80, 0, 0, 60, 60);
+    const [, , signal] = capture.mock.calls[0];
+    unmount();
+    expect(signal.aborted).toBe(true);
 });

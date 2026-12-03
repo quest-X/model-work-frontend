@@ -44,6 +44,17 @@ it('captures the requested frame at thumbnail size without seeking the editor vi
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:source');
 });
 
+it('provides a full-resolution canvas for cropping in detection coordinates', async () => {
+    const result = VideoThumbnailService.captureFullFrame(source, 2, new AbortController().signal);
+    await Promise.resolve();
+    videos[0].dispatchEvent(new Event('loadedmetadata'));
+
+    const frame = await result;
+    expect([frame.width, frame.height]).toEqual([3840, 2160]);
+    expect(drawImage).toHaveBeenCalledWith(videos[0], 0, 0, 3840, 2160);
+    expect(HTMLCanvasElement.prototype.toBlob).not.toHaveBeenCalled();
+});
+
 it('waits for decoding before drawing and supports frame zero', async () => {
     const result = VideoThumbnailService.capture(source, 0, new AbortController().signal);
     await Promise.resolve();

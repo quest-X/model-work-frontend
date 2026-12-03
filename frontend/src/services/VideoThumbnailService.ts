@@ -6,9 +6,26 @@ export class VideoThumbnailService {
     private static decoder: {file: File; video: HTMLVideoElement; url: string} | null = null;
 
     public static capture(file: File, time: number, signal: AbortSignal): Promise<Blob> {
-        // Sidebar requests share one decoder and never seek the editor's video.
+        return this.enqueue(file, time, signal, video => {
+            const size = getVideoThumbnailSize(video.videoWidth, video.videoHeight);
+            const canvas = this.drawFrame(video, size.width, size.height);
+            return new Promise<Blob>((resolve, reject) => canvas.toBlob(
+                blob => blob ? resolve(blob) : reject(new Error('Thumbnail encoding failed')),
+                'image/jpeg', 0.6
+            ));
+        });
+    }
+
+    public static captureFullFrame(file: File, time: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
+        return this.enqueue(file, time, signal, video => this.drawFrame(video, video.videoWidth, video.videoHeight));
+    }
+
+    private static enqueue<T>(
+        file: File, time: number, signal: AbortSignal, read: (video: HTMLVideoElement) => T | Promise<T>
+    ): Promise<T> {
+        // Share one decoder without seeking the editor's video.
         this.pending++;
-        const request = this.queue.then(() => this.captureFrame(file, time, signal));
+        const request = this.queue.then(() => this.captureFrame(file, time, signal, read));
         this.queue = request.then(() => undefined, () => undefined);
         return request.finally(() => {
             if (--this.pending === 0) this.releaseDecoder();
@@ -35,7 +52,19 @@ export class VideoThumbnailService {
         return this.decoder;
     }
 
-    private static captureFrame(file: File, time: number, signal: AbortSignal): Promise<Blob> {
+    private static drawFrame(video: HTMLVideoElement, width: number, height: number): HTMLCanvasElement {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Canvas unavailable');
+        context.drawImage(video, 0, 0, width, height);
+        return canvas;
+    }
+
+    private static captureFrame<T>(
+        file: File, time: number, signal: AbortSignal, read: (video: HTMLVideoElement) => T | Promise<T>
+    ): Promise<T> {
         if (signal.aborted) return Promise.reject(new DOMException('Cancelled', 'AbortError'));
         return new Promise((resolve, reject) => {
             const {video, url} = this.getDecoder(file);
@@ -43,14 +72,14 @@ export class VideoThumbnailService {
             let capturing = false;
             let targetTime: number | null = null;
             const cleanup: {timeout?: ReturnType<typeof setTimeout>; onAbort?: () => void} = {};
-            const finish = (error?: Error, blob?: Blob) => {
+            const finish = (error?: Error, result?: T) => {
                 if (finished) return;
                 finished = true;
                 clearTimeout(cleanup.timeout);
                 if (cleanup.onAbort) signal.removeEventListener('abort', cleanup.onAbort);
                 video.onloadedmetadata = video.onloadeddata = video.onseeked = video.onerror = null;
                 if (error) { this.releaseDecoder(); reject(error); }
-                else resolve(blob);
+                else resolve(result);
             };
             const draw = () => {
                 if (finished || capturing || targetTime === null || video.seeking || video.readyState < 2 ||
@@ -58,17 +87,7 @@ export class VideoThumbnailService {
                 capturing = true;
                 try {
                     if (!video.videoWidth || !video.videoHeight) throw new Error('Video frame unavailable');
-                    const size = getVideoThumbnailSize(video.videoWidth, video.videoHeight);
-                    const canvas = document.createElement('canvas');
-                    canvas.width = size.width;
-                    canvas.height = size.height;
-                    const context = canvas.getContext('2d');
-                    if (!context) throw new Error('Canvas unavailable');
-                    context.drawImage(video, 0, 0, size.width, size.height);
-                    canvas.toBlob(blob => {
-                        if (blob) finish(undefined, blob);
-                        else finish(new Error('Thumbnail encoding failed'));
-                    }, 'image/jpeg', 0.6);
+                    Promise.resolve(read(video)).then(result => finish(undefined, result), finish);
                 } catch (error) {
                     finish(error instanceof Error ? error : new Error(String(error)));
                 }
