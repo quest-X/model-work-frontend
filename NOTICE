@@ -1,0 +1,32 @@
+OpenSight
+Copyright (C) 2026 OpenSight contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>.
+
+## Third-party components
+
+- The frontend in `frontend/` is derived from make-sense
+  (https://github.com/SkalskiP/make-sense) by Piotr Skalski and is licensed
+  under GPL-3.0; see `frontend/LICENSE`. GPL-3.0 is compatible with AGPL-3.0,
+  and the combined work is distributed under AGPL-3.0.
+- The backend depends on Ultralytics YOLO (`ultralytics`), licensed under
+  AGPL-3.0.
+- MediaMTX is vendored under `frontend/src/vendor/mediamtx` and is MIT licensed;
+  see its LICENSE file.
+- PyTorch (BSD-3-Clause), OpenCV (Apache-2.0), Segment Anything (Apache-2.0)
+  and other Python/npm dependencies retain their own licenses; see the
+  respective package metadata.
+
+If you redistribute this project or make it available as a network service,
+you must comply with AGPL-3.0, including making the complete corresponding
+source code available to users.
