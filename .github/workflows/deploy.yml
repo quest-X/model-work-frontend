@@ -28,7 +28,7 @@ jobs:
       - name: Check out the community frontend snapshot
         uses: actions/checkout@v4
         with:
-          ref: 27fb0302eeb0fca075082684bb59056e61cb590b # community-pages
+          ref: d219f515f93c804b31cd94b94605c716c75319c9 # community-pages
           path: community
           persist-credentials: false
 
