@@ -259,9 +259,11 @@ const ResultImagePreview: React.FC<{
     return (
         <Dialog open={Boolean(result)} onClose={() => onClose()}
                 aria-label={zh ? '图片预览' : 'Image preview'} maxWidth="lg">
-                <DialogTitle>{zh ? '图片预览' : 'Image preview'}</DialogTitle>
+                <DialogTitle style={{paddingRight: 80, whiteSpace: 'nowrap'}}>
+                    {zh ? '图片预览' : 'Image preview'}
+                </DialogTitle>
                 <IconButton aria-label={zh ? '关闭' : 'Close'} onClick={onClose}
-                    style={{position: 'absolute', right: 12, top: 8}}>×</IconButton>
+                    style={{position: 'absolute', right: 12, top: 8, width: 40, height: 40}}>×</IconButton>
                 <DialogContent>
                     {previewUrl && <img src={previewUrl} alt={result?.info?.name || result?.class_name}
                         style={{display: 'block', maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain'}}/>}
