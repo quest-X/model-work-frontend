@@ -25,6 +25,10 @@ export class GeneralSelector {
         return store.getState().general.smartAnnotationActive;
     }
 
+    public static getCrossHairVisible(): boolean {
+        return store.getState().general.crossHairVisible;
+    }
+
     public static getSamNegativeMode(): boolean {
         return store.getState().general.samNegativeMode ?? false;
     }

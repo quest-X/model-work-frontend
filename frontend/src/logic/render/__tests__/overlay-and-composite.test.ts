@@ -91,9 +91,9 @@ it('preserves label filtering, smart-mode drawing and drag-only fine erasing', (
     expect(erase).toHaveBeenCalledTimes(2);
 });
 
-it('draws grouped Pose joints and skeleton on the main canvas without joining different people', () => {
+it('draws grouped Pose joints with their label colors and names without joining different people', () => {
     const point = (id: string, group: string, keypointIndex: number, x: number) => ({
-        id, labelId: null, isVisible: true, isCreatedByAI: true,
+        id, labelId: `joint-${keypointIndex}`, isVisible: true, isCreatedByAI: true,
         status: LabelStatus.ACCEPTED, suggestedLabel: '',
         point: {x, y: 20}, poseGroupId: group, keypointIndex,
     });
@@ -105,10 +105,15 @@ it('draws grouped Pose joints and skeleton on the main canvas without joining di
     jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
     jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(LabelsSelector, 'getLabelNameById').mockImplementation(id => ({
+        id, name: `name-${id}`, color: id === 'joint-5' ? '#ff0000' : '#00ff00',
+    }));
     jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
     jest.spyOn(RenderEngineUtil, 'transferPointFromImageToViewPortContent').mockImplementation(value => value);
     const line = jest.spyOn(DrawUtil, 'drawLine').mockImplementation(() => undefined);
     const circle = jest.spyOn(DrawUtil, 'drawCircleWithFill').mockImplementation(() => undefined);
+    const background = jest.spyOn(DrawUtil, 'drawRectWithFill').mockImplementation(() => undefined);
+    const text = jest.spyOn(DrawUtil, 'drawText').mockImplementation(() => undefined);
     const canvas = document.createElement('canvas');
 
     new AllLabelsRenderEngine(canvas).render(data);
@@ -116,6 +121,10 @@ it('draws grouped Pose joints and skeleton on the main canvas without joining di
     expect(line).toHaveBeenCalledTimes(2);
     expect(line).toHaveBeenCalledWith(canvas, {x: 10, y: 20}, {x: 20, y: 20}, '#00e691', 2);
     expect(circle).toHaveBeenCalledTimes(4);
+    expect(circle).toHaveBeenCalledWith(canvas, {x: 10, y: 20}, 3.5, '#ff0000');
+    expect(circle).toHaveBeenCalledWith(canvas, {x: 20, y: 20}, 3.5, '#00ff00');
+    expect(background).toHaveBeenCalledTimes(4);
+    expect(text).toHaveBeenCalledWith(canvas, 'name-joint-5', 10, expect.any(Object), '#ffffff', false, 'left');
 });
 
 

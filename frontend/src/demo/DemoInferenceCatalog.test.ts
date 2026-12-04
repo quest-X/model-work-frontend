@@ -1,8 +1,9 @@
 import samples from './UltralyticsSamples.json';
-import {demoInferenceModels, recommendedDemoModel} from './DemoInferenceCatalog';
+import {demoInferenceModels, formatDemoModelName, recommendedDemoModel} from './DemoInferenceCatalog';
 
 it('assigns a real task model to every bundled dataset', () => {
-    for (const sample of samples.filter(item => item.id !== 'demo-ultralytics-mnist160')) {
+    for (const sample of samples.filter(item =>
+        !['demo-ultralytics-mnist160', 'demo-semantics'].includes(item.id))) {
         const recommended = recommendedDemoModel(sample.id);
         expect(recommended).toBeDefined();
         expect(demoInferenceModels.some(model => model.name === recommended)).toBe(true);
@@ -18,5 +19,15 @@ it('assigns a real task model to every bundled dataset', () => {
 
 it('exposes each supported browser task in the catalog', () => {
     expect(new Set(demoInferenceModels.map(model => model.task))).toEqual(
-        new Set(['detect', 'segment', 'obb', 'pose', 'depth', 'classify', 'semantic', 'ocr']));
+        new Set(['detect', 'segment', 'obb', 'pose', 'depth', 'classify', 'ocr']));
+    expect(demoInferenceModels.some(model => model.name === 'yolo26n-sem.onnx')).toBe(false);
+    expect(recommendedDemoModel('demo-semantics')).toBeUndefined();
+    expect(demoInferenceModels.some(model => model.name === 'yolo26n-cls.onnx')).toBe(true);
+});
+
+it('formats model names with their task type', () => {
+    expect(formatDemoModelName(demoInferenceModels[0], true)).toBe('yolo26n(目标检测)');
+    expect(formatDemoModelName(demoInferenceModels[0], false)).toBe('yolo26n(Object Detection)');
+    expect(formatDemoModelName(demoInferenceModels.find(model => model.name === 'ppocrv5_mobile')!, true))
+        .toBe('PP-OCRv5 Mobile(文字识别)');
 });

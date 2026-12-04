@@ -18,7 +18,7 @@ import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 import {getQueueItemDisplayName} from '../../../../utils/QueueDisplayNameUtil';
 import {store} from '../../../../index';
 import {isDemoMode} from '../../../../demo/DemoMode';
-import {getDemoExampleName, getDemoExampleThumbnail, seedDemoExamples} from '../../../../demo/DemoExamples';
+import {demoHistoryExamples, getDemoExampleName, getDemoExampleThumbnail, openDemoExample, seedDemoExamples} from '../../../../demo/DemoExamples';
 import './QueueList.scss';
 
 // ============ QueueItemCard ============
@@ -30,6 +30,7 @@ interface CardProps {
     onSelect: (item: QueueItem) => void;
     onDelete?: (itemId: string) => void;
     nameOverride?: string;
+    statusOverride?: string;
 }
 
 const typeIconMap: Record<QueueItemType, string> = {
@@ -38,7 +39,7 @@ const typeIconMap: Record<QueueItemType, string> = {
     [QueueItemType.FOLDER]: '/ico/files.png',
 };
 
-const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete, nameOverride }: CardProps) {
+const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete, nameOverride, statusOverride }: CardProps) {
     const texts = LanguageConfig[language];
     const displayName = getQueueItemDisplayName(nameOverride ? {...item, name: nameOverride} : item, texts);
     const statusLabels: Record<QueueItemStatus, { className: string; label: string }> = {
@@ -78,7 +79,7 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
             <div className='card-info'>
                 <span className='card-name'>{displayName}</span>
                 <span className={classNames('card-status', statusInfo.className)}>
-                    {statusInfo.label}
+                    {statusOverride || statusInfo.label}
                 </span>
             </div>
 
@@ -116,6 +117,8 @@ const QueueList: React.FC<IProps> = ({
     const texts = LanguageConfig[language];
     const zh = language === Language.CHINESE;
     const [exampleStatus, setExampleStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+    const [exampleError, setExampleError] = useState<string | null>(null);
+    const [openingExampleId, setOpeningExampleId] = useState<string | null>(null);
 
     useEffect(() => {
         if (!isDemoMode) return undefined;
@@ -137,6 +140,21 @@ const QueueList: React.FC<IProps> = ({
             return true;
         });
     }, [items]);
+    const availableExamples = useMemo(() => isDemoMode
+        ? demoHistoryExamples.filter(sample => !visibleItems.some(item => item.id === sample.id)) : [], [visibleItems]);
+
+    const handleExampleSelect = async (sample: typeof demoHistoryExamples[number]) => {
+        if (openingExampleId) return;
+        setOpeningExampleId(sample.id);
+        setExampleError(null);
+        try {
+            await openDemoExample(sample);
+        } catch (cause) {
+            setExampleError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+            setOpeningExampleId(null);
+        }
+    };
 
     const onDrop = useCallback((files: File[]) => {
         if (files.length === 0) return;
@@ -181,13 +199,14 @@ const QueueList: React.FC<IProps> = ({
             {isDemoMode && exampleStatus === 'error' && <p className='queue-list-message' role='alert'>
                 {zh ? '示例数据暂时无法载入' : 'Demo examples could not load'}
             </p>}
+            {exampleError && <p className='queue-list-message' role='alert'>{exampleError}</p>}
             {isDragActive && (
                 <div className='queue-drop-overlay'>
                     <img src='/ico/box-opened.png' alt='drop' draggable={false} />
                     <p>{texts.queueEmptyHint}</p>
                 </div>
             )}
-            {!isLoadingExamples && !isDragActive && visibleItems.length === 0 ? (
+            {!isLoadingExamples && !isDragActive && visibleItems.length === 0 && availableExamples.length === 0 ? (
                 <div key='queue-empty' className='queue-list-empty'>
                     <img src='/ico/box-opened.png' alt='empty' draggable={false} />
                     <p>{texts.queueEmpty}</p>
@@ -211,6 +230,18 @@ const QueueList: React.FC<IProps> = ({
                             nameOverride={demoName}
                         />;
                     })}
+                    {availableExamples.map(sample => <QueueItemCard
+                        key={sample.id}
+                        item={{id: sample.id, name: sample.name,
+                            type: sample.kind === 'video' ? QueueItemType.VIDEO : QueueItemType.FOLDER,
+                            status: QueueItemStatus.PENDING, uploadedAt: 0,
+                            thumbnail: getDemoExampleThumbnail(sample.id)}}
+                        isActive={false}
+                        language={language}
+                        onSelect={() => void handleExampleSelect(sample)}
+                        nameOverride={getDemoExampleName(sample.id, zh)}
+                        statusOverride={zh ? '示例' : 'Example'}
+                    />)}
                 </div>
             ) : null}
         </div>

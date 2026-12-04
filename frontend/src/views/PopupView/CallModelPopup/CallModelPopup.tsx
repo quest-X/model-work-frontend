@@ -11,7 +11,7 @@ import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import {AIModel} from '../../../store/aimodels/types';
 import {getDefaultCoreServiceBase, resolveEngineBaseUrl} from '../../../utils/DefaultBackendUrl';
 import {isDemoMode} from '../../../demo/DemoMode';
-import {DEMO_MODEL_SELECTED, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {DEMO_MODEL_SELECTED, demoInferenceModels, formatDemoModelName} from '../../../demo/DemoInferenceCatalog';
 
 export interface YOLOModelFamily {
     id: string;
@@ -190,7 +190,7 @@ export const CallModelPopup: React.FC<IProps> = ({
                     <label className='OptionsItem' key={model.name}>
                         <input type='radio' name='demo-inference-model' checked={selectedId === model.name}
                             onChange={() => setSelectedId(model.name)}/>
-                        {model.displayName}
+                        {formatDemoModelName(model, zhTexts)}
                     </label>
                 )}
             </div>

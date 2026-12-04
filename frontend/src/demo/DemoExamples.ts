@@ -10,7 +10,7 @@ import {DEMO_MODEL_SELECTED, recommendedDemoModel} from './DemoInferenceCatalog'
 import samples from './UltralyticsSamples.json';
 
 const seededKey = 'opensight:ultralytics-examples:v1';
-export const demoHistoryExamples = samples.slice(1);
+export const demoHistoryExamples = samples.slice(1).filter(sample => sample.id !== 'demo-semantics');
 
 const localizedNames: Record<string, [string, string]> = {
     'demo-semantics': ['街景 · 语义分割', 'Street scene · Semantic segmentation'],

@@ -51,7 +51,7 @@ const EditorBottomNavigationBar: React.FC<IProps> = ({size, imageData, totalImag
     };
 
     const getImageCounter = () => {
-        return (activeImageIndex + 1) + " / " + totalImageCount;
+        return `(${activeImageIndex + 1}/${totalImageCount})`;
     };
 
     const getClassName = () => {
@@ -77,17 +77,19 @@ const EditorBottomNavigationBar: React.FC<IProps> = ({size, imageData, totalImag
             </div>
             
             <div className="CenterSection">
-                {size.width > minWidth ?
-                    <Tooltip
-                        title={imageData.fileData.name}
-                        placement="top"
-                        arrow
-                        enterDelay={500}
-                    >
-                        <div className="CurrentImageName"> {truncateFilename(imageData.fileData.name, 40)} </div>
-                    </Tooltip> :
-                    <div className="CurrentImageCount"> {getImageCounter()} </div>
-                }
+                <Tooltip
+                    title={`${imageData.fileData.name} ${getImageCounter()}`}
+                    placement="top"
+                    arrow
+                    enterDelay={500}
+                >
+                    <div className="CurrentImageName" aria-label={`${imageData.fileData.name} ${getImageCounter()}`}>
+                        <span className="CurrentImageFilename">
+                            {truncateFilename(imageData.fileData.name, size.width > minWidth ? 40 : 18)}
+                        </span>
+                        <span className="CurrentImagePosition">{getImageCounter()}</span>
+                    </div>
+                </Tooltip>
             </div>
 
             <div className="RightSection">

@@ -18,6 +18,7 @@ const initialState: GeneralState = {
     preventCustomCursor: false,
     imageDragMode: false,
     smartAnnotationActive: false,
+    crossHairVisible: true,
     samNegativeMode: false,
     trackingMode: false,
     trackingInProgress: false,
@@ -45,6 +46,9 @@ function reduceEditorTools(state: GeneralState, action: GeneralActionTypes): Gen
         }
         case Action.UPDATE_SMART_ANNOTATION_ACTIVE_STATUS: {
             return updateGeneralField(state, 'smartAnnotationActive', action.payload.smartAnnotationActive);
+        }
+        case Action.UPDATE_CROSS_HAIR_VISIBLE: {
+            return updateGeneralField(state, 'crossHairVisible', action.payload.crossHairVisible);
         }
         case Action.UPDATE_TRACKING_MODE_STATUS: {
             return updateGeneralField(state, 'trackingMode', action.payload.trackingMode);

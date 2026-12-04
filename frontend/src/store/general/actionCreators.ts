@@ -79,6 +79,13 @@ export function updateSmartAnnotationActiveStatus(smartAnnotationActive: boolean
     };
 }
 
+export function updateCrossHairVisible(crossHairVisible: boolean): GeneralActionTypes {
+    return {
+        type: Action.UPDATE_CROSS_HAIR_VISIBLE,
+        payload: {crossHairVisible},
+    };
+}
+
 export function updateSamNegativeMode(samNegativeMode: boolean): GeneralActionTypes {
     return {
         type: Action.UPDATE_SAM_NEGATIVE_MODE,

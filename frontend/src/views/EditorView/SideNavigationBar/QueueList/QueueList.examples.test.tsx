@@ -1,8 +1,8 @@
 import React from 'react';
 import {Provider} from 'react-redux';
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {store} from '../../../../index';
-import {seedDemoExamples} from '../../../../demo/DemoExamples';
+import {openDemoExample, seedDemoExamples} from '../../../../demo/DemoExamples';
 import {QueueActions} from '../../../../logic/actions/QueueActions';
 import {addQueueItems} from '../../../../store/queue/actionCreators';
 import {QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
@@ -12,6 +12,7 @@ jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../.
 jest.mock('../../../../demo/DemoExamples', () => ({
     ...jest.requireActual('../../../../demo/DemoExamples'),
     seedDemoExamples: jest.fn().mockResolvedValue(undefined),
+    openDemoExample: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../../../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
 
@@ -32,4 +33,7 @@ it('shows uploads and built-in examples together and keeps their display names a
     expect(screen.getByText('示例 · 猫')).toBeInTheDocument();
     fireEvent.click(screen.getByText('示例 · 鸭子视频'));
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(sample, []);
+    await act(async () => { fireEvent.click(screen.getByText('coco8')); });
+    await waitFor(() => expect(openDemoExample).toHaveBeenCalledWith(
+        expect.objectContaining({id: 'demo-ultralytics-coco8'})));
 });

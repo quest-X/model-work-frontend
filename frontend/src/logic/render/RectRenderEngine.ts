@@ -32,6 +32,7 @@ import {SmartAnnotationActions} from '../actions/SmartAnnotationActions';
 import {LabelActions} from '../actions/LabelActions';
 import {publishRectLabelOverlayPosition} from '../../utils/RectLabelOverlayPositionBus';
 import {VideoSelector} from '../../store/selectors/VideoSelector';
+import {PosePointRenderUtil} from './PosePointRenderUtil';
 
 export class RectRenderEngine extends BaseRenderEngine {
 
@@ -322,6 +323,10 @@ export class RectRenderEngine extends BaseRenderEngine {
                                        labelPoint.status === LabelStatus.ACCEPTED;
 
                     if (shouldShow) {
+                        if (labelPoint.poseGroupId && labelPoint.keypointIndex !== undefined) {
+                            PosePointRenderUtil.draw(this.canvas, labelPoint, data);
+                            return;
+                        }
                         const pointColor = BaseRenderEngine.resolveLabelLineColor(labelPoint.labelId);
                         const transformedPoint = RenderEngineUtil.transferPointFromImageToViewPortContent(labelPoint.point, data);
                         const standardizedPoint = RenderEngineUtil.setPointBetweenPixels(transformedPoint);

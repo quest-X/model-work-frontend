@@ -25,6 +25,7 @@ import {GeneralSelector} from '../../store/selectors/GeneralSelector';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {Settings} from '../../settings/Settings';
 import {LabelUtil} from '../../utils/LabelUtil';
+import {PosePointRenderUtil} from './PosePointRenderUtil';
 
 export class PointRenderEngine extends BaseRenderEngine {
 
@@ -131,9 +132,14 @@ export class PointRenderEngine extends BaseRenderEngine {
                     if (labelPoint.id === activeLabelId) {
                         if (this.isInProgress()) {
                             const pointSnapped: IPoint = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
-                            const pointBetweenPixels: IPoint = RenderEngineUtil.setPointBetweenPixels(pointSnapped);
-                            const anchorColor: string = BaseRenderEngine.resolveLabelAnchorColor(true);
-                            DrawUtil.drawCircleWithFill(this.canvas, pointBetweenPixels, Settings.RESIZE_HANDLE_DIMENSION_PX/2, anchorColor)
+                            if (labelPoint.poseGroupId && labelPoint.keypointIndex !== undefined) {
+                                const pointOnImage = RenderEngineUtil.transferPointFromViewPortContentToImage(pointSnapped, data);
+                                PosePointRenderUtil.draw(this.canvas, {...labelPoint, point: pointOnImage}, data);
+                            } else {
+                                const pointBetweenPixels: IPoint = RenderEngineUtil.setPointBetweenPixels(pointSnapped);
+                                const anchorColor: string = BaseRenderEngine.resolveLabelAnchorColor(true);
+                                DrawUtil.drawCircleWithFill(this.canvas, pointBetweenPixels, Settings.RESIZE_HANDLE_DIMENSION_PX/2, anchorColor)
+                            }
                         } else {
                             this.renderPoint(labelPoint, true, data);
                         }
@@ -147,6 +153,10 @@ export class PointRenderEngine extends BaseRenderEngine {
     }
 
     private renderPoint(labelPoint: LabelPoint, isActive: boolean, data: EditorData) {
+        if (labelPoint.poseGroupId && labelPoint.keypointIndex !== undefined) {
+            PosePointRenderUtil.draw(this.canvas, labelPoint, data);
+            return;
+        }
         const pointOnImage: IPoint = RenderEngineUtil.transferPointFromImageToViewPortContent(labelPoint.point, data);
         const pointBetweenPixels = RenderEngineUtil.setPointBetweenPixels(pointOnImage);
         const anchorColor: string = BaseRenderEngine.resolveLabelAnchorColor(isActive);

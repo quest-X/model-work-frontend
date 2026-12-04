@@ -7,7 +7,6 @@ export const BROWSER_DETECTION_MODEL = 'yolo26n.onnx';
 export const BROWSER_DETECTION_MODELS = ['yolo26n.onnx'] as const;
 export const BROWSER_TASK_MODELS = [
     {name: 'yolo26n-seg.onnx', task: 'segment' as const},
-    {name: 'yolo26n-sem.onnx', task: 'semantic' as const},
     {name: 'yolo26n-depth.onnx', task: 'depth' as const},
     {name: 'yolo26n-cls.onnx', task: 'classify' as const},
     {name: 'yolo26n-pose.onnx', task: 'pose' as const},

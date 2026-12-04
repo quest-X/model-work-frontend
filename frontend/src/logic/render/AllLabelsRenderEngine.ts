@@ -18,6 +18,7 @@ import {COCO_SKELETON_EDGES} from '../../data/Pose';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {DrawUtil} from '../../utils/DrawUtil';
 import {ImageData, LabelPoint} from '../../store/labels/types';
+import {PosePointRenderUtil} from './PosePointRenderUtil';
 
 /**
  * 全部标签渲染引擎
@@ -201,8 +202,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
                     RenderEngineUtil.transferPointFromImageToViewPortContent(second.point, data),
                     '#00e691', 2);
             });
-            points.forEach(point => DrawUtil.drawCircleWithFill(this.canvas,
-                RenderEngineUtil.transferPointFromImageToViewPortContent(point.point, data), 3.5, '#00e691'));
+            points.forEach(point => PosePointRenderUtil.draw(this.canvas, point, data));
         });
     }
 

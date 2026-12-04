@@ -36,7 +36,7 @@ it.each([
     store.dispatch(updateEraserMode(true));
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
     const pointTool = screen.getByAltText('smart-annotation');
 
@@ -44,7 +44,7 @@ it.each([
     try {
         fireEvent.click(pointTool);
         act(() => { jest.advanceTimersByTime(200); });
-        expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
+        expect(toolbarModel).toHaveAttribute('title', 'SAM ViT-B(实例分割)');
         expect(store.getState().general).toMatchObject({
             activePopupType: null, smartAnnotationActive: true, eraserMode: false, samNegativeMode: negative,
         });
@@ -64,17 +64,21 @@ it.each([
 
 it('offers selected and built-in model groups and switches YOLO and SAM', async () => {
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
-    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'ultralytics/yolo26n'));
-    fireEvent.click(screen.getByTitle('ultralytics/yolo26n'));
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'yolo26n(目标检测)'));
+    fireEvent.click(screen.getByTitle('yolo26n(目标检测)'));
     expect(screen.getByText(/已选模型/)).toBeInTheDocument();
     expect(screen.getByText(/内置模型/)).toBeInTheDocument();
     expect(screen.getByText('Ultralytics')).toBeInTheDocument();
     expect(screen.getByText('Meta')).toBeInTheDocument();
     expect(screen.getByText('Baidu')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})).toHaveLength(2);
+    expect(screen.getByRole('checkbox', {name: 'yolo26n-depth(深度估计)'})).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', {name: 'yolo26n-cls(图像分类)'})).toBeInTheDocument();
+    expect(screen.queryByText(/yolo26n-sem/)).not.toBeInTheDocument();
     expect(screen.queryByText(/外部模型/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-pose'}));
-    fireEvent.click(screen.getByRole('checkbox', {name: 'Meta/SAM ViT-B'}));
-    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-pose(姿态估计)'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'SAM ViT-B(实例分割)'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile(文字识别)'}));
     expect(screen.getByText(/已选模型 \(4\)/)).toBeInTheDocument();
     expect(getBrowserDetector()).toBe('yolo26n.onnx');
 
@@ -84,14 +88,14 @@ it('keeps checked models when the point tool selects SAM', async () => {
     store.dispatch(updateSmartAnnotationActiveStatus(false));
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
     const model = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(model).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(model).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(model);
-    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile(文字识别)'}));
     expect(screen.getByText('已选模型 (2)')).toBeInTheDocument();
     fireEvent.click(model);
     fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
     fireEvent.click(screen.getByAltText('smart-annotation'));
-    await waitFor(() => expect(model).toHaveAttribute('title', 'Meta/SAM ViT-B'));
+    await waitFor(() => expect(model).toHaveAttribute('title', 'SAM ViT-B(实例分割)'));
     fireEvent.click(model);
     expect(screen.getByText('已选模型 (3)')).toBeInTheDocument();
 });
@@ -104,21 +108,21 @@ it('selects the same browser models from the inference system popup', async () =
             aiModels={[]} activeAIModelId={null}/>
     </Provider>);
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'yolo26n(目标检测)'));
     expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
         'Ultralytics', 'Meta', 'Baidu',
     ]);
-    expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile'})).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(9);
+    expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile(文字识别)'})).toBeInTheDocument();
+    expect(screen.getAllByRole('radio')).toHaveLength(8);
 
-    fireEvent.click(screen.getByRole('radio', {name: 'Meta/SAM ViT-B'}));
+    fireEvent.click(screen.getByRole('radio', {name: 'SAM ViT-B(实例分割)'}));
     fireEvent.click(screen.getByText('进入'));
-    expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
+    expect(toolbarModel).toHaveAttribute('title', 'SAM ViT-B(实例分割)');
     expect(store.getState().general.smartAnnotationActive).toBe(true);
 
-    fireEvent.click(screen.getByRole('radio', {name: 'ultralytics/yolo26n'}));
+    fireEvent.click(screen.getByRole('radio', {name: 'yolo26n(目标检测)'}));
     fireEvent.click(screen.getByText('进入'));
-    expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n');
+    expect(toolbarModel).toHaveAttribute('title', 'yolo26n(目标检测)');
     expect(getBrowserDetector()).toBe('yolo26n.onnx');
     expect(store.getState().general.smartAnnotationActive).toBe(false);
     expect(updatePopup).not.toHaveBeenCalled();
@@ -130,11 +134,11 @@ it('runs the selected OCR model on the current media through the inference butto
     store.dispatch(updateActiveImageIndex(0));
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(toolbarModel);
-    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
-    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
-    expect(toolbarModel).toHaveAttribute('title', 'PP-OCRv5 Mobile');
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})[0]);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile(文字识别)'}));
+    expect(toolbarModel).toHaveAttribute('title', 'PP-OCRv5 Mobile(文字识别)');
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: '推理 x1'})); });
     expect(recognizeCurrentImage).toHaveBeenCalledWith(expect.objectContaining({fileData: expect.any(File)}), expect.any(AbortSignal));
@@ -153,10 +157,10 @@ it('sends browser inference results to the canvas instead of opening a dialog', 
         <EditorTopNavigationBar onBrowserTaskOutcome={onOutcome}/>
     </Provider>);
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(toolbarModel);
-    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
-    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-pose'}));
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})[0]);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-pose(姿态估计)'}));
     await act(async () => {fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));});
     expect(runBrowserTask).toHaveBeenCalledWith(image, 'yolo26n-pose.onnx');
     expect(onOutcome.mock.calls).toEqual([[image.id, null], [image.id, outcome]]);
@@ -171,25 +175,25 @@ it('runs selected task models and OCR in order', async () => {
     jest.mocked(recognizeCurrentImage).mockClear();
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
     const model = container.querySelector('[data-action="select-inference-model"]');
-    await waitFor(() => expect(model).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(model).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(model);
-    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
-    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-sem'}));
-    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-cls'}));
-    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})[0]);
+    expect(screen.queryByRole('checkbox', {name: 'yolo26n-sem(语义分割)'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-depth(深度估计)'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile(文字识别)'}));
     await act(async () => {fireEvent.click(screen.getByRole('button', {name: /推理/}));});
     expect(jest.mocked(runBrowserTask).mock.calls.map(call => call[1])).toEqual([
-        'yolo26n-sem.onnx', 'yolo26n-cls.onnx',
+        'yolo26n-depth.onnx',
     ]);
     expect(recognizeCurrentImage).toHaveBeenCalledTimes(1);
-    expect(jest.mocked(runBrowserTask).mock.invocationCallOrder[1]).toBeLessThan(
+    expect(jest.mocked(runBrowserTask).mock.invocationCallOrder[0]).toBeLessThan(
         jest.mocked(recognizeCurrentImage).mock.invocationCallOrder[0]);
 });
 
 it('opens the matching label view when switching between point, rectangle, polygon and all tools', async () => {
     store.dispatch(updateSmartAnnotationActiveStatus(false));
     const {container} = render(<Provider store={store}><EditorTopNavigationBar/></Provider>);
-    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
     jest.useFakeTimers();
     try {

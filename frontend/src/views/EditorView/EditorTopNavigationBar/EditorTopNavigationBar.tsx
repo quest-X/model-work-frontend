@@ -6,7 +6,7 @@ import classNames from 'classnames';
 import { AppState } from '../../../store';
 import { store } from '../../../index';
 import { connect } from 'react-redux';
-import { updateSmartAnnotationActiveStatus, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateEraserFineMode, updateTrackingModeStatus, updateSamNegativeMode } from '../../../store/general/actionCreators';
+import { updateSmartAnnotationActiveStatus, updateCrossHairVisible, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateEraserFineMode, updateTrackingModeStatus, updateSamNegativeMode } from '../../../store/general/actionCreators';
 import { PopupWindowType } from '../../../data/enums/PopupWindowType';
 import { CustomCursorStyle } from '../../../data/enums/CustomCursorStyle';
 import { ImageButton } from '../../Common/ImageButton/ImageButton';
@@ -41,7 +41,7 @@ import { isDemoMode } from '../../../demo/DemoMode';
 import {selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
 import {BROWSER_MODEL_STAGE_EVENT, BrowserModelStage} from '../../../demo/BrowserModelStage';
 import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
-import {DEMO_MODEL_SELECTED, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {DEMO_MODEL_SELECTED, demoInferenceModels, formatDemoModelName} from '../../../demo/DemoInferenceCatalog';
 import {runBrowserTask, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
@@ -121,6 +121,7 @@ interface IProps {
     activeContext: ContextType;
     updateImageDragModeStatusAction: (imageDragMode: boolean) => void;
     updateSmartAnnotationActiveStatusAction: (smartAnnotationActive: boolean) => void;
+    updateCrossHairVisibleAction: (crossHairVisible: boolean) => void;
     updateTrackingModeStatusAction: (trackingMode: boolean) => void;
     trackingMode: boolean;
     updateActivePopupTypeAction: (popupType: PopupWindowType) => void;
@@ -130,6 +131,7 @@ interface IProps {
     addInferenceHistory: (imageId: string, detectedCount: number, success?: boolean) => void;
     imageDragMode: boolean;
     smartAnnotationActive: boolean;
+    crossHairVisible: boolean;
     samNegativeMode: boolean;
     updateSamNegativeModeAction: (v: boolean) => void;
     eraserMode: boolean;
@@ -199,6 +201,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         onBrowserTaskOutcome,
         updateImageDragModeStatusAction,
         updateSmartAnnotationActiveStatusAction,
+        updateCrossHairVisibleAction,
         updateTrackingModeStatusAction,
         trackingMode,
         updateActivePopupTypeAction,
@@ -207,6 +210,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         toggleImageSegmentationLabelsVisibility,
         imageDragMode,
         smartAnnotationActive,
+        crossHairVisible,
         samNegativeMode,
         updateSamNegativeModeAction,
         eraserMode,
@@ -649,7 +653,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 模型下拉选项（useMemo 避免重复计算）
     const modelDropdownEntries = useMemo<ModelDropdownEntry[]>(() => {
         if (isDemoMode) return demoInferenceModels.map(model => ({
-            ...model, label: model.displayName,
+            ...model, displayName: formatDemoModelName(model, language === 'zh'),
+            label: formatDemoModelName(model, language === 'zh'),
             group: 'models' as const,
         }));
         const zh = language === 'zh';
@@ -1081,6 +1086,20 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     undefined,
                 )
             }
+            {getButtonWithTooltip(
+                'cross-hair',
+                language === 'zh'
+                    ? (crossHairVisible ? '关闭十字线辅助' : '打开十字线辅助')
+                    : (crossHairVisible ? 'Hide crosshair guide' : 'Show crosshair guide'),
+                'ico/cross-hair.png',
+                'cross-hair',
+                crossHairVisible,
+                undefined,
+                () => {
+                    updateCrossHairVisibleAction(!crossHairVisible);
+                    EditorActions.fullRender();
+                },
+            )}
             {
                 getButtonWithTooltip(
                     'tool-rect',
@@ -1162,16 +1181,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 data-selected={isChecked}
             >
                 <input type='checkbox' aria-label={e.displayName} checked={isChecked} onChange={() => toggleModel(e.name)}/>
-                {e.displayName}{isDemoMode && e.name.startsWith('yolo26') && <span className='InferenceMenuStatus'> · {{
-                    detect: language === 'zh' ? '目标检测' : 'Detection',
-                    segment: language === 'zh' ? '实例分割' : 'Instance segmentation',
-                    semantic: language === 'zh' ? '语义分割' : 'Semantic segmentation',
-                    depth: language === 'zh' ? '深度估计' : 'Depth',
-                    classify: language === 'zh' ? '图像分类' : 'Classification',
-                    pose: language === 'zh' ? '姿态估计' : 'Pose',
-                    obb: language === 'zh' ? '旋转框检测' : 'Oriented boxes',
-                    ocr: 'OCR',
-                }[e.task]}</span>}
+                {e.displayName}
             </label>
         );
     };
@@ -1599,6 +1609,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 const mapDispatchToProps = {
     updateImageDragModeStatusAction: updateImageDragModeStatus,
     updateSmartAnnotationActiveStatusAction: updateSmartAnnotationActiveStatus,
+    updateCrossHairVisibleAction: updateCrossHairVisible,
     updateTrackingModeStatusAction: updateTrackingModeStatus,
     updateActivePopupTypeAction: updateActivePopupType,
     updateFullImageInferenceStatus: updateFullImageInferenceStatusAction,
@@ -1615,6 +1626,7 @@ const mapStateToProps = (state: AppState) => ({
     activeContext: state.general.activeContext,
     imageDragMode: state.general.imageDragMode,
     smartAnnotationActive: state.general.smartAnnotationActive,
+    crossHairVisible: state.general.crossHairVisible,
     samNegativeMode: state.general.samNegativeMode ?? false,
     trackingMode: !isDemoMode && (state.general.trackingMode ?? false),
     eraserMode: state.general.eraserMode ?? false,

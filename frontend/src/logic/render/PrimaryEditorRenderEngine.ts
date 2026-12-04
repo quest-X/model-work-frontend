@@ -8,7 +8,6 @@ import {RenderEngineUtil} from '../../utils/RenderEngineUtil';
 import {RenderEngineSettings} from '../../settings/RenderEngineSettings';
 import {IPoint} from '../../interfaces/IPoint';
 import {GeneralSelector} from '../../store/selectors/GeneralSelector';
-import {ProjectType} from '../../data/enums/ProjectType';
 import {PopupWindowType} from '../../data/enums/PopupWindowType';
 import type {WindowExt} from '../../staticModels/PendingPromptModel';
 
@@ -113,20 +112,16 @@ export class PrimaryEditorRenderEngine extends BaseRenderEngine {
     }
 
     public shouldRenderCrossHair(data: EditorData): boolean {
-        // Crosshair renders whenever smart annotation mode is active — it doubles
-        // as the visual targeting reticle for SAM point/bbox prompts.
-        const isSmartAnnotationActive = GeneralSelector.getSmartAnnotationActiveStatus();
+        const crossHairVisible = GeneralSelector.getCrossHairVisible();
         const isImageInDragMode = GeneralSelector.getImageDragModeStatus();
-        const projectType: ProjectType = GeneralSelector.getProjectType();
         const activePopupType: PopupWindowType = GeneralSelector.getActivePopupType();
         const isMouseOverCanvas: boolean = RenderEngineUtil.isMouseOverCanvas(data);
         const isCustomCursorBlocked =  GeneralSelector.getPreventCustomCursorStatus();
 
         return [
             !!this.canvas,
-            isSmartAnnotationActive,
+            crossHairVisible,
             !isImageInDragMode,
-            projectType !== ProjectType.IMAGE_RECOGNITION,
             !activePopupType,
             isMouseOverCanvas,
             !isCustomCursorBlocked

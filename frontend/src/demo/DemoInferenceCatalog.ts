@@ -15,8 +15,20 @@ export const demoInferenceModels = [
     {name: BROWSER_OCR_MODEL, displayName: 'PP-OCRv5 Mobile', task: 'ocr' as const},
 ];
 
+const demoTaskNames = {
+    detect: ['目标检测', 'Object Detection'],
+    segment: ['实例分割', 'Instance Segmentation'],
+    depth: ['深度估计', 'Depth Estimation'],
+    classify: ['图像分类', 'Image Classification'],
+    pose: ['姿态估计', 'Pose Estimation'],
+    obb: ['旋转框检测', 'Oriented Box Detection'],
+    ocr: ['文字识别', 'Text Recognition'],
+} as const;
+
+export const formatDemoModelName = (model: typeof demoInferenceModels[number], zh: boolean): string =>
+    `${model.displayName.replace(/^(ultralytics|Meta)\//, '')}(${demoTaskNames[model.task][zh ? 0 : 1]})`;
+
 const recommendedByDataset: Record<string, string> = {
-    'demo-semantics': 'yolo26n-sem.onnx',
     'demo-depth': 'yolo26n-depth.onnx',
     'demo-classify': 'yolo26n-cls.onnx',
     'demo-sam-prompt': BROWSER_SAM_MODEL,

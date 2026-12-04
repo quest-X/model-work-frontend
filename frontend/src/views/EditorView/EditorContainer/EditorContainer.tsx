@@ -346,7 +346,7 @@ const EditorContainer: React.FC<IProps> = (
         return <>
             <VerticalEditorButton
                 label={currentTexts.images}
-                image={'/ico/camera.png'}
+                image={'/ico/makesense-images.png'}
                 imageAlt={'images'}
                 onClick={() => selectLeftPanel('images')}
                 isActive={leftTabStatus && leftPanel === 'images'}

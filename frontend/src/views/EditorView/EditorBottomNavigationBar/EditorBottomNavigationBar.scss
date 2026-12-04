@@ -51,26 +51,26 @@
   }
 
   .CurrentImageName {
-    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 12px;
     color: white;
     font-size: 14px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     text-align: center;
   }
 
-  .CurrentImageCount {
-    min-width: 80px;
-    padding: 0 20px;
-    color: white;
+  .CurrentImageFilename {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
-    display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    justify-content: center;
-    align-items: center;
-    align-content: center;
+  .CurrentImagePosition {
+    flex: none;
   }
 
   .LeftSection {
@@ -86,6 +86,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    max-width: calc(100% - 100px);
     pointer-events: none;
 
     > * {
