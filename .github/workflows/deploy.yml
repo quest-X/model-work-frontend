@@ -28,7 +28,7 @@ jobs:
       - name: Check out the community frontend snapshot
         uses: actions/checkout@v4
         with:
-          ref: 1081494361744606695314e20aaa191025ee72f3 # community-pages
+          ref: 91dc5442c1cd5f2ced36277faa113cc43df06c14 # community-pages
           path: community
           persist-credentials: false
 
@@ -39,6 +39,8 @@ jobs:
           cache-dependency-path: community/frontend/package-lock.json
 
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
       - run: npm run build
         env:
