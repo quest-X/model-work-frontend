@@ -343,19 +343,19 @@ export class ImagesList extends React.Component<IProps, IState> {
                 <div className='images-list-filters'>
                     <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter}
                         onChange={event => this.setState({sourceFilter: event.target.value as SourceFilter})}>
-                        <option value='all'>{zh ? '来源：全部' : 'Source: All'}</option>
+                        <option value='all'>{zh ? '所有来源' : 'Source: All'}</option>
                         <option value='manual'>{zh ? '人工标注' : 'Manual'}</option>
                         <option value='model'>{zh ? '模型标注' : 'Model'}</option>
                     </select>
                     <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter}
                         onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
-                        <option value='all'>{zh ? '状态：全部' : 'Status: All'}</option>
+                        <option value='all'>{zh ? '所有状态' : 'Status: All'}</option>
                         <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
                         <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
                     </select>
                     <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter}
                         onChange={event => this.setState({taskFilter: event.target.value as TaskFilter})}>
-                        <option value='all'>{zh ? '任务：全部' : 'Task: All'}</option>
+                        <option value='all'>{zh ? '所有任务' : 'Task: All'}</option>
                         <option value='detect'>{zh ? '目标检测' : 'Object detection'}</option>
                         <option value='segment'>{zh ? '目标分割' : 'Segmentation'}</option>
                         <option value='pose'>{zh ? '姿态估计' : 'Pose estimation'}</option>
@@ -378,7 +378,7 @@ export class ImagesList extends React.Component<IProps, IState> {
                 {this.props.imagesData.length > 0 && indices.length === 0 &&
                     <div className='images-list-no-match' role='status'>{zh ? '没有符合筛选条件的图像' : 'No matching images'}</div>}
                 {!!size && indices.length > 0 && <VirtualList
-                    size={{width: size.width, height: Math.max(0, size.height - 42)}}
+                    size={{width: size.width, height: Math.max(0, size.height - 29)}}
                     childSize={{width: 150, height: 150}}
                     childCount={indices.length}
                     childRender={this.renderImagePreview}

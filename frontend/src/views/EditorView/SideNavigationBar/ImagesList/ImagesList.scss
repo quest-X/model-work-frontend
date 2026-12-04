@@ -8,18 +8,28 @@
   .images-list-filters {
     display: flex;
     gap: 4px;
-    padding: 8px 5px;
-    height: 42px;
+    height: 29px;
+    padding: 3px 6px;
     box-sizing: border-box;
+    background: rgba(0, 0, 0, 0.08);
 
     select {
-      min-width: 0;
       flex: 1;
-      color: #ddd;
-      background: #292929;
-      border: 1px solid #555;
+      min-width: 0;
+      height: 23px;
+      padding: 0 3px;
+      color: rgba(255, 255, 255, 0.62);
+      background: rgba(0, 0, 0, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 3px;
-      font-size: 11px;
+      font: inherit;
+      font-size: 10px;
+      cursor: pointer;
+
+      &:focus-visible {
+        outline: 1px solid #009aff;
+        outline-offset: 1px;
+      }
     }
   }
 
