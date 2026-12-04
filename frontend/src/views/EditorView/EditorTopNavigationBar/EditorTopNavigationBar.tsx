@@ -215,6 +215,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         activeImageIndex,
         imagesData,
         updateActiveLabelType,
+        updateActiveLabelViewType,
     }: IProps) {
     const currentTexts = useMemo(() => LanguageConfig[language], [language]);
 
@@ -390,6 +391,13 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         [loadedModels]
     );
     const pointPromptActive = smartAnnotationActive && (!isDemoMode || activeModelName === BROWSER_SAM_MODEL);
+    const previousPointPromptActive = useRef(false);
+    useEffect(() => {
+        if (pointPromptActive !== previousPointPromptActive.current) {
+            updateActiveLabelViewType(pointPromptActive ? LabelType.POINT : LabelType.ALL);
+            previousPointPromptActive.current = pointPromptActive;
+        }
+    }, [pointPromptActive, updateActiveLabelViewType]);
     // 目标跟踪需要 memory-based SAM 家族（SAM 2 / SAM 3），只有它们有跨帧 memory attention
     // SAM 1 / MobileSAM / FastSAM / YOLO-seg 没有 tracking 能力，按钮保持 disabled
     const isTrackingModelLoaded = useMemo(

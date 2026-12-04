@@ -9,6 +9,7 @@ import {recognizeCurrentImage} from '../../../../logic/actions/BrowserOcrActions
 import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/actionCreators';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
+import {LabelType} from '../../../../data/enums/LabelType';
 import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
 
 jest.mock('../../../../logic/actions/BrowserOcrActions', () => ({recognizeCurrentImage: jest.fn().mockResolvedValue(1)}));
@@ -50,6 +51,7 @@ it.each([
         expect(store.getState().general).toMatchObject({
             activePopupType: null, smartAnnotationActive: true, eraserMode: false, samNegativeMode: negative,
         });
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
         expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).endsWith('/switch-model'))).toBe(true);
 
         fireEvent.click(pointTool);
@@ -57,6 +59,7 @@ it.each([
         expect(store.getState().general).toMatchObject({
             activePopupType: null, smartAnnotationActive: false, samNegativeMode: false,
         });
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
     } finally {
         jest.useRealTimers();
     }
@@ -77,6 +80,7 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     expect(screen.getByText(/已选模型 \(2\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Meta/SAM ViT-B'));
     expect(store.getState().general.smartAnnotationActive).toBe(true);
+    expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
     expect(store.getState().general.eraserMode).toBe(false);
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
 });
