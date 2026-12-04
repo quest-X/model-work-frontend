@@ -30,8 +30,8 @@ const rememberSeedAfterSave = async (): Promise<void> => {
     if (LocalStorageManager.getLastSavedTime() > previousSave) localStorage.setItem(seededKey, '1');
 };
 
-export const seedDemoExamples = async ({restoreToQueue = false} = {}): Promise<void> => {
-    if (!isDemoMode || (!restoreToQueue && localStorage.getItem(seededKey) === '1')) return;
+export const seedDemoExamples = async (): Promise<void> => {
+    if (!isDemoMode || localStorage.getItem(seededKey) === '1') return;
     const workspaceId = IndexedDBManager.getWorkspaceId();
     const old = store.getState().queue.items;
     const neededImages = !old.some(item => item.id === 'demo-image-collection');
@@ -48,13 +48,9 @@ export const seedDemoExamples = async ({restoreToQueue = false} = {}): Promise<v
             file, status: QueueItemStatus.PENDING, uploadedAt: Date.now(), thumbnail: '/demo/examples/ducks.png',
             extractionMetadata: {fps: 15, duration: 5, totalFrames: 75, width: 640, height: 480}});
     }
-    if (workspaceId !== IndexedDBManager.getWorkspaceId()) {
-        if (restoreToQueue) throw new Error('The active workspace changed');
-        return;
-    }
+    if (workspaceId !== IndexedDBManager.getWorkspaceId()) return;
     const current = store.getState();
     const additions = fresh.filter(item => !current.queue.items.some(existing => existing.id === item.id));
-    if (restoreToQueue && !additions.length) return;
     const shouldOpenFirst = current.queue.items.length === 0 && !current.queue.activeQueueItemId &&
         current.labels.imagesData.length === 0;
     if (additions.length) store.dispatch(addQueueItems([...current.queue.items, ...additions]));

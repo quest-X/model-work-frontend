@@ -48,7 +48,9 @@ it('appends examples after a restored user file without changing the active file
     expect(state.queue.items.map(item => item.id)).toEqual([
         'user-video', 'demo-image-collection', 'demo-video-ducks',
     ]);
-    expect(state.queue.items[1].files).toHaveLength(5);
+    expect(state.queue.items[1].files?.map(file => file.name)).toEqual([
+        'demo-goose.webp', 'demo-cat.webp', 'demo-dog.webp', 'demo-bus.webp', 'demo-cyclist.webp',
+    ]);
     expect(state.queue.items[2]).toEqual(expect.objectContaining({type: QueueItemType.VIDEO, file: expect.any(File)}));
     expect(state.queue.activeQueueItemId).toBe('user-video');
     expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
@@ -106,32 +108,11 @@ it('adds the new collection and video for existing v1 users without replacing ol
     expect(state.queue.activeQueueItemId).toBe('user-video');
 });
 
-it('restores the same five images and video in a workspace after initial seeding elsewhere', async () => {
-    const state = setup(true);
-    localStorage.setItem('opensight:demo-examples:v2', '1');
-
-    await seedDemoExamples();
-    expect(state.queue.items).toEqual([userItem]);
-
-    await seedDemoExamples({restoreToQueue: true});
-    expect(state.queue.items[0]).toBe(userItem);
-    expect(state.queue.items[1].files?.map(file => file.name)).toEqual([
-        'demo-goose.webp', 'demo-cat.webp', 'demo-dog.webp', 'demo-bus.webp', 'demo-cyclist.webp',
-    ]);
-    expect(state.queue.items[2].file?.name).toBe('demo-ducks.mp4');
-    expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
-
-    await seedDemoExamples({restoreToQueue: true});
-    expect(state.queue.items).toHaveLength(3);
-    expect(global.fetch).toHaveBeenCalledTimes(6);
-    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(1);
-});
-
 it('leaves the newly selected history workspace alone if it changes during loading', async () => {
     const state = setup(true);
     (IndexedDBManager.getWorkspaceId as jest.Mock).mockReturnValueOnce('previous-workspace');
 
-    await expect(seedDemoExamples({restoreToQueue: true})).rejects.toThrow('workspace changed');
+    await seedDemoExamples();
 
     expect(state.queue.items).toEqual([userItem]);
     expect(AutoSaveService.saveCurrentState).not.toHaveBeenCalled();

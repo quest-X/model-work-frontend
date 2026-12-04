@@ -35,8 +35,6 @@ import {TaskManagerButton} from '../TaskManager/TaskManagerButton';
 import {TaskManagerPanel} from '../TaskManager/TaskManagerPanel';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {PendingImportFiles} from '../../../utils/PendingImportFiles';
-import {seedDemoExamples} from '../../../demo/DemoExamples';
-import {isDemoMode} from '../../../demo/DemoMode';
 
 import {EditorViewportContent} from './EditorViewportContent';
 
@@ -84,8 +82,6 @@ const EditorContainer: React.FC<IProps> = (
     const [showInferenceResults, setShowInferenceResults] = useState<boolean>(false);
     const [showBatchStatistics, setShowBatchStatistics] = useState<boolean>(false);
     const [leftPanel, setLeftPanel] = useState<'images' | 'queue' | 'history'>('images');
-    const [loadingExamples, setLoadingExamples] = useState(false);
-    const [examplesFailed, setExamplesFailed] = useState(false);
     const previewImageId = useVideoInferenceFlow(activeVideo?.id, inferenceInProgress,
         () => { setLeftTabStatus(true); setLeftPanel('images'); setRightTabStatus(true);
             setShowBatchStatistics(false); setShowInferenceResults(true); },
@@ -307,23 +303,8 @@ const EditorContainer: React.FC<IProps> = (
         </>
     };
 
-    const loadExamples = async () => {
-        setLoadingExamples(true);
-        setExamplesFailed(false);
-        try {
-            await seedDemoExamples({restoreToQueue: true});
-            setLeftPanel(panel => panel === 'history' ? 'queue' : panel);
-        } catch (error) {
-            console.warn('Could not load demo examples:', error);
-            setExamplesFailed(true);
-        } finally {
-            setLoadingExamples(false);
-        }
-    };
-
     const leftSideBarRender = () => {
         if (leftPanel === 'images') return <ImagesList/>;
-        const zh = language === Language.CHINESE;
         return <div className='QueueHistoryPanel'>
             <div className='QueueHistoryPanel__header'>
                 <div className='QueueHistoryPanel__tabs' role='group'
@@ -338,16 +319,6 @@ const EditorContainer: React.FC<IProps> = (
                     </button>
                 </div>
             </div>
-            {isDemoMode && <div className='QueueHistoryPanel__examples'>
-                <button type='button' disabled={loadingExamples} onClick={() => void loadExamples()}>
-                    {loadingExamples
-                        ? (zh ? '正在载入示例…' : 'Loading examples…')
-                        : (zh ? '载入示例数据' : 'Load demo examples')}
-                </button>
-                {examplesFailed && <p role='alert'>
-                    {zh ? '示例载入失败，请重试' : 'Could not load the examples. Please try again.'}
-                </p>}
-            </div>}
             {leftPanel === 'queue' ? <QueueList/> :
                 <HistoryTasks language={language} embedded/>}
         </div>;
