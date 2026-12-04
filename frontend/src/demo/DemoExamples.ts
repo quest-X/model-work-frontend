@@ -47,8 +47,8 @@ const rememberSeedAfterSave = async (): Promise<void> => {
     if (LocalStorageManager.getLastSavedTime() > previousSave) localStorage.setItem(seededKey, '1');
 };
 
-export const seedDemoExamples = async ({fromExamplesTab = false} = {}): Promise<void> => {
-    if (!isDemoMode || (!fromExamplesTab && localStorage.getItem(seededKey) === '1')) return;
+export const seedDemoExamples = async ({forCurrentQueue = false} = {}): Promise<void> => {
+    if (!isDemoMode || (!forCurrentQueue && localStorage.getItem(seededKey) === '1')) return;
     const workspaceId = IndexedDBManager.getWorkspaceId();
     const old = store.getState().queue.items;
     const neededImages = !old.some(item => item.id === imageCollectionId);
@@ -68,10 +68,10 @@ export const seedDemoExamples = async ({fromExamplesTab = false} = {}): Promise<
     if (workspaceId !== IndexedDBManager.getWorkspaceId()) return;
     const current = store.getState();
     const additions = fresh.filter(item => !current.queue.items.some(existing => existing.id === item.id));
-    if (fromExamplesTab && !additions.length) return;
+    if (forCurrentQueue && !additions.length) return;
     const shouldOpenFirst = current.queue.items.length === 0 && !current.queue.activeQueueItemId &&
         current.labels.imagesData.length === 0;
     if (additions.length) store.dispatch(addQueueItems([...current.queue.items, ...additions]));
-    if (!fromExamplesTab && shouldOpenFirst && additions.length) await QueueActions.switchToQueueItem(additions[0], []);
+    if (!forCurrentQueue && shouldOpenFirst && additions.length) await QueueActions.switchToQueueItem(additions[0], []);
     await rememberSeedAfterSave();
 };

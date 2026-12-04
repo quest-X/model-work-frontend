@@ -16,6 +16,9 @@
     "forceConsistentCasingInFileNames": true,
     "module": "esnext",
     "moduleResolution": "node",
+    "paths": {
+      "@paddleocr/paddleocr-js": ["./node_modules/@paddleocr/paddleocr-js/dist/index.d.ts"]
+    },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "outDir": "dist",

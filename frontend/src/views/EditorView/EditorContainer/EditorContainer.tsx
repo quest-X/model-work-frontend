@@ -45,7 +45,7 @@ import {version as appVersion} from '../../../../package.json';
 import {appEdition} from '../../../utils/AppEdition';
 import {SidePanelOpenState, useAutoCollapseSidePanels} from './useAutoCollapseSidePanels';
 
-type LeftPanel = 'images' | 'queue' | 'examples' | 'history';
+type LeftPanel = 'images' | 'queue' | 'history';
 
 interface IProps {
     windowSize: ISize;
@@ -317,18 +317,13 @@ const EditorContainer: React.FC<IProps> = (
                         onClick={() => setLeftPanel('queue')}>
                         {isDemoMode ? (zh ? '当前队列' : 'Current queue') : currentTexts.queue}
                     </button>
-                    {isDemoMode && <button type='button' aria-pressed={leftPanel === 'examples'}
-                        onClick={() => setLeftPanel('examples')}>
-                        {zh ? '示例数据' : 'Demo examples'}
-                    </button>}
                     <button type='button' aria-pressed={leftPanel === 'history'}
                         onClick={() => setLeftPanel('history')}>
                         {zh ? '历史任务' : 'Task History'}
                     </button>
                 </div>
             </div>
-            {leftPanel === 'history' ? <HistoryTasks language={language} embedded/> :
-                <QueueList key={leftPanel} examplesOnly={leftPanel === 'examples'}/>}
+            {leftPanel === 'history' ? <HistoryTasks language={language} embedded/> : <QueueList/>}
         </div>;
     };
 

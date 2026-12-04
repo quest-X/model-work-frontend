@@ -48,6 +48,15 @@ for file in ort.wasm.min.js ort-wasm-simd-threaded.{mjs,wasm}; do
     tar -xOf "$ort_archive" "package/dist/$file" > "$staging/ort/$file"
 done
 
+ocr_model_base=https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0
+ocr_det=PP-OCRv5_mobile_det_onnx_infer.tar
+ocr_rec=PP-OCRv5_mobile_rec_onnx_infer.tar
+ocr_det_sha=781056046c9ed77a15c94681605db6a0f62317c2e9cce6931c71da2478d4bc30
+ocr_rec_sha=f7e792bc836f36e7ef895ad47c426d75b0b75b1650caa6d63fe9418441ffba8c
+download "$ocr_model_base/$ocr_det" "$staging/$ocr_det"
+download "$ocr_model_base/$ocr_rec" "$staging/$ocr_rec"
+printf '%s  %s\n' "$ocr_det_sha" "$staging/$ocr_det" "$ocr_rec_sha" "$staging/$ocr_rec" | shasum -a 256 -c
+
 cat > "$staging/NOTICE.txt" <<EOF
 OpenSight browser inference
 
@@ -80,6 +89,16 @@ License: Apache-2.0, https://github.com/facebookresearch/segment-anything/blob/m
 Transformers.js 3.8.1: https://github.com/huggingface/transformers.js (Apache-2.0, see Transformers-js-Apache-2.0.txt)
 SAM runtime: ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4 (MIT)
 d3-contour 4.0.2: https://github.com/d3/d3-contour (ISC, see d3-contour-ISC.txt)
+
+PaddleOCR.js 0.4.2 and PaddleOCR PP-OCRv5 Mobile models
+Source: https://github.com/PaddlePaddle/PaddleOCR/tree/main/paddleocr-js
+SDK: https://www.npmjs.com/package/@paddleocr/paddleocr-js/v/0.4.2
+License: Apache-2.0, https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE
+Detection: $ocr_model_base/$ocr_det (SHA-256 $ocr_det_sha)
+Recognition: $ocr_model_base/$ocr_rec (SHA-256 $ocr_rec_sha)
+OCR Worker runtime: ONNX Runtime Web 1.24.3 (MIT; see ONNX-Runtime-MIT.txt)
+OpenCV.js: https://github.com/opencv/opencv (Apache-2.0)
+Clipper: https://sourceforge.net/projects/polyclipping/ (Boost Software License 1.0)
 EOF
 
 cat > "$staging/ONNX-Runtime-MIT.txt" <<'EOF'
@@ -115,3 +134,9 @@ install -m 0644 "$staging/ort/"* "$output/models/ort/"
 mkdir -p "$output/models/sam-ort"
 # Transformers.js uses the JSEP build even when executing on the CPU.
 install -m 0644 node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.{mjs,wasm} "$output/models/sam-ort/"
+
+mkdir -p "$output/models/ocr" "$output/models/ocr-ort"
+install -m 0644 "$staging/$ocr_det" "$staging/$ocr_rec" "$output/models/ocr/"
+# Match the ONNX Runtime Web version embedded in the PaddleOCR worker.
+ocr_ort=node_modules/@paddleocr/paddleocr-js/node_modules/onnxruntime-web/dist
+install -m 0644 "$ocr_ort"/ort-wasm-simd-threaded.jsep.{mjs,wasm} "$output/models/ocr-ort/"

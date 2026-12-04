@@ -5,6 +5,9 @@ import {store} from '../../../../testUtils/storeStub';
 import EditorTopNavigationBar from '../EditorTopNavigationBar';
 import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
 import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
+import {PopupWindowType} from '../../../../data/enums/PopupWindowType';
+import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/actionCreators';
+import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
 import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
 
@@ -40,7 +43,7 @@ it.each([
             fireEvent.click(pointTool);
             fireEvent.doubleClick(pointTool);
         }
-        act(() => jest.advanceTimersByTime(200));
+        act(() => { jest.advanceTimersByTime(200); });
         expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
         expect(store.getState().general).toMatchObject({
             activePopupType: null, smartAnnotationActive: true, eraserMode: false, samNegativeMode: negative,
@@ -48,7 +51,7 @@ it.each([
         expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).endsWith('/switch-model'))).toBe(true);
 
         fireEvent.click(pointTool);
-        act(() => jest.advanceTimersByTime(200));
+        act(() => { jest.advanceTimersByTime(200); });
         expect(store.getState().general).toMatchObject({
             activePopupType: null, smartAnnotationActive: false, samNegativeMode: false,
         });
@@ -88,8 +91,8 @@ it('selects the same browser models from the inference system popup', async () =
     expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
         'Ultralytics 检测模型', 'Meta 分割模型', 'PaddleOCR 字符识别',
     ]);
-    expect(screen.getByText('需连接自托管推理引擎')).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(4);
+    expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile'})).toBeInTheDocument();
+    expect(screen.getAllByRole('radio')).toHaveLength(5);
 
     fireEvent.click(screen.getByRole('radio', {name: 'Meta/SAM ViT-B'}));
     fireEvent.click(screen.getByText('进入'));
@@ -103,4 +106,19 @@ it('selects the same browser models from the inference system popup', async () =
     expect(store.getState().general.smartAnnotationActive).toBe(false);
     expect(updatePopup).not.toHaveBeenCalled();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/load-model'))).toBe(true);
+});
+
+it('runs the selected OCR model on the current media through the inference button', async () => {
+    store.dispatch(updateImageData([ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'text.png'))]));
+    store.dispatch(updateActiveImageIndex(0));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(toolbarModel);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    expect(toolbarModel).toHaveAttribute('title', 'PP-OCRv5 Mobile');
+    expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));
+    expect(store.getState().general.activePopupType).toBe(PopupWindowType.OCR);
+    expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/switch-model'))).toBe(true);
 });

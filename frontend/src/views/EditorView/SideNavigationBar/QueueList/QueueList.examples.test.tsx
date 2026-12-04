@@ -15,7 +15,7 @@ jest.mock('../../../../demo/DemoExamples', () => ({
 }));
 jest.mock('../../../../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
 
-it('separates built-in examples and keeps their display names after a project rename', async () => {
+it('shows uploads and built-in examples together and keeps their display names after a project rename', async () => {
     const sample = {
         id: 'demo-video-ducks', name: 'renamed project', type: QueueItemType.VIDEO,
         status: QueueItemStatus.COMPLETED, uploadedAt: 1,
@@ -25,14 +25,10 @@ it('separates built-in examples and keeps their display names after a project re
         sample,
         {id: 'demo-image-cat', name: 'renamed cat', type: QueueItemType.IMAGE, status: QueueItemStatus.PENDING, uploadedAt: 1},
     ]));
-    const {rerender} = render(<Provider store={store}><QueueList/></Provider>);
+    render(<Provider store={store}><QueueList/></Provider>);
+    await waitFor(() => expect(seedDemoExamples).toHaveBeenCalledWith({forCurrentQueue: true}));
     expect(screen.getByText('照片.jpg')).toBeInTheDocument();
     expect(screen.queryByText('renamed project')).not.toBeInTheDocument();
-    expect(seedDemoExamples).not.toHaveBeenCalled();
-
-    rerender(<Provider store={store}><QueueList examplesOnly/></Provider>);
-    await waitFor(() => expect(seedDemoExamples).toHaveBeenCalledWith({fromExamplesTab: true}));
-    expect(screen.queryByText('照片.jpg')).not.toBeInTheDocument();
     expect(screen.getByText('示例 · 猫')).toBeInTheDocument();
     fireEvent.click(screen.getByText('示例 · 鸭子视频'));
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(sample, []);

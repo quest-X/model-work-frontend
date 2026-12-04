@@ -99,7 +99,6 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
 // ============ QueueList ============
 
 interface IProps {
-    examplesOnly?: boolean;
     items: QueueItem[];
     activeQueueItemId: string | null;
     language: Language;
@@ -108,7 +107,6 @@ interface IProps {
 }
 
 const QueueList: React.FC<IProps> = ({
-    examplesOnly = false,
     items,
     activeQueueItemId,
     language,
@@ -120,15 +118,15 @@ const QueueList: React.FC<IProps> = ({
     const [exampleStatus, setExampleStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
     useEffect(() => {
-        if (!examplesOnly) return;
+        if (!isDemoMode) return undefined;
         let active = true;
-        void seedDemoExamples({fromExamplesTab: true}).then(() => {
+        void seedDemoExamples({forCurrentQueue: true}).then(() => {
             if (active) setExampleStatus('ready');
         }).catch(() => {
             if (active) setExampleStatus('error');
         });
         return () => { active = false; };
-    }, [examplesOnly]);
+    }, []);
 
     // Existing browser state may still contain IDs duplicated by an earlier restore.
     const visibleItems = useMemo(() => {
@@ -136,9 +134,9 @@ const QueueList: React.FC<IProps> = ({
         return items.filter(item => {
             if (ids.has(item.id)) return false;
             ids.add(item.id);
-            return !isDemoMode || Boolean(getDemoExampleName(item.id, zh)) === examplesOnly;
+            return true;
         });
-    }, [examplesOnly, items, zh]);
+    }, [items]);
 
     const onDrop = useCallback((files: File[]) => {
         if (files.length === 0) return;
@@ -147,7 +145,6 @@ const QueueList: React.FC<IProps> = ({
 
     const { getRootProps, isDragActive } = useDropzone({
         onDrop,
-        disabled: examplesOnly,
         noClick: true,
         noKeyboard: true,
         accept: {
@@ -178,9 +175,10 @@ const QueueList: React.FC<IProps> = ({
         removeQueueItemAction(itemId);
     }, [removeQueueItemAction, updateImageDataAction]);
 
+    const isLoadingExamples = isDemoMode && exampleStatus === 'loading' && visibleItems.length === 0;
     return (
         <div {...getRootProps({ className: classNames('queue-list', { 'drag-over': isDragActive }) })}>
-            {examplesOnly && exampleStatus === 'error' && <p className='queue-list-message' role='alert'>
+            {isDemoMode && exampleStatus === 'error' && <p className='queue-list-message' role='alert'>
                 {zh ? '示例数据暂时无法载入' : 'Demo examples could not load'}
             </p>}
             {isDragActive && (
@@ -189,7 +187,7 @@ const QueueList: React.FC<IProps> = ({
                     <p>{texts.queueEmptyHint}</p>
                 </div>
             )}
-            {!examplesOnly && !isDragActive && visibleItems.length === 0 ? (
+            {!isLoadingExamples && !isDragActive && visibleItems.length === 0 ? (
                 <div key='queue-empty' className='queue-list-empty'>
                     <img src='/ico/box-opened.png' alt='empty' draggable={false} />
                     <p>{texts.queueEmpty}</p>
@@ -197,19 +195,20 @@ const QueueList: React.FC<IProps> = ({
                 </div>
             ) : !isDragActive ? (
                 <div key='queue-items' className='queue-list-scroll'>
-                    {examplesOnly && exampleStatus === 'loading' && visibleItems.length === 0 &&
+                    {isLoadingExamples &&
                         <p className='queue-list-message' role='status'>{zh ? '正在载入示例…' : 'Loading examples…'}</p>}
-                    {visibleItems.map(item => (
-                        <QueueItemCard
+                    {visibleItems.map(item => {
+                        const demoName = isDemoMode ? getDemoExampleName(item.id, zh) : undefined;
+                        return <QueueItemCard
                             key={item.id}
                             item={item}
                             isActive={item.id === activeQueueItemId}
                             language={language}
                             onSelect={handleItemSelect}
-                            onDelete={examplesOnly ? undefined : handleItemDelete}
-                            nameOverride={examplesOnly ? getDemoExampleName(item.id, zh) : undefined}
-                        />
-                    ))}
+                            onDelete={demoName ? undefined : handleItemDelete}
+                            nameOverride={demoName}
+                        />;
+                    })}
                 </div>
             ) : null}
         </div>

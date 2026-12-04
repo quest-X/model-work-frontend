@@ -2,8 +2,15 @@ import React from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {Language} from '../../../data/LanguageConfig';
 import {ExporterUtil} from '../../../utils/ExporterUtil';
+import {recognizeBrowserText} from '../../../demo/BrowserOcr';
+import {LabelsSelector} from '../../../store/selectors/LabelsSelector';
+import {SmartAnnotationActions} from '../../../logic/actions/SmartAnnotationActions';
+import {ImageDataUtil} from '../../../utils/ImageDataUtil';
 import {OCRPanel} from './OCRPopup';
 
+jest.mock('../../../demo/BrowserOcr', () => ({recognizeBrowserText: jest.fn()}));
+jest.mock('../../../store/selectors/LabelsSelector', () => ({LabelsSelector: {getActiveImageData: jest.fn()}}));
+jest.mock('../../../logic/actions/SmartAnnotationActions', () => ({SmartAnnotationActions: {resolveImageBlob: jest.fn()}}));
 jest.mock('../../../index', () => ({store: {dispatch: jest.fn(), getState: () => ({})}}));
 jest.mock('../../../logic/actions/PopupActions', () => ({PopupActions: {close: jest.fn()}}));
 jest.mock('../../../utils/DefaultBackendUrl', () => ({getEngineBaseUrl: () => '/core_service'}));
@@ -45,6 +52,25 @@ describe('OCR panel', () => {
         chooseImage();
         expect(screen.queryByText('上海 12345')).not.toBeInTheDocument();
         expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fixture');
+    });
+
+    it('recognizes the currently open video frame without posting it to an OCR server', async () => {
+        global.fetch = jest.fn();
+        const image = ImageDataUtil.createImageDataFromFileData(new File([], 'placeholder.jpg'));
+        const frame = new Blob(['frame pixels'], {type: 'image/jpeg'});
+        jest.mocked(LabelsSelector.getActiveImageData).mockReturnValue(image);
+        jest.mocked(SmartAnnotationActions.resolveImageBlob).mockResolvedValue(frame);
+        jest.mocked(recognizeBrowserText).mockResolvedValue([
+            {text: '上海 12345', bbox: [10, 20, 200, 80], confidence: .99},
+        ]);
+        render(<OCRPanel language={Language.CHINESE} browser/>);
+
+        expect(await screen.findByText('上海 12345')).toBeInTheDocument();
+        expect(jest.mocked(SmartAnnotationActions.resolveImageBlob)).toHaveBeenCalledWith(image);
+        expect(jest.mocked(recognizeBrowserText).mock.calls[0][0])
+            .toEqual(expect.objectContaining({name: 'video-frame.jpg', size: frame.size}));
+        expect(screen.getByText('10, 20, 200, 80')).toBeInTheDocument();
+        expect(global.fetch).not.toHaveBeenCalled();
     });
 
     it('surfaces backend failures and allows retry', async () => {

@@ -39,7 +39,7 @@ import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
 import { isDemoMode } from '../../../demo/DemoMode';
 import {selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
 import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
-import {DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {BROWSER_OCR_MODEL, DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
 
@@ -53,6 +53,13 @@ const TOOLBAR_GROUP_GAP = 11; // 组间距 + 右侧分隔线
 const TOOLBAR_OVERFLOW_WIDTH = 32;
 
 type InferenceChoice = {id: string; label: string; kind: 'model'; name: string};
+type ModelDropdownEntry = {
+    name: string;
+    label: string;
+    displayName: string;
+    group: 'custom' | 'models';
+    task: typeof demoInferenceModels[number]['task'];
+};
 
 const StyledTooltip = styled(({ className, ...props }: TooltipProps) => (
     <Tooltip {...props} classes={{ popper: className }} />
@@ -434,11 +441,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         if (isDemoMode) {
             initializedRef.current = true;
             if (modelName === BROWSER_SAM_MODEL) {
-                setActiveModelName(modelName);
                 ActiveModel.setSegmentation(modelName);
-                return Promise.resolve(true);
+            } else if (modelName !== BROWSER_OCR_MODEL) {
+                selectBrowserDetector(modelName);
             }
-            selectBrowserDetector(modelName);
             setActiveModelName(modelName);
             return Promise.resolve(true);
         }
@@ -627,9 +633,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     }, [showInferenceMenu]);
 
     // 模型下拉选项（useMemo 避免重复计算）
-    const modelDropdownEntries = useMemo(() => {
+    const modelDropdownEntries = useMemo<ModelDropdownEntry[]>(() => {
         if (isDemoMode) return demoInferenceModels.map(model => ({
-            ...model, label: model.task === 'segment' ? 'SAM' : (language === 'zh' ? '检测模型' : 'Detection'),
+            ...model, label: model.displayName,
             group: 'models' as const,
         }));
         const zh = language === 'zh';
@@ -672,13 +678,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             { cat: 'builtin-seg', label: zh ? '分割模型' : 'Segmentation Model' },
         ];
         const seen = new Set<string>();
-        const entries: Array<{
-            name: string;
-            label: string;
-            displayName: string;
-            group: 'custom' | 'models';
-            task: 'detect' | 'segment';
-        }> = [];
+        const entries: ModelDropdownEntry[] = [];
         for (const { cat, label } of catOrder) {
             const name = pickFor(cat);
             if (name && !seen.has(name)) {
@@ -731,6 +731,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const selectedModelEntries = useMemo(() => modelDropdownEntries.filter(
         entry => effectiveSelectedModelNames.includes(entry.name)
     ), [modelDropdownEntries, effectiveSelectedModelNames]);
+    const isBrowserOcrSelected = isDemoMode && activeModelEntry?.task === 'ocr';
+    const isBrowserSamSelected = isDemoMode && activeModelEntry?.task === 'segment';
 
     // 当前选中项的显示文本
 
@@ -888,11 +890,25 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             imageId: activeImageData.id,
         });
 
-        // ── 智能标注模式：收集 prompt LabelRects，统一发 SAM 推理 ──
-        if (smartAnnotationActive) {
-            const prompts = SmartAnnotationActions.getPromptRects(activeImageData);
-            if (prompts.length === 0) return;
-            SmartAnnotationActions.runAllPrompts();
+        if (isBrowserOcrSelected) {
+            updateActivePopupTypeAction(PopupWindowType.OCR);
+            return;
+        }
+
+        // 智能标注模式：收集提示点后调用 SAM。
+        if (smartAnnotationActive || isBrowserSamSelected) {
+            if (SmartAnnotationActions.getPromptRects(activeImageData).length > 0) {
+                void SmartAnnotationActions.runAllPrompts();
+            } else if (isBrowserSamSelected) {
+                const note = NotificationUtil.createWarningNotification({
+                    header: language === 'zh' ? 'SAM 需要提示点' : 'SAM needs a prompt point',
+                    description: language === 'zh'
+                        ? '请用点工具点选当前图片或视频帧中的目标，再点推理。'
+                        : 'Use the point tool to click a target on the current image or video frame, then run inference.',
+                });
+                store.dispatch(submitNewNotification(note));
+                setTimeout(() => store.dispatch(deleteNotificationById(note.id)), 5000);
+            }
             return;
         }
 
@@ -924,6 +940,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         isFullImageInferenceInProgress,
         updateFullImageInferenceStatus,
         isSegModel,
+        isBrowserOcrSelected,
+        isBrowserSamSelected,
+        updateActivePopupTypeAction,
         smartAnnotationActive,
         trackingMode,
         language,
@@ -1011,7 +1030,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     );
 
     useEffect(() => {
-        if (!isDemoMode) return;
+        if (!isDemoMode) return undefined;
         const onModelSelected = (event: Event) => {
             const model = demoInferenceModels.find(entry => entry.name === (event as CustomEvent<string>).detail);
             if (model) selectDemoModel(model.name);
@@ -1021,7 +1040,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     }, [selectDemoModel]);
 
     const toggleModel = (name: string) => {
-        if (isDemoMode && name === BROWSER_SAM_MODEL) {
+        if (isDemoMode && (name === BROWSER_SAM_MODEL || name === BROWSER_OCR_MODEL)) {
             if (effectiveSelectedModelNames.includes(name)) {
                 setUseModelMultiSelect(true);
                 setSelectedModelNames([]);
@@ -1031,7 +1050,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             selectDemoModel(name);
             return;
         }
-        if (isDemoMode && smartAnnotationActive) {
+        if (isBrowserSamSelected || isBrowserOcrSelected) {
             selectDemoModel(name);
             return;
         }
@@ -1144,8 +1163,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 <details open><summary>{demoLabels.segmentation}</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'segment').map(renderModelRow)}
                 </details>
-                <details><summary>{demoLabels.ocr}</summary>
-                    <div className='InferenceMenuStatus'>{demoLabels.ocrAvailability}</div>
+                <details open><summary>{demoLabels.ocr}</summary>
+                    {modelDropdownEntries.filter(entry => entry.task === 'ocr').map(renderModelRow)}
                 </details>
             </details>
             <div className='InferenceMenuStatus'>{language === 'zh'
@@ -1222,6 +1241,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     const label = trackingMode
                         ? (language === 'zh' ? '检索' : 'Retrieve')
                         : (language === 'zh' ? '推理' : 'Infer');
+                    if (isBrowserOcrSelected) return `${label} x1`;
                     // 时间轴选区优先显示帧数
                     if (timelineRange) {
                         const rangeCount = timelineRange.endFrame - timelineRange.startFrame + 1;

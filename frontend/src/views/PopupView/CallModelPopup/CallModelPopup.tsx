@@ -98,7 +98,7 @@ export const CallModelPopup: React.FC<IProps> = ({
     };
 
     useEffect(() => {
-        if (isDemoMode) return;
+        if (isDemoMode) return undefined;
         fetch(`${derivedBaseUrl}/available-models`)
             .then(r => r.json())
             .then(data => {
@@ -183,7 +183,7 @@ export const CallModelPopup: React.FC<IProps> = ({
     const zhTexts = language === Language.CHINESE;
     const demoLabels = demoInferenceLabels(zhTexts);
 
-    const renderDemoModelGroup = (task: 'detect' | 'segment', title: string) =>
+    const renderDemoModelGroup = (task: typeof demoInferenceModels[number]['task'], title: string) =>
         <section className='ModelSection' aria-label={title}>
             <h2 className='SectionHeader'>{title}</h2>
             <div className='Options'>
@@ -200,10 +200,7 @@ export const CallModelPopup: React.FC<IProps> = ({
     const renderDemoContent = () => <div className='CallModelPopupContent CallModelPopupContent--demo'>
         {renderDemoModelGroup('detect', demoLabels.detection)}
         {renderDemoModelGroup('segment', demoLabels.segmentation)}
-        <section className='ModelSection' aria-label={demoLabels.ocr}>
-            <h2 className='SectionHeader'>{demoLabels.ocr}</h2>
-            <p className='ModelAvailability'>{demoLabels.ocrAvailability}</p>
-        </section>
+        {renderDemoModelGroup('ocr', demoLabels.ocr)}
     </div>;
 
     // Existing model-family rendering intentionally keeps all platform branches together.

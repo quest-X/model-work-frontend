@@ -258,7 +258,7 @@ export class SmartAnnotationActions {
      * Resolve a non-empty Blob for the active frame.
      */
     // eslint-disable-next-line complexity
-    private static async resolveImageBlob(imageData: ImageData): Promise<Blob | null> {
+    public static async resolveImageBlob(imageData: ImageData): Promise<Blob | null> {
         const directBlob = imageData.fileData;
         const videoState = store.getState().video;
         if (isDemoMode && videoState?.isVideoMode && EditorModel.videoElement) {
