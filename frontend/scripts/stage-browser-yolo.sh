@@ -113,4 +113,5 @@ install -m 0644 node_modules/@huggingface/transformers/LICENSE "$output/models/T
 install -m 0644 node_modules/d3-contour/LICENSE "$output/models/d3-contour-ISC.txt"
 install -m 0644 "$staging/ort/"* "$output/models/ort/"
 mkdir -p "$output/models/sam-ort"
-install -m 0644 node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm "$output/models/sam-ort/"
+# Transformers.js uses the JSEP build even when executing on the CPU.
+install -m 0644 node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.{mjs,wasm} "$output/models/sam-ort/"

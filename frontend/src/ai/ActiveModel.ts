@@ -26,6 +26,7 @@ export function formatModelDisplay(modelName: string): string {
     if (!modelName) return '推理';
     const bare = modelName.replace(/\.(pt|onnx|pth)$/i, '');
     const lower = bare.toLowerCase();
+    if (lower === 'sam_vit_b') return 'Meta/SAM ViT-B';
     if (lower.startsWith('sam3')) return `SAM 3 (${bare})`;
     if (lower.startsWith('sam2') || lower.startsWith('sam_')) return `SAM 2 (${bare})`;
     return bare;

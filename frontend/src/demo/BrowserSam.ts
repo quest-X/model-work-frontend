@@ -15,7 +15,7 @@ async function createRuntime() {
         env.backends.onnx.wasm.wasmPaths = new URL('/models/sam-ort/', window.location.origin).href;
         env.backends.onnx.wasm.numThreads = 1;
     }
-    const options = {revision: REVISION, dtype: 'fp32' as const};
+    const options = {revision: REVISION, dtype: 'fp32' as const, device: 'wasm' as const};
     const [model, processor] = await Promise.all([
         SamModel.from_pretrained(MODEL_ID, options), AutoProcessor.from_pretrained(MODEL_ID, options),
     ]);
@@ -36,13 +36,13 @@ export function maskToPolygon(mask: Uint8Array, width: number, height: number): 
 }
 
 export async function predictWithBrowserSam(blob: Blob, prompt: Prompt): Promise<SegmentationResult[]> {
-    if (!prompt.points?.length && !prompt.bbox) throw new Error('请先在目标上放置提示点');
+    if (!prompt.points?.length || prompt.bbox) throw new Error('此 SAM 模型支持点提示，请在目标上点击放置提示点。');
     if (!runtimePromise) runtimePromise = createRuntime().catch(error => {runtimePromise = undefined; throw error;});
     const {model, processor, RawImage} = await runtimePromise;
     const image = await RawImage.read(blob);
     const inputs = await processor(image, {
-        ...(prompt.points?.length ? {input_points: [prompt.points], input_labels: [prompt.pointLabels || prompt.points.map(() => 1)]} : {}),
-        ...(prompt.bbox ? {input_boxes: [[prompt.bbox]]} : {}),
+        input_points: [prompt.points],
+        input_labels: [prompt.pointLabels || prompt.points.map(() => 1)],
     });
     const output = await model(inputs);
     const samProcessor = processor as typeof processor & {

@@ -50,6 +50,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
   const appMode = mode || 'development';
   process.env = { ...process.env, ...loadEnv(appMode, process.cwd()) };
   const privateProxyEnv = loadEnv(appMode, process.cwd(), 'LLM_CONTROL_PROXY_');
+  const demoTarget = process.env.VITE_OPENSIGHT_DEMO === '1' ? 'es2020' : undefined;
   const base = '/';
   const backendTarget = process.env.VITE_OPENSIGHT_BACKEND_TARGET
     || 'https://127.0.0.1:58600';
@@ -69,6 +70,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
     base,
     // Worktrees share node_modules, but must not overwrite each other's optimized deps.
     cacheDir: '.vite',
+    optimizeDeps: {esbuildOptions: {target: demoTarget}},
     plugins: [react(), devRevisionPlugin],
     define: {
       __OPENSIGHT_HOST_SYSTEM__: JSON.stringify(
@@ -94,7 +96,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
       },
     },
     build: {
-      target: process.env.VITE_OPENSIGHT_DEMO === '1' ? 'es2020' : undefined,
+      target: demoTarget,
       minify: 'terser',
       sourcemap: mode === 'development',
       chunkSizeWarningLimit: 1024 * 1024,

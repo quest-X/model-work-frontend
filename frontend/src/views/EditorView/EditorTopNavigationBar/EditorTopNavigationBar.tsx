@@ -1015,6 +1015,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             setUseModelMultiSelect(false);
             setSelectedModelNames([]);
             void switchModel(name);
+            updateEraserModeAction(false);
+            updateImageDragModeStatusAction(false);
             updateSmartAnnotationActiveStatusAction(true);
             updateSamNegativeModeAction(false);
             updateActiveLabelType(LabelType.ALL);

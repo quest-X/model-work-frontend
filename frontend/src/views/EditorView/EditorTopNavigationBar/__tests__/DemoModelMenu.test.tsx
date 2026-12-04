@@ -24,5 +24,6 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     expect(screen.getByText(/已选模型 \(2\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Meta/SAM ViT-B'));
     expect(store.getState().general.smartAnnotationActive).toBe(true);
+    expect(store.getState().general.eraserMode).toBe(false);
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
 });

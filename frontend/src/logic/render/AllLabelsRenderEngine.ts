@@ -124,7 +124,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     public render(data: EditorData): void {
         const isSmart = GeneralSelector.getSmartAnnotationActiveStatus();
         const isTracking = GeneralSelector.getTrackingMode();
-        const isEraser = GeneralSelector.getEraserMode();
+        const isEraser = !isSmart && GeneralSelector.getEraserMode();
         const isFineMod = GeneralSelector.getEraserFineMode();
 
         // 橡皮擦关闭时重置拖拽状态

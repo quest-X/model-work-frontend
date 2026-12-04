@@ -18,6 +18,7 @@ import {CustomCursorStyle} from '../../data/enums/CustomCursorStyle';
 import {LabelsSelector} from '../../store/selectors/LabelsSelector';
 import {EditorData} from '../../data/EditorData';
 import {BaseRenderEngine} from './BaseRenderEngine';
+import {isDemoMode} from '../../demo/DemoMode';
 import {RenderEngineUtil} from '../../utils/RenderEngineUtil';
 import {LabelType} from '../../data/enums/LabelType';
 import {EditorActions} from '../actions/EditorActions';
@@ -576,7 +577,7 @@ export class RectRenderEngine extends BaseRenderEngine {
         if (isClick) {
             const isNegative = GeneralSelector.getSamNegativeMode();
             SmartAnnotationActions.addPoint(startInImage, isNegative);
-        } else {
+        } else if (!isDemoMode) {
             const rectInImage: IRect = {
                 x: Math.min(startInImage.x, endInImage.x),
                 y: Math.min(startInImage.y, endInImage.y),
