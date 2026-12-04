@@ -1020,17 +1020,19 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderDrawingTools = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper DrawingToolsWrapper' ref={groupRef}>
-            {
-                getButtonWithTooltip(
-                    'tool-all',
-                    currentTexts.labelTypes?.toolAll || '查看所有标签',
-                    'ico/all.png',
-                    'tool-all',
-                    !smartAnnotationActive && !eraserMode && activeLabelType === LabelType.ALL,
+            {(() => {
+                const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
+                return getButtonWithTooltip(
+                    'toggle-ai-labels',
+                    anyVisible ? '隐藏标签' : '显示标签',
+                    icon,
+                    'toggle-ai-labels',
+                    !isDisabled && anyVisible,
                     undefined,
-                    () => onToolClick(LabelType.ALL)
-                )
-            }
+                    isDisabled ? undefined : toggleAILabelsOnClick,
+                    isDisabled
+                );
+            })()}
             {
                 getButtonWithTooltip(
                     'smart-annotation',
@@ -1482,19 +1484,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderAnnotationTools = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper' ref={groupRef}>
-            {(() => {
-                const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
-                return getButtonWithTooltip(
-                    'toggle-ai-labels',
-                    anyVisible ? '隐藏标签' : '显示标签',
-                    icon,
-                    'toggle-ai-labels',
-                    !isDisabled && anyVisible,
-                    undefined,
-                    isDisabled ? undefined : toggleAILabelsOnClick,
-                    isDisabled
-                );
-            })()}
             {annotationToolButtons}
         </div>
     );

@@ -148,8 +148,10 @@ it('opens the matching label view when switching between point, rectangle, polyg
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POLYGON);
         fireEvent.click(screen.getByAltText('tool-polygon'));
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
-        fireEvent.click(screen.getByAltText('tool-all'));
-        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
+        expect(screen.queryByAltText('tool-all')).not.toBeInTheDocument();
+        const drawingTools = screen.getByAltText('toggle-ai-labels').closest('.DrawingToolsWrapper');
+        expect(drawingTools?.querySelectorAll('img')[0]).toHaveAttribute('alt', 'toggle-ai-labels');
+        expect(drawingTools?.querySelectorAll('img')[1]).toHaveAttribute('alt', 'smart-annotation');
     } finally {
         jest.useRealTimers();
     }
