@@ -24,6 +24,13 @@ const oldNames: Record<string, [string, string]> = {
 export const getDemoExampleName = (id: string, zh: boolean): string | undefined =>
     samples.find(sample => sample.id === id)?.name || oldNames[id]?.[zh ? 0 : 1];
 
+export const getDemoExampleThumbnail = (id: string): string | undefined => {
+    const sample = samples.find(entry => entry.id === id);
+    if (!sample) return undefined;
+    const path = sample.kind === 'video' ? sample.files[0].replace(/\.mp4$/i, '.jpg') : sample.files[0];
+    return `/demo/ultralytics/${path}`;
+};
+
 export async function loadDemoExample(sample: typeof samples[number]): Promise<QueueItem> {
     const files = await Promise.all(sample.files.map(async path => {
         const response = await fetch(`/demo/ultralytics/${path}`);
@@ -37,7 +44,7 @@ export async function loadDemoExample(sample: typeof samples[number]): Promise<Q
         type: sample.kind === 'video' ? QueueItemType.VIDEO : QueueItemType.FOLDER,
         ...(sample.kind === 'video' ? {file: files[0], extractionMetadata: sample.metadata} : {files}),
         status: QueueItemStatus.PENDING, uploadedAt: Date.now(),
-        thumbnail: sample.kind === 'images' ? `/demo/ultralytics/${sample.files[0]}` : undefined,
+        thumbnail: getDemoExampleThumbnail(sample.id),
     };
 }
 

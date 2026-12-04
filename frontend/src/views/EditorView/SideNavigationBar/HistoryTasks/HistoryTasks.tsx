@@ -10,7 +10,7 @@ import {ProjectRestoreService} from '../../../../services/ProjectRestoreService'
 import {ContextManager} from '../../../../logic/hotkey/ContextManager';
 import {ContextType} from '../../../../data/enums/ContextType';
 import {isDemoMode} from '../../../../demo/DemoMode';
-import {demoHistoryExamples, openDemoExample} from '../../../../demo/DemoExamples';
+import {demoHistoryExamples, getDemoExampleThumbnail, openDemoExample} from '../../../../demo/DemoExamples';
 import './HistoryTasks.scss';
 
 interface Props {
@@ -214,7 +214,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                     type='button' aria-pressed={openedId === sample.id} aria-busy={openingId === sample.id}
                     disabled={openingId !== null || deletingId !== null} onClick={() => void openExample(sample)}>
                     <span className='HistoryTasks__thumbnail'>
-                        <img src={sample.kind === 'images' ? `/demo/ultralytics/${sample.files[0]}` : '/ico/pictures.png'}
+                        <img src={getDemoExampleThumbnail(sample.id) || '/ico/pictures.png'}
                             alt='' loading='lazy'/>
                     </span>
                     <span className='HistoryTasks__copy'><span className='HistoryTasks__name'>{sample.name}</span>

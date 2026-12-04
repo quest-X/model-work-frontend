@@ -18,7 +18,7 @@ import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 import {getQueueItemDisplayName} from '../../../../utils/QueueDisplayNameUtil';
 import {store} from '../../../../index';
 import {isDemoMode} from '../../../../demo/DemoMode';
-import {getDemoExampleName, seedDemoExamples} from '../../../../demo/DemoExamples';
+import {getDemoExampleName, getDemoExampleThumbnail, seedDemoExamples} from '../../../../demo/DemoExamples';
 import './QueueList.scss';
 
 // ============ QueueItemCard ============
@@ -201,7 +201,9 @@ const QueueList: React.FC<IProps> = ({
                         const demoName = isDemoMode ? getDemoExampleName(item.id, zh) : undefined;
                         return <QueueItemCard
                             key={item.id}
-                            item={item}
+                            item={item.thumbnail || !isDemoMode ? item : {
+                                ...item, thumbnail: getDemoExampleThumbnail(item.id),
+                            }}
                             isActive={item.id === activeQueueItemId}
                             language={language}
                             onSelect={handleItemSelect}

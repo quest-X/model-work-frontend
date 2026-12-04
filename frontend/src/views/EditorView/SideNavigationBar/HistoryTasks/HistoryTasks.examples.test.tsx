@@ -11,6 +11,7 @@ jest.mock('../../../../demo/DemoExamples', () => ({
         {id: 'coco8', name: 'coco8', kind: 'images', files: ['coco8/first.jpg']},
         {id: 'airplane', name: 'airplane_5237590.mp4', kind: 'video', files: ['airplane.mp4']},
     ],
+    getDemoExampleThumbnail: (id: string) => `/demo/ultralytics/${id}.jpg`,
     openDemoExample: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../../../utils/IndexedDBManager', () => ({
@@ -22,6 +23,7 @@ it('lists and opens examples in the history view', async () => {
     render(<HistoryTasks language={Language.CHINESE} embedded/>);
     fireEvent.click(await screen.findByRole('button', {name: /coco8/}));
     await waitFor(() => expect(openDemoExample).toHaveBeenCalledWith(expect.objectContaining({id: 'coco8'})));
-    expect(screen.getByRole('button', {name: /airplane_5237590.mp4/})).toBeInTheDocument();
+    const airplane = screen.getByRole('button', {name: /airplane_5237590.mp4/});
+    expect(airplane.querySelector('img')).toHaveAttribute('src', '/demo/ultralytics/airplane.jpg');
     expect(screen.queryByText('还没有已保存的标注任务')).not.toBeInTheDocument();
 });

@@ -25,6 +25,7 @@ it('opens MIMI in a new workspace and keeps the other examples in history', asyn
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(expect.objectContaining({
         name: 'MIMI_4723_1.MOV', extractionMetadata: expect.objectContaining({totalFrames: 110}),
         file: expect.objectContaining({name: 'MIMI_4723_1.mp4'}),
+        thumbnail: '/demo/ultralytics/MIMI_4723_1.jpg',
     }), []);
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(demoHistoryExamples.map(item => item.name)).toEqual(expect.arrayContaining([
