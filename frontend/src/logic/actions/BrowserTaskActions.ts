@@ -27,7 +27,8 @@ export type BrowserDepthDetails = {
     visualization: typeof BROWSER_DEPTH_VISUALIZATION;
 };
 
-export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; depth?: BrowserDepthDetails; classification?: true};
+export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; maskOverlay?: string;
+    depth?: BrowserDepthDetails; classification?: true};
 
 export function obbCorners(box: Results['obb'][number], scaleX = 1, scaleY = 1): [number, number][] {
     const cosine = Math.cos(box.angle), sine = Math.sin(box.angle);
@@ -132,6 +133,20 @@ async function preview(blob: Blob, results: Results): Promise<string> {
     return canvas.toDataURL('image/jpeg', .85);
 }
 
+function maskOverlay(results: Results): string | undefined {
+    if (!results.width || !results.height ||
+        results.masks.length !== results.width * results.height * 4) return undefined;
+    const canvas = document.createElement('canvas');
+    canvas.width = results.width;
+    canvas.height = results.height;
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
+    const pixels = context.createImageData(results.width, results.height);
+    pixels.data.set(results.masks);
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL('image/png');
+}
+
 async function depthOutcome(prepared: {blob: Blob; sourceWidth: number; sourceHeight: number},
     results: Results, modelName: string, assertCurrentImage: () => void): Promise<BrowserTaskOutcome> {
     const reportedRange = results.depth_range;
@@ -191,11 +206,10 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         return {title: `Pose：${results.boxes.length} 人`, detail: '检测框、关键点和骨架已显示在主画布'};
     }
     if (results.task === 'segment') {
-        const imagePreview = await preview(prepared.blob, results);
-        assertCurrentImage();
+        const overlay = maskOverlay(results);
         saveBoxesAndPose(image, results, modelName, prepared.scaleX, prepared.scaleY);
-        return {title: `分割：${results.boxes.length} 个目标`, detail: '已保存检测框；彩色掩码为预览，暂不写入独立多边形',
-            preview: imagePreview};
+        return {title: `分割：${results.boxes.length} 个目标`, detail: '已保存检测框；彩色掩码叠加显示，暂不写入独立多边形',
+            maskOverlay: overlay};
     }
     if (results.task === 'semantic') {
         const imagePreview = await preview(prepared.blob, results);

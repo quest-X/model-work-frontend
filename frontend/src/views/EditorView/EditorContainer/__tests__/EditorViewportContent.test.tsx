@@ -73,3 +73,17 @@ it('shows a result crop in the same side column and closes that column', () => {
     fireEvent.click(screen.getByRole('button', {name: '关闭图片预览'}));
     expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it('keeps instance segmentation on the original canvas without a result column', () => {
+    const {container} = render(<EditorViewportContent
+        activeQueueItem={null} language={Language.CHINESE} isVideoMode={false}
+        imageData={{id: 'current'} as never} totalImageCount={1}
+        size={{width: 640, height: 480}} videoProcessing={null} isDragActive={false}
+        openFileDialog={jest.fn()} onCloseInferencePreview={jest.fn()}
+        browserTaskOutcome={{title: '分割：1 个目标', detail: '彩色掩码叠加显示', maskOverlay: 'data:image/png;base64,preview'}}/>
+    );
+    expect(screen.getByText('image viewport')).toBeInTheDocument();
+    expect(container.querySelector('.EditorCanvasComparison')).not.toHaveClass('with-result');
+    expect(screen.queryByLabelText('处理结果')).not.toBeInTheDocument();
+    expect(screen.queryByText('原图')).not.toBeInTheDocument();
+});

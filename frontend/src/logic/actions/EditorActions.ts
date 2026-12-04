@@ -85,6 +85,10 @@ export class EditorActions {
             EditorModel.canvas.dataset.annotationGeometry = geometry;
         }
         EditorModel.primaryRenderingEngine.render(data);
+        if (EditorModel.maskOverlay && data.viewPortContentImageRect) {
+            const {x, y, width, height} = data.viewPortContentImageRect;
+            EditorModel.canvas.getContext('2d')?.drawImage(EditorModel.maskOverlay, x, y, width, height);
+        }
         EditorModel.supportRenderingEngine && EditorModel.supportRenderingEngine.render(data);
     }
 

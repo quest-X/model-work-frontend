@@ -133,7 +133,7 @@ const EditorContainer: React.FC<IProps> = (
     useEffect(() => { setInferencePreview(null); }, [activeQueueItemId, currentImageId]);
     const browserTaskOutcomes = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
-    const imageOutcomes = browserTaskOutcomes?.filter(outcome => outcome.preview);
+    const imageOutcomes = browserTaskOutcomes?.filter(outcome => outcome.preview || outcome.maskOverlay);
     const browserTaskOutcome = imageOutcomes?.[selectedBrowserResult];
     const classification = browserTaskOutcomes?.find(outcome => outcome.classification);
 

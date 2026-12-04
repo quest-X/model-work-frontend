@@ -64,6 +64,25 @@ export const EditorViewportContent: React.FC<Props> = (props) => {
         videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, inferencePreview} = props;
     const hasResult = Boolean(inferencePreview || browserTaskOutcome?.preview);
     React.useLayoutEffect(() => {
+        EditorModel.maskOverlay = null;
+        const source = browserTaskOutcome?.maskOverlay;
+        if (!source || !imageData) {
+            EditorActions.fullRender();
+            return undefined;
+        }
+        const overlay = new Image();
+        overlay.onload = () => {
+            EditorModel.maskOverlay = overlay;
+            EditorActions.fullRender();
+        };
+        overlay.src = source;
+        return () => {
+            overlay.onload = null;
+            if (EditorModel.maskOverlay === overlay) EditorModel.maskOverlay = null;
+            EditorActions.fullRender();
+        };
+    }, [browserTaskOutcome?.maskOverlay, imageData?.id, isVideoMode]);
+    React.useLayoutEffect(() => {
         if (!EditorModel.editor || !EditorModel.canvas) return;
         ViewPortActions.updateViewPortSize();
         ViewPortActions.updateDefaultViewPortImageRect();

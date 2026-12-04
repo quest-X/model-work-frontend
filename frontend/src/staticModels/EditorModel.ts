@@ -21,6 +21,7 @@ export class EditorModel {
     public static cursor: HTMLDivElement;
     public static viewPortScrollbars: Scrollbars;
     public static image: HTMLImageElement;
+    public static maskOverlay: HTMLImageElement | null = null;
 
     public static primaryRenderingEngine: PrimaryEditorRenderEngine;
     public static supportRenderingEngine: BaseRenderEngine;
