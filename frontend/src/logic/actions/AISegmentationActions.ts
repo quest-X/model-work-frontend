@@ -415,6 +415,9 @@ export class AISegmentationActions {
                 labelPolygons: [...currentImg.labelPolygons, ...newPolygons]
             };
             store.dispatch(updateImageDataById(imageData.id, updatedImg));
+            if (store.getState().video.isVideoMode && EditorModel.playbackImageData?.id === imageData.id) {
+                EditorModel.playbackImageData = updatedImg;
+            }
         }
 
         // 智能标注是一次性 prompt 推理，不该污染推理结果面板和历史

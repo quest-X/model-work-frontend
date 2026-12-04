@@ -3,6 +3,7 @@ import {store} from '../index';
 import {AIModelsSelector} from '../store/selectors/AIModelsSelector';
 import {getDefaultCoreServiceUrl, getEngineBaseUrl} from '../utils/DefaultBackendUrl';
 import type {SegmentationResult as UnifiedSegmentationResult} from '../store/ai/types';
+import {isObbResultMetadata} from '../store/ai/types';
 import type {LabelPolygon} from '../store/labels/types';
 import {isDemoMode} from '../demo/DemoMode';
 
@@ -367,7 +368,9 @@ export class SegmentationAPIDetector {
             mask: {
                 area: this.polygonArea(result.mask),
                 mask_data: result.mask
-            }
+            },
+            obb: isObbResultMetadata(result.extra?.obb) ? result.extra.obb : undefined,
+            modelName: isObbResultMetadata(result.extra?.obb) ? result.extra.obb.modelName : undefined,
         }));
     }
 

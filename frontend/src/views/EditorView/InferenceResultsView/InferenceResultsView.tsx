@@ -5,7 +5,7 @@ import './InferenceResultsView.scss';
 import {connect, shallowEqual} from 'react-redux';
 import {AppState} from '../../../store';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
-import {SegmentationResult} from '../../../store/ai/types';
+import {SegmentationResult, isObbResultMetadata} from '../../../store/ai/types';
 import {ImageData, LabelName, LabelPolygon} from '../../../store/labels/types';
 import {updateSegmentationResults as updateSegmentationResultsAction} from '../../../store/ai/actionCreators';
 import {updateActiveLabelId as updateActiveLabelIdAction} from '../../../store/labels/actionCreators';
@@ -27,6 +27,9 @@ const THUMBNAIL_CONCURRENCY = 3;
 // 返回 shape 与 SegmentationAPIDetector.convertToUnifiedFormat 一致
 function polygonsToDisplay(polys: LabelPolygon[], labelNames: LabelName[]): DisplayResult[] {
     return polys.map((p, idx) => {
+        const obb = isObbResultMetadata(p.extra?.obb) ? p.extra.obb : undefined;
+        const classId = obb?.classId ?? idx;
+        const modelName = obb?.modelName || p.annotationModel;
         const labelName = labelNames.find(ln => ln.id === p.labelId);
         const name = labelName?.name || p.suggestedLabel || 'unknown';
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -50,18 +53,86 @@ function polygonsToDisplay(polys: LabelPolygon[], labelNames: LabelName[]): Disp
         const confidence = typeof p.confidence === 'number' && Number.isFinite(p.confidence)
             ? p.confidence : NaN;
         return {
-            class_id: idx,
+            class_id: classId,
             class_name: name,
             confidence,
             modelSource: p.annotationSource,
-            modelName: p.annotationModel,
-            info: { id: idx, name, confidence, modelSource: p.annotationSource, modelName: p.annotationModel },
+            modelName,
+            info: { id: classId, name, confidence, modelSource: p.annotationSource, modelName },
             bbox: { x1, y1, x2, y2, width: x2 - x1, height: y2 - y1 },
             mask: { area, mask_data: maskData },
+            obb,
             _labelPolygonId: p.id,
         };
     });
 }
+
+function obbMeasurements(result: DisplayResult) {
+    const points = result.obb && result.mask?.mask_data;
+    if (!points || points.length !== 4) return null;
+    const [first, second, third] = points;
+    const angle = Math.atan2(second[1] - first[1], second[0] - first[0]) * 180 / Math.PI;
+    return {
+        center: [(first[0] + third[0]) / 2, (first[1] + third[1]) / 2],
+        width: Math.hypot(second[0] - first[0], second[1] - first[1]),
+        height: Math.hypot(third[0] - second[0], third[1] - second[1]),
+        angle: (angle + 180) % 180,
+        corners: points.map(([x, y]) => `(${Math.round(x)}, ${Math.round(y)})`).join(' · '),
+    };
+}
+
+const ResultGeometryDetails: React.FC<{
+    result: DisplayResult; index: number; zh: boolean;
+    labels: {objectId: string; coordinates: string; size: string; area: string};
+}> = ({result, index, zh, labels}) => {
+    const obb = obbMeasurements(result);
+    return <div className="ResultDetails">
+        <div className="DetailRow">
+            <span className="DetailLabel">{labels.objectId}:</span>
+            <span className="DetailValue">{index + 1}</span>
+        </div>
+        {obb && <>
+            <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '类别 ID' : 'Class ID'}:</span>
+                <span className="DetailValue">{result.obb?.classId}</span>
+            </div>
+            {result.obb?.trackId !== undefined && <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '跟踪 ID' : 'Track ID'}:</span>
+                <span className="DetailValue">{result.obb.trackId}</span>
+            </div>}
+            <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '模型' : 'Model'}:</span>
+                <span className="DetailValue" title={result.obb?.modelName}>{result.obb?.modelName}</span>
+            </div>
+        </>}
+        <div className="DetailRow">
+            <span className="DetailLabel">{obb ? (zh ? '外接框' : 'Bounds') : labels.coordinates}:</span>
+            <span className="DetailValue">({Math.round(result.bbox.x1)},{Math.round(result.bbox.y1)},{Math.round(result.bbox.x2)},{Math.round(result.bbox.y2)})</span>
+        </div>
+        {obb && <>
+            <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '中心' : 'Center'}:</span>
+                <span className="DetailValue">({obb.center.map(Math.round).join(', ')}) px</span>
+            </div>
+            <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '旋转宽高' : 'Rotated size'}:</span>
+                <span className="DetailValue">{Math.round(obb.width)} × {Math.round(obb.height)} px</span>
+            </div>
+            <div className="DetailRow">
+                <span className="DetailLabel">{zh ? '角度' : 'Angle'}:</span>
+                <span className="DetailValue">{obb.angle.toFixed(1)}°</span>
+            </div>
+        </>}
+        {!result.mask && <div className="DetailRow">
+            <span className="DetailLabel">{labels.size}:</span>
+            <span className="DetailValue">{Math.round(result.bbox.width)} × {Math.round(result.bbox.height)}</span>
+        </div>}
+        {result.mask && <div className="DetailRow">
+            <span className="DetailLabel">{labels.area}:</span>
+            <span className="DetailValue">{Math.round(result.mask.area)} px²</span>
+        </div>}
+    </div>;
+};
 
 function getThumbnailKey(imageId: string, result: DisplayResult): string {
     const linkedAnnotationId = result._labelRectId || result._labelPolygonId;
@@ -593,6 +664,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                             const thumbnailUrl = thumbnails[thumbnailKey];
                             const thumbnailFailed = failedThumbnailKeys[thumbnailKey];
                             const badge = getConfidenceBadge(displayResult);
+                            const obb = obbMeasurements(displayResult);
                             return (
                             <div key={`${thumbnailKey}:${index}`} className="SegmentationResultItem"
                                 onClick={() => handleClickSegmentationResult(result)}
@@ -627,29 +699,12 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                                             )}
                                         </button>
                                     </div>
-                                    <div className="ResultDetails">
-                                        <div className="DetailRow">
-                                            <span className="DetailLabel">{currentTexts.aiInference.results.objectId}:</span>
-                                            <span className="DetailValue">{result.class_id}</span>
-                                        </div>
-                                        <div className="DetailRow">
-                                            <span className="DetailLabel">{currentTexts.aiInference.results.coordinates}:</span>
-                                            <span className="DetailValue">({Math.round(result.bbox.x1)},{Math.round(result.bbox.y1)},{Math.round(result.bbox.x2)},{Math.round(result.bbox.y2)})</span>
-                                        </div>
-                                        {!result.mask && (
-                                        <div className="DetailRow">
-                                            <span className="DetailLabel">{currentTexts.aiInference.results.size}:</span>
-                                            <span className="DetailValue">{Math.round(result.bbox.width)} × {Math.round(result.bbox.height)}</span>
-                                        </div>
-                                        )}
-                                        {result.mask && (
-                                            <div className="DetailRow">
-                                                <span className="DetailLabel">{currentTexts.aiInference.results.area}:</span>
-                                                <span className="DetailValue">{Math.round(result.mask.area)}</span>
-                                            </div>
-                                        )}
-                                    </div>
+                                    <ResultGeometryDetails result={displayResult} index={index} zh={zh}
+                                        labels={currentTexts.aiInference.results}/>
                                 </div>
+                                {obb && <div className="OBBCorners">
+                                    <span>{zh ? '四角坐标' : 'Corners'}:</span> {obb.corners}
+                                </div>}
                             </div>
                             );
                         })}

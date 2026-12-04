@@ -1,5 +1,13 @@
 import {Action} from '../Actions';
 
+export type ObbResultMetadata = {classId: number; trackId?: number; modelName: string};
+
+export function isObbResultMetadata(value: unknown): value is ObbResultMetadata {
+    if (!value || typeof value !== 'object') return false;
+    const candidate = value as Partial<ObbResultMetadata>;
+    return Number.isInteger(candidate.classId) && typeof candidate.modelName === 'string';
+}
+
 // 推理结果格式（兼容检测和分割结果的统一格式）
 export interface SegmentationResult {
     class_id: number;
@@ -26,6 +34,7 @@ export interface SegmentationResult {
         area: number;
         mask_data?: [number, number][];
     } | null;
+    obb?: ObbResultMetadata;
 }
 
 export type RoboflowAPIDetails = {

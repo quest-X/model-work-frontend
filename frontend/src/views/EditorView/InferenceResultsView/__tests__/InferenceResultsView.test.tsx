@@ -110,6 +110,25 @@ it('shows the external model source when an AI detection has no confidence', () 
     expect(screen.getByTitle('deepseek-v4.1-flash-1017')).toBeInTheDocument();
 });
 
+it('shows OBB geometry and numbers two targets of the same class separately', () => {
+    const obb = {...polygon('plane'), vertices: [
+        {x: 10, y: 20}, {x: 50, y: 20}, {x: 50, y: 40}, {x: 10, y: 40},
+    ], confidence: .942, extra: {obb: {classId: 0, modelName: 'yolo26n-obb.onnx'}}};
+    const second = {...polygon('plane-2'), extra: obb.extra};
+    testStore.dispatch(updateImageData([{...image(), labelPolygons: [obb, second]}]));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getAllByText('Class ID:')).toHaveLength(2);
+    expect(screen.getAllByText('0')).toHaveLength(2);
+    expect(screen.getByText('(30, 30) px')).toBeInTheDocument();
+    expect(screen.getByText('40 × 20 px')).toBeInTheDocument();
+    expect(screen.getAllByText('0.0°')).toHaveLength(2);
+    expect(screen.getByText(/\(10, 20\).*\(50, 40\)/)).toBeInTheDocument();
+    expect(screen.getByText('800 px²')).toBeInTheDocument();
+});
+
 it('deletes the exact fallback polygon when two annotations have the same class and center', () => {
     const active = {...image(), labelPolygons: [polygon('first'), polygon('second')]};
     const cached = [result('removed-class')];

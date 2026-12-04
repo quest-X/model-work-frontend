@@ -3,9 +3,10 @@ import type {Results} from '@ultralytics/yolo';
 import {store} from '../../index';
 import {DetectionAPIDetector, DetectionResult} from '../../ai/DetectionAPIDetector';
 import {LabelStatus} from '../../data/enums/LabelStatus';
+import {LabelType} from '../../data/enums/LabelType';
 import {ImageData, LabelName, LabelPoint, LabelRect} from '../../store/labels/types';
-import {updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
-import {addInferenceHistory, toggleImageAILabelsVisibility, updateSegmentationResults} from '../../store/ai/actionCreators';
+import {updateActiveLabelViewType, updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
+import {addInferenceHistory, toggleImageAILabelsVisibility, toggleImageSegmentationLabelsVisibility, updateSegmentationResults} from '../../store/ai/actionCreators';
 import {EditorModel} from '../../staticModels/EditorModel';
 import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {LabelUtil} from '../../utils/LabelUtil';
@@ -129,17 +130,20 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
     const results = await predictBrowserTask(prepared.blob, modelName);
     assertCurrentImage();
     if (results.task === 'obb') {
-        const imagePreview = await preview(prepared.blob, results);
-        assertCurrentImage();
+        if (results.obb.length > 0) {
+            store.dispatch(updateActiveLabelViewType(LabelType.ALL));
+            if (store.getState().ai.imageAIStates.get(image.id)?.segmentationLabelsVisible === false) {
+                store.dispatch(toggleImageSegmentationLabelsVisibility(image.id));
+            }
+        }
         AISegmentationActions.applySingleResult(image, results.obb.map(box => {
             const polygon = obbCorners(box, prepared.scaleX, prepared.scaleY);
             const xs = polygon.map(point => point[0]), ys = polygon.map(point => point[1]);
             return {info: {id: box.cls, name: box.name, confidence: box.conf},
                 bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number],
-                mask: polygon};
+                mask: polygon, extra: {obb: {classId: box.cls, trackId: box.id, modelName}}};
         }));
-        return {title: `OBB：${results.obb.length} 个目标`, detail: '旋转框已保存为四点多边形',
-            preview: imagePreview};
+        return {title: `OBB：${results.obb.length} 个目标`, detail: '旋转框已显示在主画布并保存为四点多边形'};
     }
     if (results.task === 'pose') {
         const imagePreview = await preview(prepared.blob, results);

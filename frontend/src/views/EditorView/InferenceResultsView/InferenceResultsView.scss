@@ -263,6 +263,14 @@
               }
             }
           }
+
+        }
+
+        .OBBCorners {
+          margin-top: 8px;
+          color: rgba(255, 255, 255, 0.75);
+          font: 11px/1.5 'Consolas', 'Monaco', 'Courier New', monospace;
+          overflow-wrap: anywhere;
         }
       }
     }

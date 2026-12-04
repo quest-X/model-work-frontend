@@ -482,7 +482,7 @@ export interface LanguageTexts {
             size: string; // "大小"
             area: string; // "面积"
             thumbnail: string; // "缩略图"
-            objectId: string; // "对象ID"
+            objectId: string; // 结果列表中的目标序号
         };
     };
 
@@ -995,7 +995,7 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
                 size: '大小',
                 area: '面积',
                 thumbnail: '缩略图',
-                objectId: '对象'
+                objectId: '目标序号'
             }
         },
         taskManager: {
@@ -1504,7 +1504,7 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
                 size: 'Size',
                 area: 'Area',
                 thumbnail: 'Thumbnail',
-                objectId: 'Object'
+                objectId: 'Target #'
             }
         },
         taskManager: {
