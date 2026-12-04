@@ -272,6 +272,7 @@ export class Editor extends React.Component<IProps, IState> {
             event,
             EditorModel.canvas
         );
+        if (event.button === 2) editorData.mousePositionOnViewPortContent = EditorModel.mousePositionOnViewPortContent;
         EditorModel.primaryRenderingEngine.update(editorData);
 
         EditorModel.supportRenderingEngine && EditorModel.supportRenderingEngine.update(editorData);

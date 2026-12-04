@@ -180,7 +180,7 @@ function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMo
     return smartAnnotationActive
     ? (samNegativeMode
         ? (language === 'zh' ? '负点模式（单击关闭）' : 'Negative mode (click to close)')
-        : (language === 'zh' ? '点提示模式（单击关闭/双击切负点）' : 'Point prompt mode (click off / dbl-click neg)'))
+        : (language === 'zh' ? '点提示模式（左键正点，右键负点）' : 'Point prompt mode (left-click positive, right-click negative)'))
     : (language === 'zh' ? '点提示自动分割：在目标上单击放置正点，推理时自动生成完整分割；双击切负点排除区域' : 'Point-prompt auto segmentation: click on a target to place a positive point and infer the full segmentation; double-click for a negative point');
 }
 

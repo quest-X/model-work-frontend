@@ -92,7 +92,7 @@ it('preserves label filtering, smart-mode drawing and drag-only fine erasing', (
 });
 
 
-it('preserves the smart prompt click tolerance and ignores non-left clicks', () => {
+it('adds right-click negative prompts and preserves left-click and drag behavior', () => {
     jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(true);
     jest.spyOn(GeneralSelector, 'getSamNegativeMode').mockReturnValue(true);
@@ -106,7 +106,11 @@ it('preserves the smart prompt click tolerance and ignores non-left clicks', () 
     const engine = new RectRenderEngine(document.createElement('canvas'));
     const start = {...data, mousePositionOnViewPortContent: {x: 10, y: 10}};
     engine.mouseDownHandler({...start, event: new MouseEvent('mousedown', {button: 2})});
-    engine.mouseUpHandler(start);
+    engine.mouseUpHandler({...start, event: new MouseEvent('mouseup', {button: 2})});
+    expect(point).toHaveBeenCalledTimes(1);
+    expect(point).toHaveBeenCalledWith({x: 10, y: 10}, true);
+    point.mockClear();
+    engine.mouseDownHandler({...start, event: new MouseEvent('mousedown', {button: 1})});
     expect(point).not.toHaveBeenCalled();
     engine.mouseDownHandler({...start, event: new MouseEvent('mousedown', {button: 0})});
     engine.mouseUpHandler({...start, mousePositionOnViewPortContent: {x: 13, y: 10}});

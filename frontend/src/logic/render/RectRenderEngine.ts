@@ -64,16 +64,20 @@ export class RectRenderEngine extends BaseRenderEngine {
     // EVENT HANDLERS
     // =================================================================================================================
 
+    // eslint-disable-next-line complexity
     public mouseDownHandler = (data: EditorData) => {
         const isMouseOverImage: boolean = RenderEngineUtil.isMouseOverImage(data);
         const isMouseOverCanvas: boolean = RenderEngineUtil.isMouseOverCanvas(data);
         const isInLabelDragMode: boolean = GeneralSelector.getImageDragModeStatus();
 
-        // 只处理左键点击 (button === 0)，忽略中键和右键
         const mouseEvent = data.event as MouseEvent;
-        if (mouseEvent && mouseEvent.button !== 0) {
+        if (mouseEvent?.button === 2 && GeneralSelector.getSmartAnnotationActiveStatus()
+            && !isInLabelDragMode && isMouseOverCanvas && isMouseOverImage) {
+            const point = RenderEngineUtil.transferPointFromViewPortContentToImage(data.mousePositionOnViewPortContent, data);
+            SmartAnnotationActions.addPoint(point, true);
             return;
         }
+        if (mouseEvent && mouseEvent.button !== 0) return;
 
         if (isMouseOverCanvas) {
             if (isInLabelDragMode) {
@@ -116,7 +120,9 @@ export class RectRenderEngine extends BaseRenderEngine {
         }
     };
 
+    // eslint-disable-next-line complexity
     public mouseUpHandler = (data: EditorData) => {
+        if ((data.event as MouseEvent)?.button > 0) return;
         if (data.viewPortContentImageRect) {
             const mousePositionSnapped: IPoint = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
             const activeLabelRect: LabelRect = LabelsSelector.getActiveRectLabel();
