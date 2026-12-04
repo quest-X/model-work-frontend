@@ -18,7 +18,8 @@ async function createRuntime(onStage?: (stage: BrowserModelStage) => void) {
         env.backends.onnx.wasm.numThreads = 1;
     }
     onStage?.('download');
-    const options = {revision: REVISION, dtype: 'q8' as const, device: 'wasm' as const,
+    // The upstream signed q8 encoder uses a ConvInteger kernel unavailable in our WASM build.
+    const options = {revision: REVISION, dtype: 'uint8' as const, device: 'wasm' as const,
         progress_callback: ({status}: {status: string}) => {
             if (status === 'progress') onStage?.('download');
             if (status === 'done') onStage?.('load');

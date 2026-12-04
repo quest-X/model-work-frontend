@@ -90,6 +90,7 @@ Third-party notices: https://github.com/microsoft/onnxruntime/blob/main/ThirdPar
 
 Meta Segment Anything (SAM ViT-B) weights converted to ONNX by ONNX Community
 Model: https://huggingface.co/onnx-community/sam-vit-base-ONNX/tree/0a968b695af3aa98829b5daadc574daf7231c778
+The browser fetches the uint8 encoder and decoder from the pinned revision on first use.
 Source: https://github.com/facebookresearch/segment-anything
 License: Apache-2.0, https://github.com/facebookresearch/segment-anything/blob/main/LICENSE
 Transformers.js 3.8.1: https://github.com/huggingface/transformers.js (Apache-2.0, see Transformers-js-Apache-2.0.txt)
