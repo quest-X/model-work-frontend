@@ -10,6 +10,8 @@ import {GeneralActionTypes} from '../../../store/general/types';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import {AIModel} from '../../../store/aimodels/types';
 import {getDefaultCoreServiceBase, resolveEngineBaseUrl} from '../../../utils/DefaultBackendUrl';
+import {isDemoMode} from '../../../demo/DemoMode';
+import {DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
 
 export interface YOLOModelFamily {
     id: string;
@@ -96,6 +98,7 @@ export const CallModelPopup: React.FC<IProps> = ({
     };
 
     useEffect(() => {
+        if (isDemoMode) return;
         fetch(`${derivedBaseUrl}/available-models`)
             .then(r => r.json())
             .then(data => {
@@ -121,6 +124,13 @@ export const CallModelPopup: React.FC<IProps> = ({
     };
 
     const onAccept = () => {
+        if (isDemoMode) {
+            const model = demoInferenceModels.find(entry => entry.name === selectedId);
+            if (!model) return;
+            window.dispatchEvent(new CustomEvent(DEMO_MODEL_SELECTED, {detail: model.name}));
+            PopupActions.close();
+            return;
+        }
         if (selectedId === 'ocr') {
             updateActivePopupType(PopupWindowType.OCR);
             return;
@@ -171,6 +181,30 @@ export const CallModelPopup: React.FC<IProps> = ({
     const hasCoreEngine = coreEngines.length > 0;
 
     const zhTexts = language === Language.CHINESE;
+    const demoLabels = demoInferenceLabels(zhTexts);
+
+    const renderDemoModelGroup = (task: 'detect' | 'segment', title: string) =>
+        <section className='ModelSection' aria-label={title}>
+            <h2 className='SectionHeader'>{title}</h2>
+            <div className='Options'>
+                {demoInferenceModels.filter(model => model.task === task).map(model =>
+                    <label className='OptionsItem' key={model.name}>
+                        <input type='radio' name='demo-inference-model' checked={selectedId === model.name}
+                            onChange={() => setSelectedId(model.name)}/>
+                        {model.displayName}
+                    </label>
+                )}
+            </div>
+        </section>;
+
+    const renderDemoContent = () => <div className='CallModelPopupContent CallModelPopupContent--demo'>
+        {renderDemoModelGroup('detect', demoLabels.detection)}
+        {renderDemoModelGroup('segment', demoLabels.segmentation)}
+        <section className='ModelSection' aria-label={demoLabels.ocr}>
+            <h2 className='SectionHeader'>{demoLabels.ocr}</h2>
+            <p className='ModelAvailability'>{demoLabels.ocrAvailability}</p>
+        </section>
+    </div>;
 
     // Existing model-family rendering intentionally keeps all platform branches together.
     // eslint-disable-next-line complexity
@@ -213,7 +247,7 @@ export const CallModelPopup: React.FC<IProps> = ({
     return (
         <GenericYesNoPopup
             title={currentTexts.popups.callModel.title}
-            renderContent={renderContent}
+            renderContent={isDemoMode ? renderDemoContent : renderContent}
             acceptLabel={currentTexts.popups.callModel.acceptButton}
             onAccept={onAccept}
             disableAcceptButton={acceptDisabled}

@@ -15,6 +15,16 @@
   flex: 1;
   min-width: 700px;
 
+  &--demo {
+    .ModelSection .SectionHeader {
+      margin-top: 0;
+      text-transform: none;
+    }
+
+    .OptionsItem input { margin: 0 8px 0 0; }
+    .ModelAvailability { color: #bbb; font-size: 13px; margin: 8px 0 0; }
+  }
+
   .ModelSection {
     padding: 0 40px 12px 40px;
 

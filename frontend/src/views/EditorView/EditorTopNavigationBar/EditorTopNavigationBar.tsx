@@ -37,8 +37,9 @@ import { getTimelineRange, FrameRange } from '../VideoTimeline/VideoTimeline';
 import { NotificationUtil } from '../../../utils/NotificationUtil';
 import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
 import { isDemoMode } from '../../../demo/DemoMode';
-import {BROWSER_DETECTION_MODELS, selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
+import {selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
 import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
+import {DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
 
@@ -484,8 +485,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 切换模型：调用后端 /switch-model，立即乐观更新；切换成功后强制刷新一次状态
     const fetchModelsRef = useRef<() => void>();
+    const initializedRef = useRef(false);
     const switchModel = useCallback((modelName: string): Promise<boolean> => {
         if (isDemoMode) {
+            initializedRef.current = true;
             if (modelName === BROWSER_SAM_MODEL) {
                 setActiveModelName(modelName);
                 ActiveModel.setSegmentation(modelName);
@@ -525,7 +528,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 轮询后端获取已加载模型列表 + 模型类型
     // 注意：health 返回的 "model" 始终是 detection slot，不反映用户的最后选择。
     // activeModelName 仅在首次加载或用户主动切换时设置，轮询不覆盖。
-    const initializedRef = useRef(false);
     const loadedModelsRef = useRef<string[]>([]);
     const lastConnectedRef = useRef(false);
     useEffect(() => {
@@ -551,7 +553,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 if (data.loaded_models) {
                     const prev = loadedModelsRef.current;
                     const curr = data.loaded_models as string[];
-                    if (initializedRef.current) {
+                    if (!isDemoMode && initializedRef.current) {
                         const newModels = curr.filter(m => !prev.includes(m));
                         if (newModels.length > 0) {
                             setActiveModelName(newModels[newModels.length - 1]);
@@ -620,12 +622,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 模型下拉选项（useMemo 避免重复计算）
     const modelDropdownEntries = useMemo(() => {
-        if (isDemoMode) return [...BROWSER_DETECTION_MODELS.map(name => ({
-            name, label: language === 'zh' ? '检测模型' : 'Detection',
-            displayName: `ultralytics/${name.replace(/\.onnx$/, '')}`,
-            group: 'models' as const, task: 'detect' as const,
-        })), {name: BROWSER_SAM_MODEL, label: 'SAM', displayName: 'Meta/SAM ViT-B',
-            group: 'models' as const, task: 'segment' as const}];
+        if (isDemoMode) return demoInferenceModels.map(model => ({
+            ...model, label: model.task === 'segment' ? 'SAM' : (language === 'zh' ? '检测模型' : 'Detection'),
+            group: 'models' as const,
+        }));
         const zh = language === 'zh';
         const allBuiltins = [...YOLO_MODEL_FAMILIES, ...SEG_MODEL_FAMILIES].flatMap(f => f.variants);
         const isCustomName = (name: string) => !allBuiltins.includes(name.replace(/\.(pt|onnx)$/i, ''));
@@ -1004,6 +1004,31 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         </div>
     );
 
+    const selectDemoModel = useCallback((name: string) => {
+        const useSam = name === BROWSER_SAM_MODEL;
+        setUseModelMultiSelect(false);
+        setSelectedModelNames([]);
+        void switchModel(name);
+        updateSmartAnnotationActiveStatusAction(useSam);
+        if (useSam) {
+            updateEraserModeAction(false);
+            updateImageDragModeStatusAction(false);
+            updateSamNegativeModeAction(false);
+            updateActiveLabelType(LabelType.ALL);
+        }
+    }, [switchModel, updateSmartAnnotationActiveStatusAction, updateEraserModeAction, updateImageDragModeStatusAction,
+        updateSamNegativeModeAction, updateActiveLabelType]);
+
+    useEffect(() => {
+        if (!isDemoMode) return;
+        const onModelSelected = (event: Event) => {
+            const model = demoInferenceModels.find(entry => entry.name === (event as CustomEvent<string>).detail);
+            if (model) selectDemoModel(model.name);
+        };
+        window.addEventListener(DEMO_MODEL_SELECTED, onModelSelected);
+        return () => window.removeEventListener(DEMO_MODEL_SELECTED, onModelSelected);
+    }, [selectDemoModel]);
+
     const toggleModel = (name: string) => {
         if (isDemoMode && name === BROWSER_SAM_MODEL) {
             if (effectiveSelectedModelNames.includes(name)) {
@@ -1012,21 +1037,11 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 updateSmartAnnotationActiveStatusAction(false);
                 return;
             }
-            setUseModelMultiSelect(false);
-            setSelectedModelNames([]);
-            void switchModel(name);
-            updateEraserModeAction(false);
-            updateImageDragModeStatusAction(false);
-            updateSmartAnnotationActiveStatusAction(true);
-            updateSamNegativeModeAction(false);
-            updateActiveLabelType(LabelType.ALL);
+            selectDemoModel(name);
             return;
         }
         if (isDemoMode && smartAnnotationActive) {
-            updateSmartAnnotationActiveStatusAction(false);
-            setUseModelMultiSelect(false);
-            setSelectedModelNames([]);
-            void switchModel(name);
+            selectDemoModel(name);
             return;
         }
         setUseModelMultiSelect(true);
@@ -1115,6 +1130,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     };
 
     const summaryChoices = [...new Map([...retainedInferenceChoices, ...selectedInferenceChoices].map(choice => [choice.id, choice])).values()];
+    const demoLabels = demoInferenceLabels(language === 'zh');
 
     // eslint-disable-next-line complexity
     const renderInferenceChoices = () => isDemoMode ? (
@@ -1131,11 +1147,14 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             </details>
             <details open>
                 <summary>{language === 'zh' ? '内置模型' : 'Built-in models'} ({modelDropdownEntries.length})</summary>
-                <details open><summary>Ultralytics · {language === 'zh' ? '检测模型' : 'Detection'}</summary>
+                <details open><summary>{demoLabels.detection}</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'detect').map(renderModelRow)}
                 </details>
-                <details open><summary>Meta · {language === 'zh' ? '分割模型' : 'Segmentation'}</summary>
+                <details open><summary>{demoLabels.segmentation}</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'segment').map(renderModelRow)}
+                </details>
+                <details><summary>{demoLabels.ocr}</summary>
+                    <div className='InferenceMenuStatus'>{demoLabels.ocrAvailability}</div>
                 </details>
             </details>
             <div className='InferenceMenuStatus'>{language === 'zh'

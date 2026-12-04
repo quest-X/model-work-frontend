@@ -4,20 +4,28 @@ import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {store} from '../../../../testUtils/storeStub';
 import EditorTopNavigationBar from '../EditorTopNavigationBar';
 import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
+import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
+import {Language} from '../../../../data/LanguageConfig';
 
 jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../../demo/DemoMode'), isDemoMode: true}));
 
-it('offers selected and built-in model groups and switches YOLO and SAM', async () => {
+beforeEach(() => {
     global.fetch = jest.fn().mockImplementation(async (input: string) => ({
         json: async () => input.endsWith('/health')
             ? {model: 'yolo26n.onnx', loaded_models: ['yolo26n.onnx'], model_tasks: {'yolo26n.onnx': 'detect'}}
             : {models: []},
     }));
+});
+
+it('offers selected and built-in model groups and switches YOLO and SAM', async () => {
     const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
     await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'ultralytics/yolo26n'));
-    fireEvent.click(container.querySelector('[data-action="select-inference-model"]')!);
+    fireEvent.click(screen.getByTitle('ultralytics/yolo26n'));
     expect(screen.getByText(/已选模型/)).toBeInTheDocument();
     expect(screen.getByText(/内置模型/)).toBeInTheDocument();
+    expect(screen.getByText('Ultralytics 检测模型')).toBeInTheDocument();
+    expect(screen.getByText('Meta 分割模型')).toBeInTheDocument();
+    expect(screen.getByText('PaddleOCR 字符识别')).toBeInTheDocument();
     expect(screen.queryByText(/外部模型/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('ultralytics/yolo11n'));
     expect(getBrowserDetector()).toBe('yolo11n.onnx');
@@ -26,4 +34,33 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     expect(store.getState().general.smartAnnotationActive).toBe(true);
     expect(store.getState().general.eraserMode).toBe(false);
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
+});
+
+it('selects the same browser models from the inference system popup', async () => {
+    const updatePopup = jest.fn();
+    const {container} = render(<Provider store={store}>
+        <EditorTopNavigationBar/>
+        <CallModelPopup updateActivePopupType={updatePopup} language={Language.CHINESE}
+            aiModels={[]} activeAIModelId={null}/>
+    </Provider>);
+    const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
+        'Ultralytics 检测模型', 'Meta 分割模型', 'PaddleOCR 字符识别',
+    ]);
+    expect(screen.getByText('需连接自托管推理引擎')).toBeInTheDocument();
+    expect(screen.getAllByRole('radio')).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole('radio', {name: 'Meta/SAM ViT-B'}));
+    fireEvent.click(screen.getByText('进入'));
+    expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
+    expect(store.getState().general.smartAnnotationActive).toBe(true);
+
+    fireEvent.click(screen.getByRole('radio', {name: 'ultralytics/yolov8n'}));
+    fireEvent.click(screen.getByText('进入'));
+    expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolov8n');
+    expect(getBrowserDetector()).toBe('yolov8n.onnx');
+    expect(store.getState().general.smartAnnotationActive).toBe(false);
+    expect(updatePopup).not.toHaveBeenCalled();
+    expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/load-model'))).toBe(true);
 });
