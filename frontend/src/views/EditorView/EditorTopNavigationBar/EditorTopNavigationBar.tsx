@@ -175,7 +175,7 @@ function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMo
         return language === 'zh' ? '点提示自动分割（需先加载 SAM 分割模型）' : 'Point-prompt auto segmentation (load a SAM segmentation model first)';
     }
     if (isDemoMode && !smartAnnotationActive) {
-        return language === 'zh' ? '点提示自动分割（自动选择 Meta/SAM ViT-B）' : 'Point-prompt segmentation (selects Meta/SAM ViT-B)';
+        return language === 'zh' ? '绘制点标签' : 'Point-prompt segmentation (selects Meta/SAM ViT-B)';
     }
     return smartAnnotationActive
     ? (samNegativeMode
