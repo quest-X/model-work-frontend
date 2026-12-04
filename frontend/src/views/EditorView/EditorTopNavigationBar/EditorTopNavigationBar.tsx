@@ -28,6 +28,7 @@ import { DetectionAPIDetector } from '../../../ai/DetectionAPIDetector';
 import { getEngineBaseUrl } from '../../../utils/DefaultBackendUrl';
 import { ActiveModel } from '../../../ai/ActiveModel';
 import { SmartAnnotationActions } from '../../../logic/actions/SmartAnnotationActions';
+import {recognizeCurrentImage} from '../../../logic/actions/BrowserOcrActions';
 import { AIModelsSelector } from '../../../store/selectors/AIModelsSelector';
 import { YOLO_MODEL_FAMILIES, SEG_MODEL_FAMILIES, prepareModelLoad, YOLOModelFamily } from '../../PopupView/CallModelPopup/CallModelPopup';
 import { EditorActions } from '../../../logic/actions/EditorActions';
@@ -867,6 +868,43 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
     };
 
+    const ocrRequest = useRef<AbortController | null>(null);
+
+    const runBrowserOcr = useCallback(async (activeImageData: ImageData) => {
+        const controller = new AbortController();
+        ocrRequest.current = controller;
+        updateFullImageInferenceStatus(true);
+        const note = NotificationUtil.createInferenceProgressNotification();
+        store.dispatch(submitNewNotification(note));
+        controller.signal.addEventListener('abort', () => {
+            if (ocrRequest.current === controller) {
+                ocrRequest.current = null;
+                updateFullImageInferenceStatus(false);
+                store.dispatch(deleteNotificationById(note.id));
+            }
+        }, {once: true});
+        try {
+            const count = await recognizeCurrentImage(activeImageData, controller.signal);
+            if (!controller.signal.aborted) {
+                store.dispatch(submitNewNotification(NotificationUtil.createSuccessNotification({
+                    header: language === 'zh' ? '文字识别完成' : 'Text recognition complete',
+                    description: language === 'zh' ? `识别到 ${count} 个文字区域` : `${count} text regions found`,
+                })));
+            }
+        } catch (error) {
+            if (!controller.signal.aborted) store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
+                header: language === 'zh' ? '文字识别失败' : 'Text recognition failed',
+                description: error instanceof Error ? error.message : String(error),
+            })));
+        } finally {
+            if (ocrRequest.current === controller) {
+                ocrRequest.current = null;
+                updateFullImageInferenceStatus(false);
+                store.dispatch(deleteNotificationById(note.id));
+            }
+        }
+    }, [language, updateFullImageInferenceStatus]);
+
     const runInference = useCallback(async () => {
         setShowInferenceMenu(false);
         if (isFullImageInferenceInProgress) {
@@ -891,7 +929,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         });
 
         if (isBrowserOcrSelected) {
-            updateActivePopupTypeAction(PopupWindowType.OCR);
+            await runBrowserOcr(activeImageData);
             return;
         }
 
@@ -941,6 +979,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         updateFullImageInferenceStatus,
         isSegModel,
         isBrowserOcrSelected,
+        runBrowserOcr,
         isBrowserSamSelected,
         updateActivePopupTypeAction,
         smartAnnotationActive,
@@ -1212,6 +1251,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             onClick={() => {
                 if (isFullImageInferenceInProgress) {
                     multiInferenceCancelledRef.current = true;
+                    ocrRequest.current?.abort();
                     updateFullImageInferenceStatus(false);
                 } else {
                     void runInference();

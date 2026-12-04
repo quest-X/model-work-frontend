@@ -5,11 +5,13 @@ import {store} from '../../../../testUtils/storeStub';
 import EditorTopNavigationBar from '../EditorTopNavigationBar';
 import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
 import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
-import {PopupWindowType} from '../../../../data/enums/PopupWindowType';
+import {recognizeCurrentImage} from '../../../../logic/actions/BrowserOcrActions';
 import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/actionCreators';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
 import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
+
+jest.mock('../../../../logic/actions/BrowserOcrActions', () => ({recognizeCurrentImage: jest.fn().mockResolvedValue(1)}));
 
 jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../../demo/DemoMode'), isDemoMode: true}));
 
@@ -118,7 +120,8 @@ it('runs the selected OCR model on the current media through the inference butto
     fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
     expect(toolbarModel).toHaveAttribute('title', 'PP-OCRv5 Mobile');
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));
-    expect(store.getState().general.activePopupType).toBe(PopupWindowType.OCR);
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: '推理 x1'})); });
+    expect(recognizeCurrentImage).toHaveBeenCalledWith(expect.objectContaining({fileData: expect.any(File)}), expect.any(AbortSignal));
+    expect(store.getState().general.activePopupType).toBeNull();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/switch-model'))).toBe(true);
 });
