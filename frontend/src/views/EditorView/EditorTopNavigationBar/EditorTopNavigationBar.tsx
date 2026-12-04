@@ -127,7 +127,6 @@ interface IProps {
     isFullImageInferenceInProgress: boolean;
     imageAIStates: AppState['ai']['imageAIStates'];
     activeLabelType: LabelType;
-    activeLabelViewType: LabelType;
     language: Language;
     isAIDisabled: boolean;
     activeImageIndex: number;
@@ -164,9 +163,12 @@ function getInferenceTargets(imagesData: ImageData[], activeImageData: ImageData
     return {isBatchMode: targets.length > 1, targets};
 }
 
-function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMode: boolean, language: Language, isSAMLoaded: boolean): string {
-    if (!isSAMLoaded) {
+function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMode: boolean, language: Language, canUsePointPrompt: boolean): string {
+    if (!canUsePointPrompt) {
         return language === 'zh' ? '点提示自动分割（需先加载 SAM 分割模型）' : 'Point-prompt auto segmentation (load a SAM segmentation model first)';
+    }
+    if (isDemoMode && !smartAnnotationActive) {
+        return language === 'zh' ? '点提示自动分割（自动选择 Meta/SAM ViT-B）' : 'Point-prompt segmentation (selects Meta/SAM ViT-B)';
     }
     return smartAnnotationActive
     ? (samNegativeMode
@@ -201,7 +203,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         isFullImageInferenceInProgress,
         imageAIStates,
         activeLabelType,
-        activeLabelViewType,
         language,
         activeImageIndex,
         imagesData,
@@ -376,74 +377,17 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 展示完整文件名（含扩展名），方便用户辨认模型
 
 
-    // 智能标注需要 SAM 系列分割模型；检查已加载模型中是否有 SAM 家族
-    const isSAMLoaded = useMemo(
-        () => (isDemoMode && activeModelName === BROWSER_SAM_MODEL) ||
-            loadedModels.some(name => /^(sam2|sam3|sam_|mobile_sam|FastSAM)/i.test(name)),
-        [loadedModels, activeModelName]
+    const canUsePointPrompt = useMemo(
+        () => isDemoMode || loadedModels.some(name => /^(sam2|sam3|sam_|mobile_sam|FastSAM)/i.test(name)),
+        [loadedModels]
     );
+    const pointPromptActive = smartAnnotationActive && (!isDemoMode || activeModelName === BROWSER_SAM_MODEL);
     // 目标跟踪需要 memory-based SAM 家族（SAM 2 / SAM 3），只有它们有跨帧 memory attention
     // SAM 1 / MobileSAM / FastSAM / YOLO-seg 没有 tracking 能力，按钮保持 disabled
     const isTrackingModelLoaded = useMemo(
         () => !isDemoMode && loadedModels.some(name => /^(sam2|sam3)/i.test(name)),
         [loadedModels]
     );
-
-    // 智能标注按钮：单击 = 激活正点 / 关闭，双击 = 激活负点
-    // 用 200ms 延迟区分单击与双击，避免双击时先触发单击
-    const smartAnnotationOnClick = useCallback(() => {
-        if (!isSAMLoaded) {
-            updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
-            return;
-        }
-        if (smartClickTimerRef.current) {
-            clearTimeout(smartClickTimerRef.current);
-            smartClickTimerRef.current = null;
-        }
-        smartClickTimerRef.current = setTimeout(() => {
-            smartClickTimerRef.current = null;
-            if (smartAnnotationActive) {
-                // 已激活 → 关闭智能标注
-                // 保持 ALL 视图，否则切回 RECT 视图时 SAM 生成的 polygon 会不可见
-                updateSmartAnnotationActiveStatusAction(false);
-                updateSamNegativeModeAction(false);
-                updateActiveLabelType(LabelType.ALL);
-            } else {
-                // 未激活 → 激活正点模式
-                updateSmartAnnotationActiveStatusAction(true);
-                updateSamNegativeModeAction(false);
-                updateActiveLabelType(LabelType.ALL);
-                if (trackingMode) updateTrackingModeStatusAction(false);
-                if (imageDragMode) updateImageDragModeStatusAction(false);
-            }
-        }, 200);
-    }, [isSAMLoaded, smartAnnotationActive, trackingMode, imageDragMode, activeLabelViewType,
-        updateSmartAnnotationActiveStatusAction, updateSamNegativeModeAction,
-        updateActiveLabelType, updateTrackingModeStatusAction, updateImageDragModeStatusAction,
-        updateActivePopupTypeAction]);
-
-    // 智能标注按钮双击 → 激活负点模式
-    const smartAnnotationOnDoubleClick = useCallback(() => {
-        if (!isSAMLoaded) {
-            updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
-            return;
-        }
-        // 取消待执行的单击
-        if (smartClickTimerRef.current) {
-            clearTimeout(smartClickTimerRef.current);
-            smartClickTimerRef.current = null;
-        }
-        updateSamNegativeModeAction(true);
-        if (!smartAnnotationActive) {
-            updateSmartAnnotationActiveStatusAction(true);
-            updateActiveLabelType(LabelType.ALL);
-            if (trackingMode) updateTrackingModeStatusAction(false);
-            if (imageDragMode) updateImageDragModeStatusAction(false);
-        }
-    }, [isSAMLoaded, smartAnnotationActive, trackingMode, imageDragMode,
-        updateSmartAnnotationActiveStatusAction, updateSamNegativeModeAction,
-        updateActiveLabelType, updateTrackingModeStatusAction, updateImageDragModeStatusAction,
-        updateActivePopupTypeAction]);
 
     // 检索按钮：只负责切换 trackingMode，不涉及正/负点逻辑
     const trackingOnClick = useCallback(() => {
@@ -468,7 +412,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 智能标注激活时自动切换到 SAM 模型
     useEffect(() => {
-        if (smartAnnotationActive) {
+        if (!isDemoMode && smartAnnotationActive) {
             const samModel = loadedModels.find(name => /^(sam2|sam3|sam_|mobile_sam|FastSAM)/i.test(name));
             if (samModel && samModel !== activeModelName) {
                 const url = `${getEngineBaseUrl()}/switch-model`;
@@ -524,6 +468,68 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         pendingModelSwitchesRef.current.set(modelName, request);
         return request;
     }, [detSlotName, segSlotName]);
+
+    const selectDemoModel = useCallback((name: string, negativePoint = false) => {
+        const useSam = name === BROWSER_SAM_MODEL;
+        setUseModelMultiSelect(false);
+        setSelectedModelNames([]);
+        void switchModel(name);
+        updateSmartAnnotationActiveStatusAction(useSam);
+        if (useSam) {
+            updateEraserModeAction(false);
+            updateImageDragModeStatusAction(false);
+            updateSamNegativeModeAction(negativePoint);
+            updateActiveLabelType(LabelType.ALL);
+        }
+    }, [switchModel, updateSmartAnnotationActiveStatusAction, updateEraserModeAction, updateImageDragModeStatusAction,
+        updateSamNegativeModeAction, updateActiveLabelType]);
+
+    const activatePointPrompt = (negativePoint: boolean) => {
+        if (isDemoMode && !pointPromptActive) {
+            selectDemoModel(BROWSER_SAM_MODEL, negativePoint);
+            return;
+        }
+        updateSamNegativeModeAction(negativePoint);
+        if (!pointPromptActive) {
+            updateSmartAnnotationActiveStatusAction(true);
+            updateActiveLabelType(LabelType.ALL);
+            if (trackingMode) updateTrackingModeStatusAction(false);
+            if (imageDragMode) updateImageDragModeStatusAction(false);
+        }
+    };
+
+    const clearSmartClickTimer = () => {
+        if (smartClickTimerRef.current !== null) clearTimeout(smartClickTimerRef.current);
+        smartClickTimerRef.current = null;
+    };
+
+    // Delay single clicks so a double click can select the negative prompt directly.
+    const smartAnnotationOnClick = () => {
+        if (!canUsePointPrompt) {
+            updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
+            return;
+        }
+        clearSmartClickTimer();
+        smartClickTimerRef.current = setTimeout(() => {
+            smartClickTimerRef.current = null;
+            if (pointPromptActive) {
+                updateSmartAnnotationActiveStatusAction(false);
+                updateSamNegativeModeAction(false);
+                updateActiveLabelType(LabelType.ALL);
+            } else {
+                activatePointPrompt(false);
+            }
+        }, 200);
+    };
+
+    const smartAnnotationOnDoubleClick = () => {
+        if (!canUsePointPrompt) {
+            updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
+            return;
+        }
+        clearSmartClickTimer();
+        activatePointPrompt(true);
+    };
 
     // 轮询后端获取已加载模型列表 + 模型类型
     // 注意：health 返回的 "model" 始终是 detection slot，不反映用户的最后选择。
@@ -944,15 +950,15 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             {
                 getButtonWithTooltip(
                     'smart-annotation',
-                    getSmartAnnotationTooltip(smartAnnotationActive, samNegativeMode, language, isSAMLoaded),
+                    getSmartAnnotationTooltip(pointPromptActive, samNegativeMode, language, canUsePointPrompt),
                     'ico/point.png',
                     'smart-annotation',
-                    smartAnnotationActive && !eraserMode,
+                    pointPromptActive && !eraserMode,
                     undefined,
                     smartAnnotationOnClick,
                     false,
                     smartAnnotationOnDoubleClick,
-                    smartAnnotationActive && samNegativeMode ? 'active-negative' : undefined,
+                    pointPromptActive && samNegativeMode ? 'active-negative' : undefined,
                 )
             }
             {
@@ -1003,21 +1009,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             }
         </div>
     );
-
-    const selectDemoModel = useCallback((name: string) => {
-        const useSam = name === BROWSER_SAM_MODEL;
-        setUseModelMultiSelect(false);
-        setSelectedModelNames([]);
-        void switchModel(name);
-        updateSmartAnnotationActiveStatusAction(useSam);
-        if (useSam) {
-            updateEraserModeAction(false);
-            updateImageDragModeStatusAction(false);
-            updateSamNegativeModeAction(false);
-            updateActiveLabelType(LabelType.ALL);
-        }
-    }, [switchModel, updateSmartAnnotationActiveStatusAction, updateEraserModeAction, updateImageDragModeStatusAction,
-        updateSamNegativeModeAction, updateActiveLabelType]);
 
     useEffect(() => {
         if (!isDemoMode) return;
@@ -1521,7 +1512,6 @@ const mapStateToProps = (state: AppState) => ({
     isFullImageInferenceInProgress: state.ai.isFullImageInferenceInProgress,
     imageAIStates: state.ai.imageAIStates,
     activeLabelType: state.labels.activeLabelType,
-    activeLabelViewType: state.labels.activeLabelViewType,
     language: state.general.language,
     isAIDisabled: state.ai.isAIDisabled,
     activeImageIndex: state.labels.activeImageIndex,

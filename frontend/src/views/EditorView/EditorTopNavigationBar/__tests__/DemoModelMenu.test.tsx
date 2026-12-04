@@ -1,11 +1,12 @@
 import React from 'react';
 import {Provider} from 'react-redux';
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {store} from '../../../../testUtils/storeStub';
 import EditorTopNavigationBar from '../EditorTopNavigationBar';
 import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
 import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
 import {Language} from '../../../../data/LanguageConfig';
+import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
 
 jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../../demo/DemoMode'), isDemoMode: true}));
 
@@ -15,6 +16,45 @@ beforeEach(() => {
             ? {model: 'yolo26n.onnx', loaded_models: ['yolo26n.onnx'], model_tasks: {'yolo26n.onnx': 'detect'}}
             : {models: []},
     }));
+});
+
+it.each([
+    {negative: false, restoredTool: false},
+    {negative: false, restoredTool: true},
+    {negative: true, restoredTool: false},
+])('selects the built-in SAM from the point tool (negative=$negative, restored=$restoredTool)', async ({
+    negative, restoredTool,
+}) => {
+    store.dispatch(updateSmartAnnotationActiveStatus(restoredTool));
+    store.dispatch(updateEraserMode(true));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
+    const pointTool = screen.getByAltText('smart-annotation');
+
+    jest.useFakeTimers();
+    try {
+        fireEvent.click(pointTool);
+        if (negative) {
+            fireEvent.click(pointTool);
+            fireEvent.doubleClick(pointTool);
+        }
+        act(() => jest.advanceTimersByTime(200));
+        expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
+        expect(store.getState().general).toMatchObject({
+            activePopupType: null, smartAnnotationActive: true, eraserMode: false, samNegativeMode: negative,
+        });
+        expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).endsWith('/switch-model'))).toBe(true);
+
+        fireEvent.click(pointTool);
+        act(() => jest.advanceTimersByTime(200));
+        expect(store.getState().general).toMatchObject({
+            activePopupType: null, smartAnnotationActive: false, samNegativeMode: false,
+        });
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 it('offers selected and built-in model groups and switches YOLO and SAM', async () => {
