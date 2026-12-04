@@ -110,5 +110,10 @@
   "homepage": "https://model.work/",
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "@huggingface/transformers": {
+      "sharp": "0.35.5"
+    }
   }
 }
