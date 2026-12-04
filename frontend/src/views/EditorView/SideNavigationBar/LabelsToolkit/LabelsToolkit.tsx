@@ -95,7 +95,7 @@ class LabelsToolkit extends React.Component<IProps, IState> {
         this.props.updateActiveLabelId(null);
         // 智能标注未激活时：顺带把顶部工具也切到对应视图的编辑模式
         //   查看全部 → ALL 手拖模式
-        //   原点标签 → 绘制点
+        //   点标签 → 绘制点
         //   检测标签 → 绘制矩形框
         //   分割标签 → 绘制多边形
         // 智能标注激活时：只改视图，工具保持智能标注
