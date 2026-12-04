@@ -15,6 +15,7 @@ import {EventType} from "../../../../data/enums/EventType";
 import {LabelStatus} from "../../../../data/enums/LabelStatus";
 import {toggleImageSelection, selectImageRange, selectAllImages, updateImageData} from "../../../../store/labels/actionCreators";
 import {store} from "../../../../index";
+import {Settings} from '../../../../settings/Settings';
 import {Language, LanguageConfig} from "../../../../data/LanguageConfig";
 
 interface IProps {
@@ -378,7 +379,7 @@ export class ImagesList extends React.Component<IProps, IState> {
                 {this.props.imagesData.length > 0 && indices.length === 0 &&
                     <div className='images-list-no-match' role='status'>{zh ? '没有符合筛选条件的图像' : 'No matching images'}</div>}
                 {!!size && indices.length > 0 && <VirtualList
-                    size={{width: size.width, height: Math.max(0, size.height - 29)}}
+                    size={{width: size.width, height: Math.max(0, size.height - (Settings.EDITOR_TOP_NAVIGATION_BAR_HEIGHT_PX - 1))}}
                     childSize={{width: 150, height: 150}}
                     childCount={indices.length}
                     childRender={this.renderImagePreview}

@@ -1,3 +1,5 @@
+@import '../../../../settings/Settings';
+
 .ImagesList {
   align-self: stretch;
   flex: 1;
@@ -8,8 +10,10 @@
   .images-list-filters {
     display: flex;
     gap: 4px;
-    height: 29px;
-    padding: 3px 6px;
+    height: $editorTopNavigationBarHeight;
+    align-items: center;
+    padding: 0 6px;
+    border-bottom: solid 1px $darkThemeFirstColor;
     box-sizing: border-box;
     background: rgba(0, 0, 0, 0.08);
 
