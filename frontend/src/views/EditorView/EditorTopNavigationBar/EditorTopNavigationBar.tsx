@@ -116,6 +116,7 @@ const getButtonWithTooltip = (
 };
 
 interface IProps {
+    onBrowserTaskOutcome?: (imageId: string, outcome: BrowserTaskOutcome | null) => void;
     activeContext: ContextType;
     updateImageDragModeStatusAction: (imageDragMode: boolean) => void;
     updateSmartAnnotationActiveStatusAction: (smartAnnotationActive: boolean) => void;
@@ -194,6 +195,7 @@ function hasInference(models: unknown[]) { return models.length > 0; }
 const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNavigationBarView(
     {
         activeContext,
+        onBrowserTaskOutcome,
         updateImageDragModeStatusAction,
         updateSmartAnnotationActiveStatusAction,
         updateTrackingModeStatusAction,
@@ -369,7 +371,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const [selectedModelNames, setSelectedModelNames] = useState<string[]>([]);
     const [useModelMultiSelect, setUseModelMultiSelect] = useState(false);
     const [runningModelLabel, setRunningModelLabel] = useState('');
-    const [browserTaskOutcome, setBrowserTaskOutcome] = useState<BrowserTaskOutcome | null>(null);
     const [browserTaskRunning, setBrowserTaskRunning] = useState(false);
     const [retainedInferenceChoices, setRetainedInferenceChoices] = useState<InferenceChoice[]>([]);
     const multiInferenceCancelledRef = useRef(false);
@@ -903,12 +904,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const runSelectedBrowserTask = useCallback(async (activeImageData: ImageData) => {
         setBrowserTaskRunning(true);
         updateFullImageInferenceStatus(true);
-        setBrowserTaskOutcome(null);
+        onBrowserTaskOutcome?.(activeImageData.id, null);
         const note = NotificationUtil.createInferenceProgressNotification();
         store.dispatch(submitNewNotification(note));
         try {
             const outcome = await runBrowserTask(activeImageData, activeModelName);
-            setBrowserTaskOutcome(outcome);
+            onBrowserTaskOutcome?.(activeImageData.id, outcome);
             store.dispatch(submitNewNotification(NotificationUtil.createSuccessNotification({
                 header: outcome.title, description: outcome.detail,
             })));
@@ -922,7 +923,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             updateFullImageInferenceStatus(false);
             store.dispatch(deleteNotificationById(note.id));
         }
-    }, [activeModelName, language, updateFullImageInferenceStatus]);
+    }, [activeModelName, language, onBrowserTaskOutcome, updateFullImageInferenceStatus]);
 
     // eslint-disable-next-line complexity
     const runInference = useCallback(async () => {
@@ -1562,15 +1563,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     return (
         <div className={getClassName()} ref={toolbarRef}>
             {renderToolbarContent()}
-            {browserTaskOutcome?.preview && <div className='BrowserTaskPreview' role='dialog'
-                aria-label={browserTaskOutcome.title}>
-                <div className='BrowserTaskPreviewHeader'>
-                    <strong>{browserTaskOutcome.title}</strong>
-                    <button type='button' onClick={() => setBrowserTaskOutcome(null)} aria-label='关闭预览'>×</button>
-                </div>
-                <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
-                <p>{browserTaskOutcome.detail}</p>
-            </div>}
         </div>
     );
 });

@@ -151,6 +151,8 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
     const results = await predictBrowserTask(prepared.blob, modelName);
     assertCurrentImage();
     if (results.task === 'obb') {
+        const imagePreview = await preview(prepared.blob, results);
+        assertCurrentImage();
         AISegmentationActions.applySingleResult(image, results.obb.map(box => {
             const polygon = obbCorners(box, prepared.scaleX, prepared.scaleY);
             const xs = polygon.map(point => point[0]), ys = polygon.map(point => point[1]);
@@ -158,7 +160,8 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
                 bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number],
                 mask: polygon};
         }));
-        return {title: `OBB：${results.obb.length} 个目标`, detail: '旋转框已保存为四点多边形'};
+        return {title: `OBB：${results.obb.length} 个目标`, detail: '旋转框已保存为四点多边形',
+            preview: imagePreview};
     }
     if (results.task === 'pose') {
         const imagePreview = await preview(prepared.blob, results);
@@ -176,8 +179,10 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
     }
     if (results.task === 'depth') {
         const range = results.depth_range;
+        const imagePreview = await preview(prepared.blob, results);
+        assertCurrentImage();
         return {title: '深度估计', detail: range ? `估计范围 ${range[0].toFixed(2)}–${range[1].toFixed(2)} 米` : '彩色深度图预览',
-            preview: await preview(prepared.blob, results)};
+            preview: imagePreview};
     }
     throw new Error(`Unsupported browser task: ${results.task}`);
 }

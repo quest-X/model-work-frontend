@@ -6,6 +6,7 @@ import EditorTopNavigationBar from '../EditorTopNavigationBar';
 import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
 import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
 import {recognizeCurrentImage} from '../../../../logic/actions/BrowserOcrActions';
+import {runBrowserTask} from '../../../../logic/actions/BrowserTaskActions';
 import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/actionCreators';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
@@ -13,6 +14,7 @@ import {LabelType} from '../../../../data/enums/LabelType';
 import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
 
 jest.mock('../../../../logic/actions/BrowserOcrActions', () => ({recognizeCurrentImage: jest.fn().mockResolvedValue(1)}));
+jest.mock('../../../../logic/actions/BrowserTaskActions', () => ({runBrowserTask: jest.fn()}));
 
 jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../../demo/DemoMode'), isDemoMode: true}));
 
@@ -127,6 +129,26 @@ it('runs the selected OCR model on the current media through the inference butto
     expect(recognizeCurrentImage).toHaveBeenCalledWith(expect.objectContaining({fileData: expect.any(File)}), expect.any(AbortSignal));
     expect(store.getState().general.activePopupType).toBeNull();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/switch-model'))).toBe(true);
+});
+
+it('sends browser inference results to the canvas instead of opening a dialog', async () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'cat.jpg'));
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    const outcome = {title: 'Pose：1 人', detail: '骨架预览', preview: 'data:image/png;base64,preview'};
+    jest.mocked(runBrowserTask).mockResolvedValue(outcome);
+    const onOutcome = jest.fn();
+    const {container} = render(<Provider store={store}>
+        <EditorTopNavigationBar onBrowserTaskOutcome={onOutcome}/>
+    </Provider>);
+    const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(toolbarModel);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-pose'}));
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));});
+    expect(runBrowserTask).toHaveBeenCalledWith(image, 'yolo26n-pose.onnx');
+    expect(onOutcome.mock.calls).toEqual([[image.id, null], [image.id, outcome]]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 it('opens the matching label view when switching between point, rectangle, polygon and all tools', async () => {

@@ -10,9 +10,17 @@ import EditorContainer from '../EditorContainer';
 import {createDroppedMediaQueueItems, openNewQueueBatch} from '../EditorFileImport';
 
 jest.mock('../../SideNavigationBar/SideNavigationBar', () => ({SideNavigationBar: () => null}));
-jest.mock('../../EditorTopNavigationBar/EditorTopNavigationBar', () => () => null);
-jest.mock('../EditorViewportContent', () => ({EditorViewportContent: ({imageData}: {imageData?: unknown}) =>
-    <div>{imageData ? 'occupied canvas' : 'empty canvas'}</div>}));
+jest.mock('../../EditorTopNavigationBar/EditorTopNavigationBar', () => ({
+    __esModule: true,
+    default: ({onBrowserTaskOutcome}: {onBrowserTaskOutcome: (id: string, outcome: unknown) => void}) =>
+        <button type='button' onClick={() => onBrowserTaskOutcome('first-image',
+            {title: 'inline result', detail: 'processed frame', preview: 'data:image/png;base64,preview'})}>
+            show result
+        </button>,
+}));
+jest.mock('../EditorViewportContent', () => ({EditorViewportContent: ({imageData, browserTaskOutcome}:
+    {imageData?: unknown; browserTaskOutcome?: {title: string}}) =>
+    <div>{imageData ? 'occupied canvas' : 'empty canvas'}{browserTaskOutcome?.title}</div>}));
 jest.mock('../EditorFileImport', () => ({
     createDroppedMediaQueueItems: jest.fn(), openNewQueueBatch: jest.fn(),
 }));
@@ -38,4 +46,18 @@ it('accepts a file on an occupied canvas and starts a new batch', async () => {
     fireEvent.drop(dropTarget, {dataTransfer: {types: ['Files'], files: [incoming]}});
     await waitFor(() => expect(createDroppedMediaQueueItems).toHaveBeenCalledWith([incoming], expect.any(Function)));
     expect(openNewQueueBatch).toHaveBeenCalledWith([next], expect.any(Function));
+});
+
+it('clears the inline result when the active frame changes', async () => {
+    const first = {...ImageDataUtil.createImageDataFromFileData(new File(['first'], 'first.jpg')),
+        id: 'first-image'};
+    const second = {...ImageDataUtil.createImageDataFromFileData(new File(['second'], 'second.jpg')),
+        id: 'second-image'};
+    store.dispatch(updateImageData([first, second]));
+    store.dispatch(updateActiveImageIndex(0));
+    render(<Provider store={store}><EditorContainer/></Provider>);
+    fireEvent.click(screen.getByRole('button', {name: 'show result'}));
+    expect(screen.getByText(/inline result/)).toBeInTheDocument();
+    store.dispatch(updateActiveImageIndex(1));
+    await waitFor(() => expect(screen.queryByText(/inline result/)).not.toBeInTheDocument());
 });

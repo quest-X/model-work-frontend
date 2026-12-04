@@ -7,6 +7,10 @@ import VideoEditor from '../VideoEditor/VideoEditor';
 import Editor from '../Editor/Editor';
 import EditorBottomNavigationBar from '../EditorBottomNavigationBar/EditorBottomNavigationBar';
 import {VideoImportProgress} from './EditorFileImport';
+import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
+import {EditorModel} from '../../../staticModels/EditorModel';
+import {ViewPortActions} from '../../../logic/actions/ViewPortActions';
+import {EditorActions} from '../../../logic/actions/EditorActions';
 
 interface Props {
     activeQueueItem: QueueItem | null;
@@ -18,15 +22,45 @@ interface Props {
     videoProcessing: VideoImportProgress | null;
     isDragActive: boolean;
     openFileDialog: () => void;
+    browserTaskOutcome?: BrowserTaskOutcome | null;
+    onCloseBrowserTaskOutcome?: () => void;
 }
 
 export const EditorViewportContent: React.FC<Props> = ({
     language, isVideoMode, imageData, totalImageCount, size,
-    videoProcessing, isDragActive, openFileDialog,
+    videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, onCloseBrowserTaskOutcome,
 }) => {
-    if (isVideoMode) return <VideoEditor editorSize={size} key='video-editor'/>;
+    const hasResult = Boolean(browserTaskOutcome?.preview);
+    React.useLayoutEffect(() => {
+        if (!EditorModel.editor || !EditorModel.canvas) return;
+        ViewPortActions.updateViewPortSize();
+        ViewPortActions.updateDefaultViewPortImageRect();
+        ViewPortActions.resizeViewPortContent();
+        EditorActions.fullRender();
+    }, [hasResult]);
+    const resultPane = hasResult ? <div className='BrowserTaskResultPane'
+        aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
+        <div className='BrowserTaskResultHeader'>
+            <strong>{browserTaskOutcome.title}</strong>
+            <button type='button' onClick={onCloseBrowserTaskOutcome}
+                aria-label={language === Language.CHINESE ? '关闭处理结果' : 'Close result'}>×</button>
+        </div>
+        <div className='BrowserTaskResultImage'>
+            <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
+        </div>
+        <p>{browserTaskOutcome.detail}</p>
+    </div> : null;
+    if (isVideoMode) return <VideoEditor editorSize={size} resultPane={resultPane} key='video-editor'/>;
     if (imageData) return <>
-        <Editor size={size} imageData={imageData} key='editor'/>
+        <div className={`EditorCanvasComparison ${hasResult ? 'with-result' : ''}`}>
+            <div className='EditorCanvasOriginal'>
+                {hasResult && <span className='BrowserTaskOriginalLabel'>
+                    {language === Language.CHINESE ? '原图' : 'Original'}
+                </span>}
+                <Editor size={size} imageData={imageData} key='editor'/>
+            </div>
+            {resultPane}
+        </div>
         <EditorBottomNavigationBar imageData={imageData} size={size}
             totalImageCount={totalImageCount} key='editor-bottom-navigation-bar'/>
     </>;

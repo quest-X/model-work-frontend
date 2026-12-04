@@ -12,17 +12,21 @@ import {ImageRepository} from '../../../../logic/imageRepository/ImageRepository
 let mockTimeUpdate: (time: number, frame: number) => void;
 let mockFirstFrame: (canvas: HTMLCanvasElement) => void;
 let mockFrameDrawn: (frame: number) => void;
+let mockPlayerSize: {width: number; height: number};
+let mockTimelineSize: {width: number; height: number};
 jest.mock('../../VideoPlayer/VideoPlayer', () => ({__esModule: true, default: (props: {
     onTimeUpdate: typeof mockTimeUpdate; onFirstFrameDrawn: typeof mockFirstFrame;
-    onFrameDrawn: typeof mockFrameDrawn;
+    onFrameDrawn: typeof mockFrameDrawn; size: typeof mockPlayerSize;
 }) => {
     mockTimeUpdate = props.onTimeUpdate;
     mockFirstFrame = props.onFirstFrameDrawn;
     mockFrameDrawn = props.onFrameDrawn;
+    mockPlayerSize = props.size;
     return null;
 }}));
 jest.mock('../../FramePlayer/FramePlayer', () => ({__esModule: true, default: () => null}));
-jest.mock('../../VideoTimeline/VideoTimeline', () => ({__esModule: true, default: () => null}));
+jest.mock('../../VideoTimeline/VideoTimeline', () => ({__esModule: true,
+    default: (props: {size: typeof mockTimelineSize}) => {mockTimelineSize = props.size; return null;}}));
 jest.mock('../../Editor/Editor', () => ({__esModule: true, default: () => null}));
 jest.mock('../../../../index', () => ({store: {getState: jest.fn(() => ({labels: {imagesData: []}}))}}));
 jest.mock('../../../../logic/actions/EditorActions', () => ({EditorActions: {setActiveImage: jest.fn(), fullRender: jest.fn()}}));
@@ -103,6 +107,15 @@ it('keeps the extracted-frame player opaque during playback', () => {
         fileData: new File([], 'restored.mp4'), sessionId: 'frames-only'}}/>);
     expect(view.container.querySelector('.video-playing')).not.toBeNull();
     expect(view.container.querySelector('.native-video-visible')).toBeNull();
+});
+
+it('splits the video image with its result while keeping the timeline full width', () => {
+    const {props} = fixture();
+    const view = render(<VideoEditor {...props} resultPane={<div>processed frame</div>}/>);
+    expect(view.container.querySelector('.VideoAnnotationSection.with-browser-result')).not.toBeNull();
+    expect(view.getByText('processed frame')).toBeInTheDocument();
+    expect(mockPlayerSize).toEqual({width: 499, height: 720});
+    expect(mockTimelineSize).toEqual({width: 1000, height: 80});
 });
 
 it('keeps annotations on the decoded frame while a newer drag target is seeking', () => {

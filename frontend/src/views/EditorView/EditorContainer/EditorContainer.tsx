@@ -30,6 +30,7 @@ import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsBu
 import InferenceResultsView from '../InferenceResultsView/InferenceResultsView';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
+import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 import {store} from '../../../index';
 import {submitNewNotification, deleteNotificationById} from '../../../store/notifications/actionCreators';
 import {NotificationUtil} from '../../../utils/NotificationUtil';
@@ -48,6 +49,15 @@ import {appEdition} from '../../../utils/AppEdition';
 import {SidePanelOpenState, useAutoCollapseSidePanels} from './useAutoCollapseSidePanels';
 
 type LeftPanel = 'images' | 'queue' | 'history';
+type BrowserTaskPreview = {queueItemId: string | null; imageId: string;
+    frameIndex: number; outcome: BrowserTaskOutcome};
+
+const visibleBrowserTaskOutcome = (
+    preview: BrowserTaskPreview | null, queueItemId: string | null, frameIndex: number,
+    imageId: string | undefined, isPlaying: boolean,
+): BrowserTaskOutcome | null => preview && preview.queueItemId === queueItemId &&
+    preview.frameIndex === frameIndex && preview.imageId === imageId && !isPlaying
+    ? preview.outcome : null;
 
 interface IProps {
     windowSize: ISize;
@@ -93,7 +103,27 @@ const EditorContainer: React.FC<IProps> = (
         () => { setRightTabStatus(true); setShowBatchStatistics(true); setShowInferenceResults(false); }, activeVideo?.fps);
     const [isWindowDragActive, setIsWindowDragActive] = useState(false);
     const [videoProcessing, setVideoProcessing] = useState<VideoImportProgress | null>(null);
+    const [browserTaskPreview, setBrowserTaskPreview] = useState<BrowserTaskPreview | null>(null);
     const importInProgress = useRef(false);
+
+    const handleBrowserTaskOutcome = useCallback((imageId: string, outcome: BrowserTaskOutcome | null) => {
+        if (!outcome?.preview) {
+            setBrowserTaskPreview(null);
+            return;
+        }
+        const state = store.getState();
+        if (state.labels.imagesData[state.labels.activeImageIndex]?.id !== imageId) return;
+        setBrowserTaskPreview({queueItemId: state.queue.activeQueueItemId,
+            imageId, frameIndex: state.labels.activeImageIndex, outcome});
+    }, []);
+
+    const currentImageId = imagesData[activeImageIndex]?.id;
+    const browserTaskOutcome = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
+        activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
+
+    useEffect(() => {
+        if (browserTaskPreview && !browserTaskOutcome) setBrowserTaskPreview(null);
+    }, [browserTaskPreview, browserTaskOutcome]);
 
     // Task Manager 浮动面板开关 + 固定状态 + 按钮 ref
     const [taskPanelOpen, setTaskPanelOpen] = useState(false);
@@ -443,6 +473,7 @@ const EditorContainer: React.FC<IProps> = (
                 )}
                 {projectType === ProjectType.OBJECT_DETECTION && <EditorTopNavigationBar
                     key='editor-top-navigation-bar'
+                    onBrowserTaskOutcome={handleBrowserTaskOutcome}
                 />}
                 <EditorViewportContent
                     activeQueueItem={activeQueueItem}
@@ -454,6 +485,8 @@ const EditorContainer: React.FC<IProps> = (
                     videoProcessing={videoProcessing}
                     isDragActive={isDragActive}
                     openFileDialog={openFileDialog}
+                    browserTaskOutcome={browserTaskOutcome}
+                    onCloseBrowserTaskOutcome={() => setBrowserTaskPreview(null)}
                 />
             </div>
             <SideNavigationBar

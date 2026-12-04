@@ -76,6 +76,22 @@
         border-bottom: 2px solid #333;
         overflow: hidden;
 
+        &.with-browser-result {
+            .VideoPlayerLayer,
+            .AnnotationLayer {
+                width: calc((100% - 2px) / 2);
+            }
+
+            > .BrowserTaskResultPane {
+                position: absolute;
+                top: 0;
+                right: 0;
+                bottom: 0;
+                width: calc((100% - 2px) / 2);
+                z-index: 3;
+            }
+        }
+
         .VideoPlayerLayer {
             position: absolute;
             top: 0;

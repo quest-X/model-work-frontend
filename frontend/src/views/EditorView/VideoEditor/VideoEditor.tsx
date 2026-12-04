@@ -30,6 +30,8 @@ import {store} from '../../../index';
 // causing FramePlayer's useCallback chain (loadFrameImage → drawFrame → play effect)
 // to churn and re-run the play effect per frame, triggering end-of-play frame 0 reset bug.
 const EMPTY_FRAMES: File[] = [];
+const canvasWidthForResult = (width: number, hasResult: boolean): number =>
+    hasResult ? (width - 2) / 2 : width;
 
 interface IProps {
     activeVideo: VideoData | null;
@@ -37,6 +39,7 @@ interface IProps {
     activeImageIndex: number;
     language: Language;
     editorSize: ISize;
+    resultPane?: React.ReactNode;
     updateVideoCurrentFrame: (videoId: string, frameNumber: number, timestamp: number) => void;
     updateVideoPlayingStatus: (videoId: string, isPlaying: boolean) => void;
     updateVideoMetadata: (videoId: string, duration: number, fps: number, totalFrames: number, videoSize: ISize) => void;
@@ -53,6 +56,7 @@ export const VideoEditor: React.FC<IProps> = ({
     activeImageIndex,
     language,
     editorSize,
+    resultPane,
     updateVideoCurrentFrame,
     updateVideoPlayingStatus,
     updateVideoMetadata,
@@ -546,14 +550,15 @@ export const VideoEditor: React.FC<IProps> = ({
     // 计算各部分尺寸
     const timelineHeight = 80;
     const videoAndAnnotationHeight = editorSize.height - timelineHeight; // 视频+标注区域占据除时间轴外的所有空间
+    const canvasWidth = canvasWidthForResult(editorSize.width, Boolean(resultPane));
 
     const videoPlayerSize: ISize = {
-        width: editorSize.width,
+        width: canvasWidth,
         height: videoAndAnnotationHeight
     };
 
     const canvasEditorSize: ISize = {
-        width: editorSize.width,
+        width: canvasWidth,
         height: videoAndAnnotationHeight
     };
 
@@ -597,7 +602,8 @@ export const VideoEditor: React.FC<IProps> = ({
     return (
         <div className="VideoEditor">
             {/* 合并的视频播放和标注区域 */}
-            <div className="VideoAnnotationSection" style={{ height: videoAndAnnotationHeight }}>
+            <div className={`VideoAnnotationSection ${resultPane ? 'with-browser-result' : ''}`}
+                style={{ height: videoAndAnnotationHeight }}>
                 {/* 原视频始终显示在标注层下方；提取帧模式暂停时由标注画布显示。 */}
                 <div className="VideoPlayerLayer" style={{ visibility: isPlaying || activeVideo.fileData?.size ? 'visible' : 'hidden' }}>
                     {/* Prefer native decoding of the original video; frame sequences remain a fallback when source bytes are unavailable. */}
@@ -666,6 +672,12 @@ export const VideoEditor: React.FC<IProps> = ({
                         />
                     )}
                 </div>
+                {resultPane && <>
+                    <span className='BrowserTaskOriginalLabel'>
+                        {language === Language.CHINESE ? '原图' : 'Original'}
+                    </span>
+                    {resultPane}
+                </>}
             </div>
 
             {/* 底部：时间轴 */}
