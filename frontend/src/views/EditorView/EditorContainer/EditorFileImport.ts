@@ -9,6 +9,11 @@ import {isDemoMode} from '../../../demo/DemoMode';
 import {Language} from '../../../data/LanguageConfig';
 import {VideoThumbnailService} from '../../../services/VideoThumbnailService';
 import {FileUtil} from '../../../utils/FileUtil';
+import {AutoSaveService} from '../../../services/AutoSaveService';
+import {QueueActions} from '../../../logic/actions/QueueActions';
+import {setActiveQueueItem} from '../../../store/queue/actionCreators';
+import {ImageRepository} from '../../../logic/imageRepository/ImageRepository';
+import {AppState} from '../../../store';
 
 export type VideoImportProgress = {phase: string; progress: number; fileName: string};
 
@@ -304,4 +309,55 @@ export const createDroppedMediaQueueItems = async (
     }
 
     return newQueueItems;
+};
+
+const legacyQueueItemFor = (state: AppState): QueueItem | null => {
+    const video = state.video.isVideoMode ? state.video.activeVideo : null;
+    if (!video && state.labels.imagesData.length === 0) return null;
+    if (state.queue.items.some(item => item.id === state.queue.activeQueueItemId)) return null;
+    if (video) {
+        if (!video.fileData?.size) throw new Error('当前批次缺少原始文件，无法安全切换');
+        return {
+            id: video.id && !state.queue.items.some(item => item.id === video.id) ? video.id : uuidv4(),
+            name: video.fileData.name, type: QueueItemType.VIDEO,
+            file: video.fileData, status: QueueItemStatus.COMPLETED, uploadedAt: Date.now(),
+            videoSessionId: video.sessionId,
+            extractedFrames: video.preExtractedFrames,
+            extractionMetadata: {fps: video.fps, duration: video.duration,
+                totalFrames: video.totalFrames, width: video.videoSize.width, height: video.videoSize.height},
+        };
+    }
+    const files = state.labels.imagesData.map(image => image.fileData);
+    if (files.some(file => !file?.size)) throw new Error('当前批次缺少原始文件，无法安全切换');
+    return {
+        id: uuidv4(), name: state.general.projectData.name || files[0].name,
+        type: files.length === 1 ? QueueItemType.IMAGE : QueueItemType.FOLDER,
+        ...(files.length === 1 ? {file: files[0]} : {files}),
+        status: QueueItemStatus.COMPLETED, uploadedAt: Date.now(),
+    };
+};
+
+export const openNewQueueBatch = async (
+    items: QueueItem[], addItems: (items: QueueItem[]) => void,
+): Promise<void> => {
+    if (items.length === 0) return;
+    const oldItem = legacyQueueItemFor(store.getState());
+    if (oldItem) {
+        addItems([oldItem]);
+        store.dispatch(setActiveQueueItem(oldItem.id));
+        ImageRepository.setActiveFileId(oldItem.id);
+    }
+    await AutoSaveService.ensureCurrentStateSaved();
+    addItems(items);
+    await QueueActions.switchToQueueItem(items[0], store.getState().labels.imagesData);
+    const current = store.getState().queue;
+    if (current.activeQueueItemId !== items[0].id ||
+        current.items.find(item => item.id === items[0].id)?.status === QueueItemStatus.ERROR) {
+        throw new Error('新批次加载失败，原批次仍可在工作任务中打开');
+    }
+    try {
+        await AutoSaveService.ensureCurrentStateSaved();
+    } catch {
+        throw new Error('新批次已加载，但尚未保存成功；请检查存储空间后重试保存');
+    }
 };

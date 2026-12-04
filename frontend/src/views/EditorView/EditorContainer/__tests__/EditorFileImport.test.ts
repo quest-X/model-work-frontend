@@ -1,10 +1,14 @@
-import {createDroppedMediaQueueItems, groupDroppedImages} from '../EditorFileImport';
+import {createDroppedMediaQueueItems, groupDroppedImages, openNewQueueBatch} from '../EditorFileImport';
 import {FrameExtractorService} from '../../../../services/FrameExtractorService';
-import {QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
+import {QueueItem, QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
+import {Action} from '../../../../store/Actions';
 import {EditorModel} from '../../../../staticModels/EditorModel';
 import {store} from '../../../../index';
 import {VideoThumbnailService} from '../../../../services/VideoThumbnailService';
 import {FileUtil} from '../../../../utils/FileUtil';
+import {AutoSaveService} from '../../../../services/AutoSaveService';
+import {QueueActions} from '../../../../logic/actions/QueueActions';
+import {ImageRepository} from '../../../../logic/imageRepository/ImageRepository';
 
 jest.mock('../../../../demo/DemoMode', () => ({
     ...jest.requireActual('../../../../demo/DemoMode'),
@@ -17,6 +21,123 @@ jest.mock('../../../../services/FrameExtractorService', () => ({
 }));
 
 const metadata = {fps: 25, duration: 4, totalFrames: 100, width: 1920, height: 1080};
+
+it('saves the old batch before adding and switching, then saves the new batch', async () => {
+    const item = {id: 'new', name: 'new.jpg', type: QueueItemType.IMAGE,
+        file: new File(['new'], 'new.jpg', {type: 'image/jpeg'}),
+        status: QueueItemStatus.PENDING, uploadedAt: 1};
+    const order: string[] = [];
+    let activeId = 'old';
+    let queueItems = [{...item, id: 'old'}];
+    const state = jest.spyOn(store, 'getState').mockImplementation(() => ({
+        video: {isVideoMode: false},
+        labels: {imagesData: [{id: 'old-image'}]},
+        queue: {activeQueueItemId: activeId, items: queueItems},
+    } as never));
+    const save = jest.spyOn(AutoSaveService, 'ensureCurrentStateSaved').mockImplementation(async () => {
+        order.push(activeId === 'old' ? 'save-old' : 'save-new');
+    });
+    const switchTo = jest.spyOn(QueueActions, 'switchToQueueItem').mockImplementation(async () => {
+        order.push('switch');
+        activeId = 'new';
+    });
+    const add = jest.fn(items => {order.push('add'); queueItems = [...queueItems, ...items];});
+    try {
+        await openNewQueueBatch([item], add);
+        expect(order).toEqual(['save-old', 'add', 'switch', 'save-new']);
+        expect(switchTo).toHaveBeenCalledWith(item, [{id: 'old-image'}]);
+        expect(save).toHaveBeenCalledTimes(2);
+    } finally {
+        state.mockRestore(); save.mockRestore(); switchTo.mockRestore();
+    }
+});
+
+it('does not add or switch a batch when preserving old progress fails', async () => {
+    const item = {id: 'new', name: 'new.jpg', type: QueueItemType.IMAGE,
+        status: QueueItemStatus.PENDING, uploadedAt: 1};
+    const save = jest.spyOn(AutoSaveService, 'ensureCurrentStateSaved')
+        .mockRejectedValueOnce(new Error('storage full'));
+    const switchTo = jest.spyOn(QueueActions, 'switchToQueueItem').mockResolvedValue(undefined);
+    const add = jest.fn();
+    try {
+        await expect(openNewQueueBatch([item], add)).rejects.toThrow('storage full');
+        expect(add).not.toHaveBeenCalled();
+        expect(switchTo).not.toHaveBeenCalled();
+    } finally {
+        save.mockRestore(); switchTo.mockRestore();
+    }
+});
+
+it('turns an occupied legacy canvas into a recoverable old batch before switching', async () => {
+    const oldFile = new File(['old pixels'], 'old.jpg', {type: 'image/jpeg'});
+    const next = {id: 'new', name: 'new.jpg', type: QueueItemType.IMAGE,
+        status: QueueItemStatus.PENDING, uploadedAt: 2};
+    const queueItems: QueueItem[] = [];
+    const state = {general: {projectData: {name: 'legacy'}}, video: {isVideoMode: false},
+        labels: {imagesData: [{id: 'old-image', fileData: oldFile}]},
+        queue: {items: queueItems, activeQueueItemId: null as string | null}};
+    const getState = jest.spyOn(store, 'getState').mockImplementation(() => state as never);
+    const dispatch = jest.spyOn(store, 'dispatch').mockImplementation(action => {
+        if (action.type === Action.SET_ACTIVE_QUEUE_ITEM) state.queue.activeQueueItemId = action.payload.itemId;
+        return action;
+    });
+    const order: string[] = [];
+    const add = jest.fn((items: QueueItem[]) => {
+        order.push(items[0].id === 'new' ? 'add-new' : 'wrap-old');
+        queueItems.push(...items);
+    });
+    const save = jest.spyOn(AutoSaveService, 'ensureCurrentStateSaved').mockImplementation(async () => {
+        order.push(state.queue.activeQueueItemId === 'new' ? 'save-new' : 'save-old');
+    });
+    const switchTo = jest.spyOn(QueueActions, 'switchToQueueItem').mockImplementation(async () => {
+        order.push('switch');
+        state.queue.activeQueueItemId = 'new';
+    });
+    try {
+        await openNewQueueBatch([next], add);
+        expect(order).toEqual(['wrap-old', 'save-old', 'add-new', 'switch', 'save-new']);
+        expect(queueItems[0]).toMatchObject({name: 'legacy', file: oldFile});
+        expect(ImageRepository.getActiveFileId()).toBe(queueItems[0].id);
+    } finally {
+        getState.mockRestore(); dispatch.mockRestore(); save.mockRestore(); switchTo.mockRestore();
+        ImageRepository.setActiveFileId(null);
+    }
+});
+
+it('preserves a legacy video even when its frame list is empty', async () => {
+    const oldFile = new File(['old video'], 'old.mp4', {type: 'video/mp4'});
+    const next = {id: 'new', name: 'new.jpg', type: QueueItemType.IMAGE,
+        status: QueueItemStatus.PENDING, uploadedAt: 2};
+    const queueItems: QueueItem[] = [];
+    const state = {
+        general: {projectData: {name: 'legacy video'}},
+        video: {isVideoMode: true, activeVideo: {id: 'old-video', fileData: oldFile,
+            fps: 25, duration: 4, totalFrames: 100, videoSize: {width: 1920, height: 1080},
+            sessionId: 'old-session', preExtractedFrames: undefined}},
+        labels: {imagesData: [] as never[]},
+        queue: {items: queueItems, activeQueueItemId: null as string | null},
+    };
+    const getState = jest.spyOn(store, 'getState').mockImplementation(() => state as never);
+    const dispatch = jest.spyOn(store, 'dispatch').mockImplementation(action => {
+        if (action.type === Action.SET_ACTIVE_QUEUE_ITEM) state.queue.activeQueueItemId = action.payload.itemId;
+        return action;
+    });
+    const add = jest.fn((items: QueueItem[]) => {queueItems.push(...items);});
+    const save = jest.spyOn(AutoSaveService, 'ensureCurrentStateSaved').mockResolvedValue();
+    const switchTo = jest.spyOn(QueueActions, 'switchToQueueItem').mockImplementation(async () => {
+        state.queue.activeQueueItemId = 'new';
+    });
+    try {
+        await openNewQueueBatch([next], add);
+        expect(queueItems[0]).toMatchObject({id: 'old-video', file: oldFile,
+            videoSessionId: 'old-session', extractionMetadata: metadata});
+        expect(save).toHaveBeenCalledTimes(2);
+        expect(switchTo).toHaveBeenCalledWith(next, []);
+    } finally {
+        getState.mockRestore(); dispatch.mockRestore(); save.mockRestore(); switchTo.mockRestore();
+        ImageRepository.setActiveFileId(null);
+    }
+});
 
 it('imports a local demo MOV without MIME or a server session and reports only the unreadable file', async () => {
     mockDemo.isDemoMode = true;

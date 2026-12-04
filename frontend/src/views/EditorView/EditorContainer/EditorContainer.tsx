@@ -22,7 +22,6 @@ import {ProjectType} from '../../../data/enums/ProjectType';
 import {useDropzone, DropzoneOptions} from 'react-dropzone';
 import {updateActivePopupType} from '../../../store/general/actionCreators';
 import {addQueueItems, updateQueueItem} from '../../../store/queue/actionCreators';
-import {QueueActions} from '../../../logic/actions/QueueActions';
 import {QueueItem} from '../../../store/queue/types';
 import {PopupWindowType} from '../../../data/enums/PopupWindowType';
 import {sortBy} from 'lodash';
@@ -31,6 +30,9 @@ import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsBu
 import InferenceResultsView from '../InferenceResultsView/InferenceResultsView';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
+import {store} from '../../../index';
+import {submitNewNotification, deleteNotificationById} from '../../../store/notifications/actionCreators';
+import {NotificationUtil} from '../../../utils/NotificationUtil';
 import {TaskManagerButton} from '../TaskManager/TaskManagerButton';
 import {TaskManagerPanel} from '../TaskManager/TaskManagerPanel';
 import {EditorModel} from '../../../staticModels/EditorModel';
@@ -39,7 +41,7 @@ import {isDemoMode} from '../../../demo/DemoMode';
 
 import {EditorViewportContent} from './EditorViewportContent';
 
-import {createDroppedMediaQueueItems, VideoImportProgress} from './EditorFileImport';
+import {createDroppedMediaQueueItems, openNewQueueBatch, VideoImportProgress} from './EditorFileImport';
 import {version as appVersion} from '../../../../package.json';
 
 import {appEdition} from '../../../utils/AppEdition';
@@ -91,6 +93,7 @@ const EditorContainer: React.FC<IProps> = (
         () => { setRightTabStatus(true); setShowBatchStatistics(true); setShowInferenceResults(false); }, activeVideo?.fps);
     const [isWindowDragActive, setIsWindowDragActive] = useState(false);
     const [videoProcessing, setVideoProcessing] = useState<VideoImportProgress | null>(null);
+    const importInProgress = useRef(false);
 
     // Task Manager 浮动面板开关 + 固定状态 + 按钮 ref
     const [taskPanelOpen, setTaskPanelOpen] = useState(false);
@@ -141,8 +144,16 @@ const EditorContainer: React.FC<IProps> = (
     // 监听 window 级别的拖拽，确保 canvas/Scrollbars 不会阻断 drop 事件
     useEffect(() => {
         let dragCounter = 0;
-        const onDragEnter = () => { dragCounter++; setIsWindowDragActive(true); };
-        const onDragLeave = () => { dragCounter--; if (dragCounter <= 0) { dragCounter = 0; setIsWindowDragActive(false); } };
+        const isFileDrag = (event: DragEvent) => Array.from(event.dataTransfer?.types || []).includes('Files');
+        const onDragEnter = (event: DragEvent) => {
+            if (!isFileDrag(event)) return;
+            dragCounter++;
+            setIsWindowDragActive(true);
+        };
+        const onDragLeave = () => {
+            dragCounter--;
+            if (dragCounter <= 0) { dragCounter = 0; setIsWindowDragActive(false); }
+        };
         const onDrop = () => { dragCounter = 0; setIsWindowDragActive(false); };
         window.addEventListener('dragenter', onDragEnter);
         window.addEventListener('dragleave', onDragLeave);
@@ -200,35 +211,35 @@ const EditorContainer: React.FC<IProps> = (
     // 拖拽上传功能 - 支持图片和视频（仅拖拽，不支持点击）
     // handleFileDrop 也被 QueueList 侧边栏的 opensight:drop-files 事件复用
     const handleFileDrop = useCallback(async (files: File[]) => {
-            if (files.length > 0) {
-                const sortedFiles = sortBy(files, (item: File) => item.name);
+        if (files.length === 0 || importInProgress.current) return;
+        importInProgress.current = true;
+        try {
+            const sortedFiles = sortBy(files, (item: File) => item.name);
 
-                // 标注文件优先：拦截并转交导入弹窗
-                const ANNOTATION_EXTS = ['.json', '.txt', '.xml', '.zip'];
-                const annotationFiles = sortedFiles.filter(f =>
-                    ANNOTATION_EXTS.some(ext => f.name.toLowerCase().endsWith(ext))
-                );
-                if (annotationFiles.length > 0) {
-                    PendingImportFiles.set(annotationFiles);
-                    updateActivePopupTypeAction(PopupWindowType.IMPORT_ANNOTATIONS);
-                    return;
-                }
-
-                const newQueueItems = await createDroppedMediaQueueItems(sortedFiles, setVideoProcessing);
-
-                addQueueItemsAction(newQueueItems);
-
-                // 始终自动切换到新上传的第一个队列项
-                if (newQueueItems.length > 0) {
-                    await QueueActions.switchToQueueItem(newQueueItems[0], imagesData);
-                }
-
-                // 上传后立即触发保存
-                setTimeout(() => {
-                    AutoSaveService.saveCurrentState();
-                }, 500);
+            // 标注文件优先：拦截并转交导入弹窗
+            const ANNOTATION_EXTS = ['.json', '.txt', '.xml', '.zip'];
+            const annotationFiles = sortedFiles.filter(f =>
+                ANNOTATION_EXTS.some(ext => f.name.toLowerCase().endsWith(ext))
+            );
+            if (annotationFiles.length > 0) {
+                PendingImportFiles.set(annotationFiles);
+                updateActivePopupTypeAction(PopupWindowType.IMPORT_ANNOTATIONS);
+                return;
             }
-    }, [imagesData, addQueueItemsAction, updateActivePopupTypeAction]);
+
+            const newQueueItems = await createDroppedMediaQueueItems(sortedFiles, setVideoProcessing);
+            await openNewQueueBatch(newQueueItems, addQueueItemsAction);
+        } catch (error) {
+            const note = NotificationUtil.createErrorNotification({
+                header: language === Language.CHINESE ? '新批次处理未完成' : 'Batch import incomplete',
+                description: error instanceof Error ? error.message : String(error),
+            });
+            store.dispatch(submitNewNotification(note));
+            setTimeout(() => store.dispatch(deleteNotificationById(note.id)), 8000);
+        } finally {
+            importInProgress.current = false;
+        }
+    }, [addQueueItemsAction, updateActivePopupTypeAction, language]);
 
     const {getRootProps, getInputProps, isDragActive, open: openFileDialog} = useDropzone({
         noClick: true,
@@ -421,8 +432,14 @@ const EditorContainer: React.FC<IProps> = (
                         top: projectType === ProjectType.OBJECT_DETECTION ? 40 : 0,
                         left: 0, right: 0, bottom: 0,
                         zIndex: 500, pointerEvents: 'all',
-                        backgroundColor: isDragActive ? 'rgba(0, 120, 212, 0.08)' : 'transparent'
-                    }} />
+                        backgroundColor: 'rgba(0, 120, 212, 0.08)'
+                    }} onDragOver={event => event.preventDefault()}>
+                        <div className='CanvasDropPrompt' aria-hidden='true'>
+                            {language === Language.CHINESE
+                                ? '松开以新建批次，原批次进度会先保存'
+                                : 'Drop to open a new batch; current progress saves first'}
+                        </div>
+                    </div>
                 )}
                 {projectType === ProjectType.OBJECT_DETECTION && <EditorTopNavigationBar
                     key='editor-top-navigation-bar'

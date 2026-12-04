@@ -299,6 +299,13 @@ export class AutoSaveService {
         return this.startSaveLoop();
     }
 
+    public static async ensureCurrentStateSaved(): Promise<void> {
+        await this.saveCurrentState(true);
+        if (this.lastSavedSignature !== buildPersistenceSignature(store.getState())) {
+            throw new Error('保存当前批次失败，请检查浏览器存储空间后重试');
+        }
+    }
+
     private static startSaveLoop(): Promise<void> {
         if (this.inFlightSave) return this.inFlightSave;
         const loop = this.runSaveLoop();

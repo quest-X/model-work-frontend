@@ -380,6 +380,25 @@ describe('AutoSaveService durability', () => {
         expect(AutoSaveService['lastSavedSignature']).toBe('');
     });
 
+    it('blocks a batch switch until the current snapshot has committed', async () => {
+        const state = signatureState();
+        jest.spyOn(store, 'getState').mockReturnValue(state);
+        jest.spyOn(TaskTracker, 'startTask').mockReturnValue({
+            id: 'save-task', update: jest.fn(), cancel: jest.fn(),
+            complete: jest.fn(), fail: jest.fn(),
+        });
+        const saveProject = mockMethod('saveProjectData').mockResolvedValue(false);
+        mockMethod('saveSettings').mockResolvedValue();
+        mockMethod('saveAIState').mockResolvedValue();
+
+        await expect(AutoSaveService.ensureCurrentStateSaved()).rejects.toThrow('保存当前批次失败');
+        expect(AutoSaveService['lastSavedSignature']).toBe('');
+
+        saveProject.mockResolvedValue(true);
+        await expect(AutoSaveService.ensureCurrentStateSaved()).resolves.toBeUndefined();
+        expect(AutoSaveService['lastSavedSignature']).toBe(buildPersistenceSignature(state));
+    });
+
     it('serializes overlapping save requests and coalesces them into one newer write', async () => {
         const releases: Array<() => void> = [];
         let active = 0;

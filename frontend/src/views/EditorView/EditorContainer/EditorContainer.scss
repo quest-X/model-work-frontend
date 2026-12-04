@@ -164,6 +164,22 @@
       align-self: stretch;
     }
   }
+
+  .CanvasDropPrompt {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 16px 22px;
+    border: 2px dashed #2196f3;
+    border-radius: 10px;
+    background: rgba(16, 30, 42, 0.92);
+    color: #eaf7ff;
+    font-size: 15px;
+    pointer-events: none;
+    max-width: calc(100% - 32px);
+    text-align: center;
+  }
   
   // 拖拽上传提示覆盖层
   .DragUploadOverlay {
