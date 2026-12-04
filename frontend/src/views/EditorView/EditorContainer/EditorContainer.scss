@@ -68,6 +68,26 @@
     }
   }
 
+  .QueueHistoryPanel__examples {
+    padding: 6px 8px;
+    border-bottom: 1px solid #383838;
+    font-size: 12px;
+
+    button {
+      background: #303030;
+      border: 1px solid #545454;
+      border-radius: 4px;
+      color: #eee;
+      cursor: pointer;
+      padding: 5px 8px;
+
+      &:hover:not(:disabled) { background: #404040; }
+      &:disabled { opacity: 0.6; cursor: wait; }
+    }
+
+    p { color: #ef7070; margin: 6px 0 0; }
+  }
+
   .VersionWatermark {
     position: absolute;
     bottom: 30px;

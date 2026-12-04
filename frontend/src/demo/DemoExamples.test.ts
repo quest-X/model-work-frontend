@@ -2,12 +2,14 @@ import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
 import {AutoSaveService} from '../services/AutoSaveService';
 import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
+import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {seedDemoExamples} from './DemoExamples';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
 jest.mock('../services/AutoSaveService', () => ({AutoSaveService: {saveCurrentState: jest.fn()}}));
+jest.mock('../utils/IndexedDBManager', () => ({IndexedDBManager: {getWorkspaceId: jest.fn()}}));
 jest.mock('../utils/LocalStorageManager', () => ({LocalStorageManager: {getLastSavedTime: jest.fn()}}));
 jest.mock('./DemoMode', () => ({isDemoMode: true}));
 
@@ -31,6 +33,7 @@ const setup = (withUserFile: boolean) => {
 beforeEach(() => {
     localStorage.clear();
     jest.clearAllMocks();
+    (IndexedDBManager.getWorkspaceId as jest.Mock).mockReturnValue('current-workspace');
     global.fetch = jest.fn().mockImplementation(async url => ({
         ok: true, blob: async () => new Blob(['sample'], {type: String(url).endsWith('.mp4') ? 'video/mp4' : 'image/webp'}),
     }));
@@ -101,4 +104,35 @@ it('adds the new collection and video for existing v1 users without replacing ol
     expect(state.queue.items).toEqual(expect.arrayContaining([oldExample,
         expect.objectContaining({id: 'demo-image-collection'}), expect.objectContaining({id: 'demo-video-ducks'})]));
     expect(state.queue.activeQueueItemId).toBe('user-video');
+});
+
+it('restores the same five images and video in a workspace after initial seeding elsewhere', async () => {
+    const state = setup(true);
+    localStorage.setItem('opensight:demo-examples:v2', '1');
+
+    await seedDemoExamples();
+    expect(state.queue.items).toEqual([userItem]);
+
+    await seedDemoExamples({restoreToQueue: true});
+    expect(state.queue.items[0]).toBe(userItem);
+    expect(state.queue.items[1].files?.map(file => file.name)).toEqual([
+        'demo-goose.webp', 'demo-cat.webp', 'demo-dog.webp', 'demo-bus.webp', 'demo-cyclist.webp',
+    ]);
+    expect(state.queue.items[2].file?.name).toBe('demo-ducks.mp4');
+    expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
+
+    await seedDemoExamples({restoreToQueue: true});
+    expect(state.queue.items).toHaveLength(3);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(1);
+});
+
+it('leaves the newly selected history workspace alone if it changes during loading', async () => {
+    const state = setup(true);
+    (IndexedDBManager.getWorkspaceId as jest.Mock).mockReturnValueOnce('previous-workspace');
+
+    await expect(seedDemoExamples({restoreToQueue: true})).rejects.toThrow('workspace changed');
+
+    expect(state.queue.items).toEqual([userItem]);
+    expect(AutoSaveService.saveCurrentState).not.toHaveBeenCalled();
 });

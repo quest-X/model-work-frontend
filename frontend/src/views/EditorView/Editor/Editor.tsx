@@ -105,7 +105,11 @@ export class Editor extends React.Component<IProps, IState> {
 
     public componentDidUpdate(prevProps: Readonly<IProps>): void {
         const {imageData, activeLabelType} = this.props;
-        const imageChanged = prevProps.imageData.id !== imageData.id;
+        const previousImage = prevProps.imageData;
+        // Restoring a snapshot resets the image cache even when the ID is unchanged.
+        const sourceNeedsLoading = !imageData.loadStatus &&
+            (previousImage.loadStatus || previousImage.fileData !== imageData.fileData);
+        const imageChanged = previousImage.id !== imageData.id || sourceNeedsLoading;
 
         if (imageChanged) {
             // 视频播放中：画布已由 VideoEditor.handleVideoTimeUpdate 中的
@@ -223,7 +227,7 @@ export class Editor extends React.Component<IProps, IState> {
             this.discardLoadedImage(image);
             return;
         }
-        const updatedImageData = {...imageData, loadStatus: true};
+        const updatedImageData = {...this.props.imageData, loadStatus: true};
         this.props.updateImageDataById(imageData.id, updatedImageData);
         ImageRepository.storeImage(imageData.id, image);
         EditorActions.setActiveImage(image);

@@ -84,4 +84,35 @@ describe('Editor rapid switching', () => {
             expect.objectContaining({loadStatus: true}),
         );
     });
+
+    it('renders the source image when history restores the same image ID', async () => {
+        const currentData = imageData('cat');
+        const cachedImage = new Image();
+        cachedImage.src = 'blob:cat';
+        ImageRepository.storeImage(currentData.id, cachedImage);
+        const props = {
+            size: {width: 800, height: 600},
+            imageData: currentData,
+            activeLabelType: LabelType.RECT,
+            updateImageDataById: jest.fn(),
+            activePopupType: null,
+            activeLabelId: null,
+            customCursorStyle: null,
+            imageDragMode: false,
+            zoom: 1,
+        };
+        const restoredImage = new Image();
+        restoredImage.src = 'blob:restored-cat';
+        const loadImage = jest.spyOn(FileUtil, 'loadImage').mockResolvedValue(restoredImage);
+        const {rerender} = render(<Editor {...props}/>);
+        expect(EditorActions.setActiveImage).toHaveBeenLastCalledWith(cachedImage);
+
+        ImageRepository.clearAllCache();
+        await act(async () => {
+            rerender(<Editor {...props} imageData={{...currentData, loadStatus: false}}/>);
+        });
+
+        expect(loadImage).toHaveBeenCalledWith(currentData.fileData);
+        expect(EditorActions.setActiveImage).toHaveBeenLastCalledWith(restoredImage);
+    });
 });
