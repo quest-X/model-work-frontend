@@ -241,6 +241,16 @@
       border-bottom: 1px solid #383838;
       font-size: 12px;
 
+      select {
+        min-width: 0;
+        max-width: 100%;
+        border: 1px solid #555;
+        border-radius: 4px;
+        background: #262626;
+        color: inherit;
+        font: inherit;
+      }
+
       button {
         border: 0;
         background: transparent;

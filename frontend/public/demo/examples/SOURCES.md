@@ -14,3 +14,7 @@ The goose image already belongs to the bundled `goose_raw` demo subset at `../im
 ## Video
 
 `ducks.mp4` is a five-second excerpt (from 00:04), resized and re-encoded without audio from [Ducks.ogv](https://commons.wikimedia.org/wiki/File:Ducks.ogv) by Tvabutzku1234, dedicated under CC0 1.0. `ducks.png` is a frame from the excerpt.
+
+## Text recognition
+
+`ocr-card.webp` is a synthetic equipment inspection card created for this demo.

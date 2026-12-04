@@ -12,7 +12,12 @@ import samples from './UltralyticsSamples.json';
 const seededKey = 'opensight:ultralytics-examples:v1';
 export const demoHistoryExamples = samples.slice(1);
 
-const oldNames: Record<string, [string, string]> = {
+const localizedNames: Record<string, [string, string]> = {
+    'demo-semantics': ['街景 · 语义分割', 'Street scene · Semantic segmentation'],
+    'demo-depth': ['街景 · 深度估计', 'Street scene · Depth estimation'],
+    'demo-classify': ['动物照片 · 图像分类', 'Animal photo · Image classification'],
+    'demo-sam-prompt': ['宠物照片 · 点提示分割', 'Pet photo · Point prompt'],
+    'demo-ocr': ['设备检查卡 · 文字识别', 'Inspection card · Text recognition'],
     'demo-image-collection': ['示例 · 图片集', 'Demo · Image collection'],
     'demo-video-ducks': ['示例 · 鸭子视频', 'Demo · Ducks video'],
     'demo-image-goose': ['示例 · 大鹅', 'Demo · Goose'],
@@ -23,18 +28,20 @@ const oldNames: Record<string, [string, string]> = {
 };
 
 export const getDemoExampleName = (id: string, zh: boolean): string | undefined =>
-    samples.find(sample => sample.id === id)?.name || oldNames[id]?.[zh ? 0 : 1];
+    localizedNames[id]?.[zh ? 0 : 1] || samples.find(sample => sample.id === id)?.name;
+
+const exampleUrl = (path: string): string => path.startsWith('/demo/') ? path : `/demo/ultralytics/${path}`;
 
 export const getDemoExampleThumbnail = (id: string): string | undefined => {
     const sample = samples.find(entry => entry.id === id);
     if (!sample) return undefined;
     const path = sample.kind === 'video' ? sample.files[0].replace(/\.mp4$/i, '.jpg') : sample.cover || sample.files[0];
-    return `/demo/ultralytics/${path}`;
+    return exampleUrl(path);
 };
 
 export async function loadDemoExample(sample: typeof samples[number]): Promise<QueueItem> {
     const files = await Promise.all(sample.files.map(async path => {
-        const response = await fetch(`/demo/ultralytics/${path}`);
+        const response = await fetch(exampleUrl(path));
         if (!response.ok) throw new Error(`示例素材无法加载: ${path}`);
         const blob = await response.blob();
         if (!blob.size) throw new Error(`示例素材为空: ${path}`);

@@ -741,8 +741,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const selectedModelEntries = useMemo(() => modelDropdownEntries.filter(
         entry => effectiveSelectedModelNames.includes(entry.name)
     ), [modelDropdownEntries, effectiveSelectedModelNames]);
-    const isBrowserOcrSelected = isDemoMode && activeModelEntry?.task === 'ocr';
-    const isBrowserSamSelected = isDemoMode && activeModelName === BROWSER_SAM_MODEL;
+    const browserRunsOnCurrentImage = isDemoMode && selectedModelEntries.every(entry => entry.task !== 'detect');
 
     // 当前选中项的显示文本
 
@@ -997,19 +996,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             return;
         }
 
-        // 智能标注模式：收集提示点后调用 SAM。
-        if (smartAnnotationActive || isBrowserSamSelected) {
+        if (smartAnnotationActive) {
             if (SmartAnnotationActions.getPromptRects(activeImageData).length > 0) {
                 void SmartAnnotationActions.runAllPrompts();
-            } else if (isBrowserSamSelected) {
-                const note = NotificationUtil.createWarningNotification({
-                    header: language === 'zh' ? 'SAM 需要提示点' : 'SAM needs a prompt point',
-                    description: language === 'zh'
-                        ? '请用点工具点选当前图片或视频帧中的目标，再点推理。'
-                        : 'Use the point tool to click a target on the current image or video frame, then run inference.',
-                });
-                store.dispatch(submitNewNotification(note));
-                setTimeout(() => store.dispatch(deleteNotificationById(note.id)), 5000);
             }
             return;
         }
@@ -1046,7 +1035,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         runBrowserOcr,
         runSelectedBrowserTask,
         onBrowserTaskOutcome,
-        isBrowserSamSelected,
         updateActivePopupTypeAction,
         smartAnnotationActive,
         trackingMode,
@@ -1350,7 +1338,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     const label = trackingMode
                         ? (language === 'zh' ? '检索' : 'Retrieve')
                         : (language === 'zh' ? '推理' : 'Infer');
-                    if (isBrowserOcrSelected) return `${label} x1`;
+                    if (browserRunsOnCurrentImage && selectedModelEntries.length) return `${label} x1`;
                     // 时间轴选区优先显示帧数
                     if (timelineRange) {
                         const rangeCount = timelineRange.endFrame - timelineRange.startFrame + 1;

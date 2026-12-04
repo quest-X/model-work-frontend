@@ -1,12 +1,9 @@
 import {BROWSER_DETECTION_MODEL, getBrowserDetector, selectBrowserDetector} from './BrowserObjectDetector';
 
-afterEach(() => selectBrowserDetector(BROWSER_DETECTION_MODEL));
-
-it('selects available detectors and rejects unknown model paths', () => {
-    selectBrowserDetector('yolo11n.onnx');
-    expect(getBrowserDetector()).toBe('yolo11n.onnx');
-    selectBrowserDetector('yolov8n.onnx');
-    expect(getBrowserDetector()).toBe('yolov8n.onnx');
+it('limits browser detection to YOLO26n and rejects stale or unknown model paths', () => {
+    selectBrowserDetector(BROWSER_DETECTION_MODEL);
+    expect(() => selectBrowserDetector('yolo11n.onnx')).toThrow();
+    expect(() => selectBrowserDetector('yolov8n.onnx')).toThrow();
     expect(() => selectBrowserDetector('../model.onnx')).toThrow();
-    expect(getBrowserDetector()).toBe('yolov8n.onnx');
+    expect(getBrowserDetector()).toBe(BROWSER_DETECTION_MODEL);
 });

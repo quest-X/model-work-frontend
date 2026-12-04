@@ -16,6 +16,11 @@ export const demoInferenceModels = [
 ];
 
 const recommendedByDataset: Record<string, string> = {
+    'demo-semantics': 'yolo26n-sem.onnx',
+    'demo-depth': 'yolo26n-depth.onnx',
+    'demo-classify': 'yolo26n-cls.onnx',
+    'demo-sam-prompt': BROWSER_SAM_MODEL,
+    'demo-ocr': BROWSER_OCR_MODEL,
     'demo-ultralytics-mimi': 'yolo26n.onnx',
     'demo-ultralytics-coco8': 'yolo26n.onnx',
     'demo-ultralytics-coco8-pose': 'yolo26n-pose.onnx',

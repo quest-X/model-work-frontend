@@ -437,5 +437,45 @@
       "width": 3840,
       "height": 2160
     }
+  },
+  {
+    "id": "demo-semantics",
+    "name": "Street scene · Semantic segmentation",
+    "kind": "images",
+    "files": [
+      "/demo/examples/bus.webp"
+    ]
+  },
+  {
+    "id": "demo-depth",
+    "name": "Street scene · Depth estimation",
+    "kind": "images",
+    "files": [
+      "/demo/examples/bus.webp"
+    ]
+  },
+  {
+    "id": "demo-classify",
+    "name": "Animal photo · Image classification",
+    "kind": "images",
+    "files": [
+      "/demo/examples/dog.webp"
+    ]
+  },
+  {
+    "id": "demo-sam-prompt",
+    "name": "Pet photo · Point prompt",
+    "kind": "images",
+    "files": [
+      "/demo/examples/cat.webp"
+    ]
+  },
+  {
+    "id": "demo-ocr",
+    "name": "Inspection card · Text recognition",
+    "kind": "images",
+    "files": [
+      "/demo/examples/ocr-card.webp"
+    ]
   }
 ]
