@@ -11,6 +11,7 @@ import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {ViewPortActions} from '../../../logic/actions/ViewPortActions';
 import {EditorActions} from '../../../logic/actions/EditorActions';
+import {InferencePreviewSelection, ResultImagePreview} from '../InferenceResultsView/InferenceResultsView';
 
 interface Props {
     activeQueueItem: QueueItem | null;
@@ -27,22 +28,18 @@ interface Props {
     selectedBrowserResult?: number;
     onSelectBrowserResult?: (index: number) => void;
     onCloseBrowserTaskOutcome?: () => void;
+    inferencePreview?: InferencePreviewSelection | null;
+    onCloseInferencePreview: () => void;
 }
 
-export const EditorViewportContent: React.FC<Props> = ({
-    language, isVideoMode, imageData, totalImageCount, size,
-    videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, onCloseBrowserTaskOutcome,
+function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutcome,
     browserTaskOutcomes, selectedBrowserResult, onSelectBrowserResult,
-}) => {
-    const hasResult = Boolean(browserTaskOutcome);
-    React.useLayoutEffect(() => {
-        if (!EditorModel.editor || !EditorModel.canvas) return;
-        ViewPortActions.updateViewPortSize();
-        ViewPortActions.updateDefaultViewPortImageRect();
-        ViewPortActions.resizeViewPortContent();
-        EditorActions.fullRender();
-    }, [hasResult]);
-    const resultPane = hasResult ? <div className='BrowserTaskResultPane'
+    inferencePreview, onCloseInferencePreview}: Props): React.ReactNode {
+    if (inferencePreview) return <ResultImagePreview
+        result={inferencePreview.result} image={inferencePreview.image}
+        language={language} onClose={onCloseInferencePreview}/>;
+    if (!browserTaskOutcome) return null;
+    return <div className='BrowserTaskResultPane'
         aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
         <div className='BrowserTaskResultHeader'>
             {browserTaskOutcomes?.length > 1 ? <select
@@ -59,7 +56,21 @@ export const EditorViewportContent: React.FC<Props> = ({
             <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
         </div>}
         <p>{browserTaskOutcome.detail}</p>
-    </div> : null;
+    </div>;
+}
+
+export const EditorViewportContent: React.FC<Props> = (props) => {
+    const {language, isVideoMode, imageData, totalImageCount, size,
+        videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, inferencePreview} = props;
+    const hasResult = Boolean(inferencePreview || browserTaskOutcome);
+    React.useLayoutEffect(() => {
+        if (!EditorModel.editor || !EditorModel.canvas) return;
+        ViewPortActions.updateViewPortSize();
+        ViewPortActions.updateDefaultViewPortImageRect();
+        ViewPortActions.resizeViewPortContent();
+        EditorActions.fullRender();
+    }, [hasResult]);
+    const resultPane = renderResultPane(props);
     if (isVideoMode) return <VideoEditor editorSize={size} resultPane={resultPane} key='video-editor'/>;
     if (imageData) return <>
         <div className={`EditorCanvasComparison ${hasResult ? 'with-result' : ''}`}>

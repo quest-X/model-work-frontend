@@ -1,7 +1,6 @@
 import {FrameExtractorService} from '../../../services/FrameExtractorService';
 import {store} from '../../../index';
 import React from 'react';
-import {Dialog, DialogContent, DialogTitle, IconButton} from '@mui/material';
 import './InferenceResultsView.scss';
 import {connect, shallowEqual} from 'react-redux';
 import {AppState} from '../../../store';
@@ -226,9 +225,11 @@ function renderThumbnail(
     return <div className="NoThumbnail"><span>📷</span></div>;
 }
 
-const ResultImagePreview: React.FC<{
-    result: DisplayResult | null;
-    image: ImageData | null;
+export type InferencePreviewSelection = {result: SegmentationResult; image: ImageData};
+
+export const ResultImagePreview: React.FC<{
+    result: SegmentationResult;
+    image: ImageData;
     language: Language;
     onClose: () => void;
 }> = ({result, image, language, onClose}) => {
@@ -237,7 +238,6 @@ const ResultImagePreview: React.FC<{
     const [previewFailed, setPreviewFailed] = React.useState(false);
 
     React.useEffect(() => {
-        if (!result || !image) return undefined;
         const controller = new AbortController();
         let objectUrl: string | null = null;
         setPreviewUrl(null);
@@ -257,27 +257,28 @@ const ResultImagePreview: React.FC<{
     }, [result, image?.id, image?.fileData]);
 
     return (
-        <Dialog open={Boolean(result)} onClose={() => onClose()}
-                aria-label={zh ? '图片预览' : 'Image preview'} maxWidth="lg"
-                PaperProps={{style: {backgroundColor: '#282828', color: '#eee'}}}>
-                <DialogTitle style={{paddingRight: 80, whiteSpace: 'nowrap'}}>
-                    {zh ? '图片预览' : 'Image preview'}
-                </DialogTitle>
-                <IconButton aria-label={zh ? '关闭' : 'Close'} onClick={onClose}
-                    style={{position: 'absolute', right: 12, top: 8, width: 40, height: 40, color: '#eee'}}>×</IconButton>
-                <DialogContent>
-                    {previewUrl && <img src={previewUrl} alt={result?.info?.name || result?.class_name}
-                        style={{display: 'block', maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain'}}/>}
-                    {!previewUrl && <p role={previewFailed ? 'alert' : 'status'}>
-                        {previewFailed ? (zh ? '图片加载失败' : 'Image could not be loaded')
-                            : (zh ? '正在加载图片…' : 'Loading image…')}
-                    </p>}
-                </DialogContent>
-        </Dialog>
+        <div className="BrowserTaskResultPane" role="region"
+            aria-label={zh ? '图片预览' : 'Image preview'}>
+            <div className="BrowserTaskResultHeader">
+                <strong>{zh ? '图片预览' : 'Image preview'}</strong>
+                <button type="button" aria-label={zh ? '关闭图片预览' : 'Close image preview'}
+                    onClick={onClose}>×</button>
+            </div>
+            <div className="BrowserTaskResultImage">
+                {previewUrl && <img src={previewUrl} alt={result.info?.name || result.class_name}/>}
+                {!previewUrl && <p role={previewFailed ? 'alert' : 'status'}>
+                    {previewFailed ? (zh ? '图片加载失败' : 'Image could not be loaded')
+                        : (zh ? '正在加载图片…' : 'Loading image…')}
+                </p>}
+            </div>
+        </div>
     );
 };
 
-interface OwnProps { previewImageId?: string; }
+interface OwnProps {
+    previewImageId?: string;
+    onPreviewResult?: (selection: InferencePreviewSelection) => void;
+}
 
 interface IProps {
     previewFrameNumber?: number;
@@ -289,15 +290,14 @@ interface IProps {
     isVideoMode: boolean;
     updateSegmentationResults: (results: SegmentationResult[], imageId?: string) => void;
     updateActiveLabelId: (activeLabelId: string | null) => void;
+    onPreviewResult?: (selection: InferencePreviewSelection) => void;
 }
 
-const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber}) => {
+const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult}) => {
     const currentTexts = LanguageConfig[language];
     const zh = language === Language.CHINESE;
 
     const [activeTab, setActiveTab] = React.useState<'all' | 'detect' | 'segment'>('all');
-    const [previewResult, setPreviewResult] = React.useState<DisplayResult | null>(null);
-    React.useEffect(() => { setPreviewResult(null); }, [activeImageData?.id]);
 
     /** 返回与 result 最匹配的标注对象的 ID（labelPolygon 或 labelRect），找不到返回 null */
     const findBestMatchingLabelId = (result: DisplayResult): string | null => {
@@ -568,8 +568,6 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
 
     return (
         <div className="InferenceResultsView" data-preview-frame={previewFrameNumber}>
-            <ResultImagePreview result={previewResult} image={activeImageData} language={language}
-                onClose={() => setPreviewResult(null)}/>
             <div className="Header">
                 <div className="HeaderText">{currentTexts.aiInference.results.title}{previewFrameNumber ? ` · ${zh ? "帧" : "Frame"} ${previewFrameNumber}` : ""}</div>
             </div>
@@ -617,7 +615,10 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                                         <button type="button" className="Thumbnail"
                                             disabled={!thumbnailUrl}
                                             aria-label={zh ? '查看图片' : 'View image'}
-                                            onClick={event => { event.stopPropagation(); setPreviewResult(displayResult); }}>
+                                            onClick={event => {
+                                                event.stopPropagation();
+                                                if (activeImageData) onPreviewResult?.({result: displayResult, image: activeImageData});
+                                            }}>
                                             {renderThumbnail(
                                                 thumbnailUrl,
                                                 !!activeImageData?.fileData,

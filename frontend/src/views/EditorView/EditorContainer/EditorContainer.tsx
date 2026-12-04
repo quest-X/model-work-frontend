@@ -27,7 +27,7 @@ import {PopupWindowType} from '../../../data/enums/PopupWindowType';
 import {sortBy} from 'lodash';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsButton';
-import InferenceResultsView from '../InferenceResultsView/InferenceResultsView';
+import InferenceResultsView, {InferencePreviewSelection} from '../InferenceResultsView/InferenceResultsView';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
 import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
@@ -104,6 +104,7 @@ const EditorContainer: React.FC<IProps> = (
     const [isWindowDragActive, setIsWindowDragActive] = useState(false);
     const [videoProcessing, setVideoProcessing] = useState<VideoImportProgress | null>(null);
     const [browserTaskPreview, setBrowserTaskPreview] = useState<BrowserTaskPreview | null>(null);
+    const [inferencePreview, setInferencePreview] = useState<InferencePreviewSelection | null>(null);
     const [selectedBrowserResult, setSelectedBrowserResult] = useState(0);
     const importInProgress = useRef(false);
 
@@ -124,6 +125,7 @@ const EditorContainer: React.FC<IProps> = (
     }, []);
 
     const currentImageId = imagesData[activeImageIndex]?.id;
+    useEffect(() => { setInferencePreview(null); }, [activeQueueItemId, currentImageId]);
     const browserTaskOutcomes = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
 
@@ -433,7 +435,8 @@ const EditorContainer: React.FC<IProps> = (
 
     const rightSideBarRender = () => {
         if (showBatchStatistics) return <BatchStatisticsView/>;
-        if (showInferenceResults) return <InferenceResultsView previewImageId={previewImageId}/>;
+        if (showInferenceResults) return <InferenceResultsView previewImageId={previewImageId}
+            onPreviewResult={setInferencePreview}/>;
         return <LabelsToolkit/>;
     };
 
@@ -499,6 +502,8 @@ const EditorContainer: React.FC<IProps> = (
                     selectedBrowserResult={selectedBrowserResult}
                     onSelectBrowserResult={setSelectedBrowserResult}
                     onCloseBrowserTaskOutcome={() => {setBrowserTaskPreview(null); setSelectedBrowserResult(0);}}
+                    inferencePreview={inferencePreview}
+                    onCloseInferencePreview={() => setInferencePreview(null)}
                 />
             </div>
             <SideNavigationBar
