@@ -2,7 +2,7 @@ import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
 import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
-import {demoHistoryExamples, loadDemoExample, openDemoExample, seedDemoExamples} from './DemoExamples';
+import {demoHistoryExamples, getDemoExampleThumbnail, loadDemoExample, openDemoExample, seedDemoExamples} from './DemoExamples';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
@@ -45,4 +45,14 @@ it('preserves an existing active task and loads history examples only on request
 it('reports an unavailable asset', async () => {
     jest.mocked(fetch).mockResolvedValueOnce({ok: false} as Response);
     await expect(loadDemoExample(demoHistoryExamples[0])).rejects.toThrow('示例素材无法加载');
+});
+
+it('assigns different covers to overlapping COCO datasets', () => {
+    const ids = ['demo-ultralytics-coco8', 'demo-ultralytics-coco8-pose',
+        'demo-ultralytics-coco8-seg', 'demo-ultralytics-coco128'];
+    const covers = ids.map(getDemoExampleThumbnail);
+    expect(covers.every(Boolean)).toBe(true);
+    expect(new Set(covers).size).toBe(ids.length);
+    expect(covers[2]).toContain('000000000025.jpg');
+    expect(covers[3]).toContain('000000000030.jpg');
 });

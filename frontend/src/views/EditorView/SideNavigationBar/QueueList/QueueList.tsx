@@ -201,9 +201,9 @@ const QueueList: React.FC<IProps> = ({
                         const demoName = isDemoMode ? getDemoExampleName(item.id, zh) : undefined;
                         return <QueueItemCard
                             key={item.id}
-                            item={item.thumbnail || !isDemoMode ? item : {
+                            item={isDemoMode && getDemoExampleThumbnail(item.id) ? {
                                 ...item, thumbnail: getDemoExampleThumbnail(item.id),
-                            }}
+                            } : item}
                             isActive={item.id === activeQueueItemId}
                             language={language}
                             onSelect={handleItemSelect}

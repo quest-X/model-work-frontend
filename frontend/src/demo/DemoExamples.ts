@@ -27,7 +27,7 @@ export const getDemoExampleName = (id: string, zh: boolean): string | undefined 
 export const getDemoExampleThumbnail = (id: string): string | undefined => {
     const sample = samples.find(entry => entry.id === id);
     if (!sample) return undefined;
-    const path = sample.kind === 'video' ? sample.files[0].replace(/\.mp4$/i, '.jpg') : sample.files[0];
+    const path = sample.kind === 'video' ? sample.files[0].replace(/\.mp4$/i, '.jpg') : sample.cover || sample.files[0];
     return `/demo/ultralytics/${path}`;
 };
 

@@ -57,7 +57,8 @@
       "coco8-seg/images/val/000000000042.jpg",
       "coco8-seg/images/val/000000000049.jpg",
       "coco8-seg/images/val/000000000061.jpg"
-    ]
+    ],
+    "cover": "coco8-seg/images/train/000000000025.jpg"
   },
   {
     "id": "demo-ultralytics-coco128",
@@ -192,7 +193,8 @@
       "coco128/images/train2017/000000000641.jpg",
       "coco128/images/train2017/000000000643.jpg",
       "coco128/images/train2017/000000000650.jpg"
-    ]
+    ],
+    "cover": "coco128/images/train2017/000000000030.jpg"
   },
   {
     "id": "demo-ultralytics-dota8",
