@@ -615,7 +615,7 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
             all: '查看全部',
             imageRecognition: '图像识别',
             rect: '检测标签',
-            point: '圆点标签',
+            point: '原点标签',
             positivePointPrompt: 'SAM 正点',
             negativePointPrompt: 'SAM 负点',
             line: '线条',
