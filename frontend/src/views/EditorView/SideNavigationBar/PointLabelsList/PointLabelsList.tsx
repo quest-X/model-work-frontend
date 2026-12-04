@@ -15,6 +15,7 @@ import EmptyLabelList from '../EmptyLabelList/EmptyLabelList';
 import {LabelActions} from '../../../../logic/actions/LabelActions';
 import {findLast} from 'lodash';
 import {LabelStatus} from '../../../../data/enums/LabelStatus';
+import {LabelUtil} from '../../../../utils/LabelUtil';
 import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 
 interface IProps {
@@ -44,13 +45,17 @@ const PointLabelsList: React.FC<IProps> = (
 ) => {
     const currentTexts = LanguageConfig[language];
     const labelInputFieldHeight = 40;
+    const points = (imageData?.labelPoints || []).filter(point => point.status === LabelStatus.ACCEPTED);
+    const prompts = (imageData?.labelRects || [])
+        .filter(rect => rect.status === LabelStatus.ACCEPTED && LabelUtil.isPointPrompt(rect));
+    const labelCount = points.length + prompts.length;
     const listStyle: React.CSSProperties = {
         width: size?.width || 0,
         height: size?.height || 0
     };
     const listStyleContent: React.CSSProperties = {
         width: size?.width || 0,
-        height: (imageData?.labelPoints?.length || 0) * labelInputFieldHeight
+        height: labelCount * labelInputFieldHeight
     };
 
     const deletePointLabelById = (labelPointId: string) => {
@@ -63,6 +68,10 @@ const PointLabelsList: React.FC<IProps> = (
         if (imageData?.id) {
             LabelActions.toggleLabelVisibilityById(imageData.id, labelPointId);
         }
+    };
+
+    const deletePromptById = (id: string) => {
+        if (imageData?.id) LabelActions.deleteRectLabelById(imageData.id, id);
     };
 
     const updatePointLabel = (labelPointId: string, labelNameId: string) => {
@@ -89,10 +98,7 @@ const PointLabelsList: React.FC<IProps> = (
     };
 
     const getChildren = () => {
-        if (!imageData?.labelPoints) return [];
-        
-        return imageData.labelPoints
-            .filter((labelPoint: LabelPoint) => labelPoint.status === LabelStatus.ACCEPTED)
+        return points
             .map((labelPoint: LabelPoint) => {
                 return <LabelInputField
                     size={{
@@ -119,7 +125,7 @@ const PointLabelsList: React.FC<IProps> = (
             style={listStyle}
             onClickCapture={onClickHandler}
         >
-            {(!imageData?.labelPoints || imageData.labelPoints.filter((labelPoint: LabelPoint) => labelPoint.status === LabelStatus.ACCEPTED).length === 0) ?
+            {labelCount === 0 ?
                 <EmptyLabelList
                     labelBefore={currentTexts.markFirstPoint}
                     labelAfter={currentTexts.noLabelsCreated}
@@ -130,6 +136,18 @@ const PointLabelsList: React.FC<IProps> = (
                         style={listStyleContent}
                     >
                         {getChildren()}
+                        {prompts.map(prompt => <LabelInputField
+                            size={{width: size?.width || 0, height: labelInputFieldHeight}}
+                            isActive={prompt.id === activeLabelId}
+                            isHighlighted={prompt.id === highlightedLabelId}
+                            isVisible={prompt.isVisible}
+                            id={prompt.id}
+                            key={prompt.id}
+                            pointPrompt={prompt.promptLabel}
+                            options={[]}
+                            onDelete={deletePromptById}
+                            toggleLabelVisibility={togglePointLabelVisibilityById}
+                        />)}
                     </div>
                 </Scrollbars>
             }

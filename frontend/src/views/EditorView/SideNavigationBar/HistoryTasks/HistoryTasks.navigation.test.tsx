@@ -22,6 +22,19 @@ jest.mock('../../../../utils/IndexedDBManager', () => ({
 
 beforeEach(() => { jest.clearAllMocks(); });
 
+it.each([Language.CHINESE, Language.ENGLISH])('includes the year in the history date in %s', async language => {
+    const lastModified = new Date(2026, 11, 4, 11, 7);
+    jest.mocked(IndexedDBManager.listAnnotatedProjects).mockResolvedValue([
+        {workspaceId: 'saved', projectName: 'saved task', imageCount: 1, validImageCount: 1, labelCount: 1,
+            isVideoProject: false, hasRecoverableProject: true, lastModified: lastModified.getTime()},
+    ]);
+    render(<HistoryTasks language={language}/>);
+
+    const time = (await screen.findByText('saved task')).parentElement?.querySelector('time');
+    expect(time).toHaveTextContent(/2026.*11:07/);
+    expect(time).toHaveAttribute('datetime', lastModified.toISOString());
+});
+
 it('opens history inside the mounted page and returns the writer to the selected task', async () => {
     const database = jest.mocked(IndexedDBManager);
     const clock = jest.spyOn(Date, 'now').mockReturnValue(100);

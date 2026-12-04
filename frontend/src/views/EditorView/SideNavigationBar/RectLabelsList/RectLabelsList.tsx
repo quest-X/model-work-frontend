@@ -14,6 +14,7 @@ import LabelInputField from '../LabelInputField/LabelInputField';
 import EmptyLabelList from '../EmptyLabelList/EmptyLabelList';
 import {LabelActions} from '../../../../logic/actions/LabelActions';
 import {LabelStatus} from '../../../../data/enums/LabelStatus';
+import {LabelUtil} from '../../../../utils/LabelUtil';
 import {findLast} from 'lodash';
 import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 
@@ -44,13 +45,15 @@ const RectLabelsList: React.FC<IProps> = (
 ) => {
     const currentTexts = LanguageConfig[language];
     const labelInputFieldHeight = 40;
+    const rects = (imageData?.labelRects || [])
+        .filter(rect => rect.status === LabelStatus.ACCEPTED && !LabelUtil.isPointPrompt(rect));
     const listStyle: React.CSSProperties = {
         width: size?.width || 0,
         height: size?.height || 0
     };
     const listStyleContent: React.CSSProperties = {
         width: size?.width || 0,
-        height: (imageData?.labelRects?.length || 0) * labelInputFieldHeight
+        height: rects.length * labelInputFieldHeight
     };
 
     const deleteRectLabelById = (labelRectId: string) => {
@@ -92,10 +95,7 @@ const RectLabelsList: React.FC<IProps> = (
     };
 
     const getChildren = () => {
-        if (!imageData?.labelRects) return [];
-        
-        return imageData.labelRects
-            .filter((labelRect: LabelRect) => labelRect.status === LabelStatus.ACCEPTED)
+        return rects
             .map((labelRect: LabelRect) => {
                 return <LabelInputField
                     size={{
@@ -122,7 +122,7 @@ const RectLabelsList: React.FC<IProps> = (
             style={listStyle}
             onClickCapture={onClickHandler}
         >
-            {(!imageData?.labelRects || imageData.labelRects.filter((labelRect: LabelRect) => labelRect.status === LabelStatus.ACCEPTED).length === 0) ?
+            {rects.length === 0 ?
                 <EmptyLabelList
                     labelBefore={currentTexts.drawFirstBoundingBox}
                     labelAfter={currentTexts.noLabelsCreated}

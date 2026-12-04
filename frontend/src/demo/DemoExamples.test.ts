@@ -117,3 +117,15 @@ it('leaves the newly selected history workspace alone if it changes during loadi
     expect(state.queue.items).toEqual([userItem]);
     expect(AutoSaveService.saveCurrentState).not.toHaveBeenCalled();
 });
+
+it('supplies the example tab in another workspace without taking over its editor', async () => {
+    const state = setup(false);
+    localStorage.setItem('opensight:demo-examples:v2', '1');
+
+    await seedDemoExamples({fromExamplesTab: true});
+    expect(state.queue.items.map(item => item.id)).toEqual(['demo-image-collection', 'demo-video-ducks']);
+    expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
+    await seedDemoExamples({fromExamplesTab: true});
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(1);
+});

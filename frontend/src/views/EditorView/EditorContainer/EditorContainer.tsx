@@ -35,6 +35,7 @@ import {TaskManagerButton} from '../TaskManager/TaskManagerButton';
 import {TaskManagerPanel} from '../TaskManager/TaskManagerPanel';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {PendingImportFiles} from '../../../utils/PendingImportFiles';
+import {isDemoMode} from '../../../demo/DemoMode';
 
 import {EditorViewportContent} from './EditorViewportContent';
 
@@ -43,6 +44,8 @@ import {version as appVersion} from '../../../../package.json';
 
 import {appEdition} from '../../../utils/AppEdition';
 import {SidePanelOpenState, useAutoCollapseSidePanels} from './useAutoCollapseSidePanels';
+
+type LeftPanel = 'images' | 'queue' | 'examples' | 'history';
 
 interface IProps {
     windowSize: ISize;
@@ -81,7 +84,7 @@ const EditorContainer: React.FC<IProps> = (
     const [rightTabStatus, setRightTabStatus] = useState(true);
     const [showInferenceResults, setShowInferenceResults] = useState<boolean>(false);
     const [showBatchStatistics, setShowBatchStatistics] = useState<boolean>(false);
-    const [leftPanel, setLeftPanel] = useState<'images' | 'queue' | 'history'>('images');
+    const [leftPanel, setLeftPanel] = useState<LeftPanel>('images');
     const previewImageId = useVideoInferenceFlow(activeVideo?.id, inferenceInProgress,
         () => { setLeftTabStatus(true); setLeftPanel('images'); setRightTabStatus(true);
             setShowBatchStatistics(false); setShowInferenceResults(true); },
@@ -264,7 +267,7 @@ const EditorContainer: React.FC<IProps> = (
             return null;
     };
 
-    const selectLeftPanel = (panel: 'images' | 'queue' | 'history') => {
+    const selectLeftPanel = (panel: LeftPanel) => {
         if (!leftTabStatus) {
             setLeftTabStatus(true);
             setLeftPanel(panel);
@@ -305,22 +308,27 @@ const EditorContainer: React.FC<IProps> = (
 
     const leftSideBarRender = () => {
         if (leftPanel === 'images') return <ImagesList/>;
+        const zh = language === Language.CHINESE;
         return <div className='QueueHistoryPanel'>
             <div className='QueueHistoryPanel__header'>
                 <div className='QueueHistoryPanel__tabs' role='group'
-                    aria-label={language === Language.CHINESE ? '任务视图' : 'Task views'}>
+                    aria-label={zh ? '任务视图' : 'Task views'}>
                     <button type='button' aria-pressed={leftPanel === 'queue'}
                         onClick={() => setLeftPanel('queue')}>
-                        {currentTexts.queue}
+                        {isDemoMode ? (zh ? '当前队列' : 'Current queue') : currentTexts.queue}
                     </button>
+                    {isDemoMode && <button type='button' aria-pressed={leftPanel === 'examples'}
+                        onClick={() => setLeftPanel('examples')}>
+                        {zh ? '示例数据' : 'Demo examples'}
+                    </button>}
                     <button type='button' aria-pressed={leftPanel === 'history'}
                         onClick={() => setLeftPanel('history')}>
-                        {language === Language.CHINESE ? '历史任务' : 'Task History'}
+                        {zh ? '历史任务' : 'Task History'}
                     </button>
                 </div>
             </div>
-            {leftPanel === 'queue' ? <QueueList/> :
-                <HistoryTasks language={language} embedded/>}
+            {leftPanel === 'history' ? <HistoryTasks language={language} embedded/> :
+                <QueueList key={leftPanel} examplesOnly={leftPanel === 'examples'}/>}
         </div>;
     };
 

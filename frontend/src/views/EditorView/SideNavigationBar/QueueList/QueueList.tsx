@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { connect } from 'react-redux';
 import classNames from 'classnames';
 import { useDropzone } from 'react-dropzone';
@@ -17,6 +17,8 @@ import {LabelsSelector} from '../../../../store/selectors/LabelsSelector';
 import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 import {getQueueItemDisplayName} from '../../../../utils/QueueDisplayNameUtil';
 import {store} from '../../../../index';
+import {isDemoMode} from '../../../../demo/DemoMode';
+import {getDemoExampleName, seedDemoExamples} from '../../../../demo/DemoExamples';
 import './QueueList.scss';
 
 // ============ QueueItemCard ============
@@ -26,7 +28,8 @@ interface CardProps {
     isActive: boolean;
     language: Language;
     onSelect: (item: QueueItem) => void;
-    onDelete: (itemId: string) => void;
+    onDelete?: (itemId: string) => void;
+    nameOverride?: string;
 }
 
 const typeIconMap: Record<QueueItemType, string> = {
@@ -35,9 +38,9 @@ const typeIconMap: Record<QueueItemType, string> = {
     [QueueItemType.FOLDER]: '/ico/files.png',
 };
 
-const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete }: CardProps) {
+const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete, nameOverride }: CardProps) {
     const texts = LanguageConfig[language];
-    const displayName = getQueueItemDisplayName(item, texts);
+    const displayName = getQueueItemDisplayName(nameOverride ? {...item, name: nameOverride} : item, texts);
     const statusLabels: Record<QueueItemStatus, { className: string; label: string }> = {
         [QueueItemStatus.PENDING]:    { className: 'status-pending',    label: texts.queueStatus.pending },
         [QueueItemStatus.PROCESSING]: { className: 'status-processing', label: texts.queueStatus.processing },
@@ -79,7 +82,7 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
                 </span>
             </div>
 
-            <div
+            {onDelete && <div
                 className='card-delete-btn'
                 onClick={(e) => {
                     e.stopPropagation();
@@ -88,7 +91,7 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
                 title={texts.delete}
             >
                 ✕
-            </div>
+            </div>}
         </div>
     );
 });
@@ -96,6 +99,7 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
 // ============ QueueList ============
 
 interface IProps {
+    examplesOnly?: boolean;
     items: QueueItem[];
     activeQueueItemId: string | null;
     language: Language;
@@ -104,6 +108,7 @@ interface IProps {
 }
 
 const QueueList: React.FC<IProps> = ({
+    examplesOnly = false,
     items,
     activeQueueItemId,
     language,
@@ -111,6 +116,19 @@ const QueueList: React.FC<IProps> = ({
     updateImageDataAction,
 }) => {
     const texts = LanguageConfig[language];
+    const zh = language === Language.CHINESE;
+    const [exampleStatus, setExampleStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+
+    useEffect(() => {
+        if (!examplesOnly) return;
+        let active = true;
+        void seedDemoExamples({fromExamplesTab: true}).then(() => {
+            if (active) setExampleStatus('ready');
+        }).catch(() => {
+            if (active) setExampleStatus('error');
+        });
+        return () => { active = false; };
+    }, [examplesOnly]);
 
     // Existing browser state may still contain IDs duplicated by an earlier restore.
     const visibleItems = useMemo(() => {
@@ -118,9 +136,9 @@ const QueueList: React.FC<IProps> = ({
         return items.filter(item => {
             if (ids.has(item.id)) return false;
             ids.add(item.id);
-            return true;
+            return !isDemoMode || Boolean(getDemoExampleName(item.id, zh)) === examplesOnly;
         });
-    }, [items]);
+    }, [examplesOnly, items, zh]);
 
     const onDrop = useCallback((files: File[]) => {
         if (files.length === 0) return;
@@ -129,6 +147,7 @@ const QueueList: React.FC<IProps> = ({
 
     const { getRootProps, isDragActive } = useDropzone({
         onDrop,
+        disabled: examplesOnly,
         noClick: true,
         noKeyboard: true,
         accept: {
@@ -161,13 +180,16 @@ const QueueList: React.FC<IProps> = ({
 
     return (
         <div {...getRootProps({ className: classNames('queue-list', { 'drag-over': isDragActive }) })}>
+            {examplesOnly && exampleStatus === 'error' && <p className='queue-list-message' role='alert'>
+                {zh ? '示例数据暂时无法载入' : 'Demo examples could not load'}
+            </p>}
             {isDragActive && (
                 <div className='queue-drop-overlay'>
                     <img src='/ico/box-opened.png' alt='drop' draggable={false} />
                     <p>{texts.queueEmptyHint}</p>
                 </div>
             )}
-            {!isDragActive && visibleItems.length === 0 ? (
+            {!examplesOnly && !isDragActive && visibleItems.length === 0 ? (
                 <div key='queue-empty' className='queue-list-empty'>
                     <img src='/ico/box-opened.png' alt='empty' draggable={false} />
                     <p>{texts.queueEmpty}</p>
@@ -175,6 +197,8 @@ const QueueList: React.FC<IProps> = ({
                 </div>
             ) : !isDragActive ? (
                 <div key='queue-items' className='queue-list-scroll'>
+                    {examplesOnly && exampleStatus === 'loading' && visibleItems.length === 0 &&
+                        <p className='queue-list-message' role='status'>{zh ? '正在载入示例…' : 'Loading examples…'}</p>}
                     {visibleItems.map(item => (
                         <QueueItemCard
                             key={item.id}
@@ -182,7 +206,8 @@ const QueueList: React.FC<IProps> = ({
                             isActive={item.id === activeQueueItemId}
                             language={language}
                             onSelect={handleItemSelect}
-                            onDelete={handleItemDelete}
+                            onDelete={examplesOnly ? undefined : handleItemDelete}
+                            nameOverride={examplesOnly ? getDemoExampleName(item.id, zh) : undefined}
                         />
                     ))}
                 </div>

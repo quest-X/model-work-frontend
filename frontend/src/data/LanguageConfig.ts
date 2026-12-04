@@ -103,6 +103,8 @@ export interface LanguageTexts {
         imageRecognition: string;
         rect: string;
         point: string;
+        positivePointPrompt: string;
+        negativePointPrompt: string;
         line: string;
         polygon: string;
         // Tool-button tooltip variants (imperative verbs) — differ from sidebar header labels
@@ -613,7 +615,9 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
             all: '查看全部',
             imageRecognition: '图像识别',
             rect: '检测标签',
-            point: '点',
+            point: '点标签',
+            positivePointPrompt: 'SAM 正点',
+            negativePointPrompt: 'SAM 负点',
             line: '线条',
             polygon: '分割标签',
             // 顶栏工具按钮 tooltip：祈使句式
@@ -1120,7 +1124,9 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
             all: 'All labels',
             imageRecognition: 'Image recognition',
             rect: 'Detection labels',
-            point: 'Point',
+            point: 'Point labels',
+            positivePointPrompt: 'SAM positive point',
+            negativePointPrompt: 'SAM negative point',
             line: 'Line',
             polygon: 'Segmentation labels',
             // Top-nav tool-button tooltips (imperative)

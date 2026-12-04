@@ -11,7 +11,7 @@ import {connect} from 'react-redux';
 import {updateActiveLabelId, updateHighlightedLabelId} from '../../../../store/labels/actionCreators';
 import Scrollbars from 'react-custom-scrollbars-2';
 import {EventType} from '../../../../data/enums/EventType';
-import {LabelName} from '../../../../store/labels/types';
+import {LabelName, LabelRect} from '../../../../store/labels/types';
 import {LabelsSelector} from '../../../../store/selectors/LabelsSelector';
 import {PopupWindowType} from '../../../../data/enums/PopupWindowType';
 import {updateActivePopupType} from '../../../../store/general/actionCreators';
@@ -26,9 +26,10 @@ interface IProps {
     isVisible?: boolean;
     id: string;
     value?: LabelName;
+    pointPrompt?: LabelRect['promptLabel'];
     options: LabelName[];
     onDelete: (id: string) => void;
-    onSelectLabel: (labelRectId: string, labelNameId: string) => void;
+    onSelectLabel?: (labelRectId: string, labelNameId: string) => void;
     updateHighlightedLabelId: typeof updateHighlightedLabelId;
     updateActiveLabelId: typeof updateActiveLabelId;
     updateActivePopupType: typeof updateActivePopupType;
@@ -135,7 +136,7 @@ class LabelInputField extends React.Component<IProps, IState> {
                 this.setState({isOpen: false});
                 window.removeEventListener(EventType.MOUSE_DOWN, this.closeDropdown);
                 LabelInputField.pushRecentLabelId(id);
-                this.props.onSelectLabel(this.props.id, id);
+                this.props.onSelectLabel?.(this.props.id, id);
                 this.props.updateHighlightedLabelId(null);
                 this.props.updateActiveLabelId(this.props.id);
                 event.stopPropagation();
@@ -217,7 +218,12 @@ class LabelInputField extends React.Component<IProps, IState> {
     }
 
     public render() {
-        const {size, id, value, onDelete} = this.props;
+        const {size, id, value, onDelete, pointPrompt, language} = this.props;
+        const texts = LanguageConfig[language];
+        const labelText = pointPrompt
+            ? (pointPrompt === 'negative' ? texts.labelTypes.negativePointPrompt : texts.labelTypes.positivePointPrompt)
+            : (value ? truncate(value.name, {length: Settings.MAX_DROPDOWN_OPTION_LENGTH}) : texts.selectLabel);
+        const markerColor = pointPrompt ? (pointPrompt === 'negative' ? '#ff4444' : '#44ff88') : value?.color;
         return(
             <div
                 className={this.getClassName()}
@@ -239,8 +245,8 @@ class LabelInputField extends React.Component<IProps, IState> {
                 >
                     <div
                         className='Marker'
-                        style={value ? {backgroundColor: value.color} : {}}
-                        onClick={(e) => {
+                        style={{backgroundColor: markerColor}}
+                        onClick={pointPrompt ? undefined : (e) => {
                             e.stopPropagation();
                             this.props.updateActivePopupType(PopupWindowType.UPDATE_LABEL);
                         }}
@@ -249,9 +255,9 @@ class LabelInputField extends React.Component<IProps, IState> {
                         <div className='ContentWrapper'>
                             <div className='DropdownLabel'
                                  ref={ref => this.dropdownLabel = ref}
-                                 onClick={this.openDropdown}
+                                 onClick={pointPrompt ? undefined : this.openDropdown}
                             >
-                                {value ? truncate(value.name, {length: Settings.MAX_DROPDOWN_OPTION_LENGTH}) : LanguageConfig[this.props.language].selectLabel}
+                                {labelText}
                             </div>
                             {this.state.isOpen && <div
                                 className='Dropdown'

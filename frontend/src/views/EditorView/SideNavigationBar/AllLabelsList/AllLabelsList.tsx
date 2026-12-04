@@ -16,6 +16,7 @@ import {LabelActions} from '../../../../logic/actions/LabelActions';
 import {LabelStatus} from '../../../../data/enums/LabelStatus';
 import {Language, LanguageConfig} from '../../../../data/LanguageConfig';
 import {LabelType} from '../../../../data/enums/LabelType';
+import {LabelUtil} from '../../../../utils/LabelUtil';
 
 interface IProps {
     size: ISize;
@@ -38,6 +39,7 @@ interface LabelItem {
     status: LabelStatus;
     suggestedLabel: string | null;
     isVisible?: boolean;
+    pointPrompt?: LabelRect['promptLabel'];
 }
 
 const AllLabelsList: React.FC<IProps> = (
@@ -80,6 +82,7 @@ const AllLabelsList: React.FC<IProps> = (
                         isCreatedByAI: rect.isCreatedByAI,
                         status: rect.status,
                         suggestedLabel: rect.suggestedLabel,
+                        pointPrompt: LabelUtil.isPointPrompt(rect) ? rect.promptLabel : undefined,
                         isVisible: rect.isCreatedByAI ? (aiLabelsVisible && rect.isVisible !== false) : rect.isVisible !== false
                     });
                 });
@@ -269,6 +272,7 @@ const AllLabelsList: React.FC<IProps> = (
                 key={labelItem.id}
                 onDelete={() => deleteAllLabelById(labelItem)}
                 value={currentLabelName}
+                pointPrompt={labelItem.pointPrompt}
                 options={labelNames}
                 onSelectLabel={(labelRectId: string, labelNameId: string) => updateAllLabelById(labelItem, labelNameId)}
                 toggleLabelVisibility={() => toggleAllLabelVisibilityById(labelItem)}

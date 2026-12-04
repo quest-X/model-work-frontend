@@ -9,6 +9,10 @@ import { sample } from 'lodash';
 import {Settings} from '../settings/Settings';
 
 export class LabelUtil {
+    public static isPointPrompt(label: LabelRect): boolean {
+        return label.isPrompt === true && (label.promptLabel === 'positive' || label.promptLabel === 'negative');
+    }
+
     public static createLabelName(name: string): LabelName {
         return {
             id: uuidv4(),
