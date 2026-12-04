@@ -66,6 +66,7 @@ export class ImagesList extends React.Component<IProps, IState> {
     private filteredImages: ImageData[];
     private filteredKey = '';
     private filteredIndices: number[] = [];
+    private filteredRevision = 0;
 
     private getFilteredIndices = (): number[] => {
         const {sourceFilter, statusFilter, taskFilter} = this.state;
@@ -73,10 +74,15 @@ export class ImagesList extends React.Component<IProps, IState> {
         if (this.filteredImages !== this.props.imagesData || this.filteredKey !== key) {
             this.filteredImages = this.props.imagesData;
             this.filteredKey = key;
-            this.filteredIndices = [];
+            const indices: number[] = [];
             this.props.imagesData.forEach((image, index) => {
-                if (matchesImageFilters(image, sourceFilter, statusFilter, taskFilter)) this.filteredIndices.push(index);
+                if (matchesImageFilters(image, sourceFilter, statusFilter, taskFilter)) indices.push(index);
             });
+            if (indices.length !== this.filteredIndices.length ||
+                indices.some((index, position) => index !== this.filteredIndices[position])) {
+                this.filteredRevision++;
+            }
+            this.filteredIndices = indices;
         }
         return this.filteredIndices;
     };
@@ -382,6 +388,7 @@ export class ImagesList extends React.Component<IProps, IState> {
                 {this.props.imagesData.length > 0 && indices.length === 0 &&
                     <div className='images-list-no-match' role='status'>{zh ? '没有符合筛选条件的图像' : 'No matching images'}</div>}
                 {!!size && indices.length > 0 && <VirtualList
+                    key={this.filteredRevision}
                     size={{width: size.width, height: Math.max(0, size.height - (Settings.EDITOR_TOP_NAVIGATION_BAR_HEIGHT_PX - 1))}}
                     childSize={{width: 150, height: 150}}
                     childCount={indices.length}
