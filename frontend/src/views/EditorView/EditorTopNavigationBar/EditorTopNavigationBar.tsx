@@ -504,10 +504,14 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         return request;
     }, [detSlotName, segSlotName]);
 
-    const selectDemoModel = useCallback((name: string, negativePoint = false) => {
+    const selectDemoModel = useCallback((name: string, negativePoint = false, keepCheckedModels = false) => {
         const useSam = name === BROWSER_SAM_MODEL;
-        setUseModelMultiSelect(false);
-        setSelectedModelNames([]);
+        if (keepCheckedModels) {
+            setSelectedModelNames(current => current.includes(name) ? current : [...current, name]);
+        } else {
+            setUseModelMultiSelect(false);
+            setSelectedModelNames([]);
+        }
         void switchModel(name);
         updateSmartAnnotationActiveStatusAction(useSam);
         if (useSam) {
@@ -521,7 +525,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const activatePointPrompt = (negativePoint: boolean) => {
         if (isDemoMode && !pointPromptActive) {
-            selectDemoModel(BROWSER_SAM_MODEL, negativePoint);
+            selectDemoModel(BROWSER_SAM_MODEL, negativePoint, useModelMultiSelect && selectedModelNames.length > 0);
             return;
         }
         updateSamNegativeModeAction(negativePoint);
@@ -746,7 +750,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 当前选中项的显示文本
 
     const getModelButtonLabel = () => {
-        const nextModel = useModelMultiSelect ? selectedModelEntries[0] : activeModelEntry;
+        const pointModel = pointPromptActive && isDemoMode
+            ? selectedModelEntries.find(entry => entry.name === BROWSER_SAM_MODEL) : undefined;
+        const nextModel = pointModel || (useModelMultiSelect ? selectedModelEntries[0] : activeModelEntry);
         return runningModelLabel || (nextModel
         ? (nextModel.group === 'custom' ? `${nextModel.label} (${nextModel.name})` : nextModel.displayName)
             : useModelMultiSelect ? (language === 'zh' ? '请选择模型' : 'Select models')

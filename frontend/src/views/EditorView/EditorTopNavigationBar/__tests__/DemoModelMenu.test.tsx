@@ -80,6 +80,22 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
 
 });
 
+it('keeps checked models when the point tool selects SAM', async () => {
+    store.dispatch(updateSmartAnnotationActiveStatus(false));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    const model = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(model).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(model);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    expect(screen.getByText('已选模型 (2)')).toBeInTheDocument();
+    fireEvent.click(model);
+    fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
+    fireEvent.click(screen.getByAltText('smart-annotation'));
+    await waitFor(() => expect(model).toHaveAttribute('title', 'Meta/SAM ViT-B'));
+    fireEvent.click(model);
+    expect(screen.getByText('已选模型 (3)')).toBeInTheDocument();
+});
+
 it('selects the same browser models from the inference system popup', async () => {
     const updatePopup = jest.fn();
     const {container} = render(<Provider store={store}>
