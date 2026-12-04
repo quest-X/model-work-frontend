@@ -9,7 +9,7 @@ jest.mock('../../../store/selectors/VideoSelector', () => ({VideoSelector: {isVi
 
 afterEach(() => { jest.restoreAllMocks(); EditorModel.videoElement = null; EditorModel.videoFrameImage = null; EditorModel.videoFrameCanvas = null; });
 
-it('renders the current native video during playback and the editable image while paused', () => {
+it('renders the decoded native video in both states and falls back to the image when unavailable', () => {
     const canvas = document.createElement('canvas');
     const drawImage = jest.fn();
     jest.spyOn(canvas, 'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D);
@@ -25,6 +25,9 @@ it('renders the current native video during playback and the editable image whil
     expect(drawImage).toHaveBeenLastCalledWith(video, 3, 4, 300, 400);
     jest.mocked(VideoSelector.isVideoPlaying).mockReturnValue(false);
     engine.drawImage(image, rect);
+    expect(drawImage).toHaveBeenLastCalledWith(video, 3, 4, 300, 400);
+    EditorModel.videoElement = null;
+    engine.drawImage(image, rect);
     expect(drawImage).toHaveBeenLastCalledWith(image, 3, 4, 300, 400);
 });
 
@@ -35,7 +38,8 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     const host = document.createElement('div');
     const video = document.createElement('video');
     host.appendChild(video);
-    Object.defineProperties(video, {paused: {value: false}, readyState: {value: 4}});
+    let paused = false;
+    Object.defineProperties(video, {paused: {get: () => paused}, readyState: {value: 4}});
     EditorModel.videoElement = video;
     jest.mocked(VideoSelector.isVideoPlaying).mockReturnValue(true);
     const canvasBounds = jest.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({left: 80, top: 50} as DOMRect);
@@ -48,6 +52,12 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     expect(video.style).toMatchObject({position: 'absolute', left: '63px', top: '44px', width: '300px', height: '400px'});
     expect(canvasBounds).toHaveBeenCalledTimes(1);
     expect(hostBounds).toHaveBeenCalledTimes(1);
+
+    paused = true;
+    jest.mocked(VideoSelector.isVideoPlaying).mockReturnValue(false);
+    engine.drawImage(new Image(), rect);
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(video.style).toMatchObject({left: '63px', top: '44px', width: '300px', height: '400px'});
 
     scroll.mockReturnValue({x: 30, y: 40});
     canvasBounds.mockReturnValue({left: 50, top: 10} as DOMRect);

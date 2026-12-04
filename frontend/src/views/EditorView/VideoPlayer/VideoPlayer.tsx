@@ -7,8 +7,9 @@
  * or during detection (seek + drawImage).
  *
  * This is the default preview path when the original video is available;
- * backend sessions still provide full-resolution frames for annotation inference. During playback the <video> element is shown directly
- * (no per-frame canvas copy); on pause the last frame is drawn to <canvas>.
+ * backend sessions still provide full-resolution frames for annotation inference.
+ * The <video> element stays visible in playback and pause; a decoded frame
+ * is also captured to canvas for annotation and inference on pause.
  *
  * Counterpart: FramePlayer.tsx implements "fast_ffmpeg_mode" (FFmpeg-extracted
  * JPEG sequence playback). The switch between the two lives in VideoEditor.tsx.
@@ -426,8 +427,7 @@ const VideoPlayer: React.FC<IProps> = ({
                     video.pause();
                 }
 
-                // Draw the current video frame to canvas before it becomes
-                // visible (since we swap from <video> to <canvas> on pause)
+                // Capture the paused frame for annotation and inference.
                 drawFrame();
 
                 // 取消逐帧更新循环
@@ -572,9 +572,8 @@ const VideoPlayer: React.FC<IProps> = ({
                 }}
                 aria-label={texts.video.playerAriaLabel}
             />
-            {/* During playback, show the <video> element directly to avoid
-                per-frame canvas drawImage() overhead. When paused, show the
-                canvas (which has the last seeked frame drawn on it). */}
+            {/* Keep the native video visible while paused so its color rendering
+                matches playback. The annotation canvas draws above this layer. */}
             <video
                 ref={videoRef}
                 src={videoSrc}
@@ -583,9 +582,6 @@ const VideoPlayer: React.FC<IProps> = ({
                 onTimeUpdate={handleTimeUpdate}
                 onEnded={handleVideoEnded}
                 style={{
-                    // 暂停时用 opacity:0 隐藏而非 display:none
-                    // display:none 会让浏览器停止解码 seek 后的帧，导致批量检测截帧失败
-                    opacity: isPlaying ? 1 : 0,
                     position: isPlaying ? 'static' : 'absolute',
                     pointerEvents: isPlaying ? 'auto' : 'none',
                     maxWidth: '100%',
@@ -600,6 +596,7 @@ const VideoPlayer: React.FC<IProps> = ({
                 className="VideoCanvas"
                 style={{
                     display: isPlaying ? 'none' : 'block',
+                    visibility: 'hidden',
                     maxWidth: '100%',
                     maxHeight: '100%',
                     objectFit: 'contain'

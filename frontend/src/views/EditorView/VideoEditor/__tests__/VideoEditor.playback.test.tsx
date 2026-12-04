@@ -66,7 +66,7 @@ it('renders every decoded frame while throttling controls and avoids a second re
     jest.spyOn(Date, 'now').mockImplementation(() => now);
     const view = render(<VideoEditor {...props}/>);
     jest.mocked(EditorActions.fullRender).mockClear();
-    expect(view.container.querySelector('.native-video-playing')).not.toBeNull();
+    expect(view.container.querySelector('.native-video-visible')).not.toBeNull();
     for (let frame = 1; frame <= 60; frame++) {
         now = 1000 + frame * 1000 / 60;
         mockTimeUpdate(frame / 60, frame);
@@ -92,7 +92,8 @@ it('commits the last frame immediately and restores paused rendering', () => {
     expect(props.updateActiveImageIndex).toHaveBeenLastCalledWith(119);
     expect(EditorModel.playbackImageData).toBe(frames[119]);
     view.rerender(<VideoEditor {...props} activeVideo={{...props.activeVideo, isPlaying: false, currentFrame: 119}}/>);
-    expect(view.container.querySelector('.native-video-playing')).toBeNull();
+    expect(view.container.querySelector('.native-video-visible')).not.toBeNull();
+    expect((view.container.querySelector('.VideoPlayerLayer') as HTMLElement).style.visibility).toBe('visible');
     expect(EditorActions.fullRender).toHaveBeenCalledTimes(2);
 });
 
@@ -101,7 +102,7 @@ it('keeps the extracted-frame player opaque during playback', () => {
     const view = render(<VideoEditor {...props} activeVideo={{...props.activeVideo,
         fileData: new File([], 'restored.mp4'), sessionId: 'frames-only'}}/>);
     expect(view.container.querySelector('.video-playing')).not.toBeNull();
-    expect(view.container.querySelector('.native-video-playing')).toBeNull();
+    expect(view.container.querySelector('.native-video-visible')).toBeNull();
 });
 
 it('keeps annotations on the decoded frame while a newer drag target is seeking', () => {

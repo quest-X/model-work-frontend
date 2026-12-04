@@ -598,9 +598,8 @@ export const VideoEditor: React.FC<IProps> = ({
         <div className="VideoEditor">
             {/* 合并的视频播放和标注区域 */}
             <div className="VideoAnnotationSection" style={{ height: videoAndAnnotationHeight }}>
-                {/* 底层：视频播放器
-                     暂停时隐藏（标注画布已绘制视频帧，避免缩放时未缩放的帧透出） */}
-                <div className="VideoPlayerLayer" style={{ visibility: isPlaying ? 'visible' : 'hidden' }}>
+                {/* 原视频始终显示在标注层下方；提取帧模式暂停时由标注画布显示。 */}
+                <div className="VideoPlayerLayer" style={{ visibility: isPlaying || activeVideo.fileData?.size ? 'visible' : 'hidden' }}>
                     {/* Prefer native decoding of the original video; frame sequences remain a fallback when source bytes are unavailable. */}
                     {(!activeVideo.fileData?.size && (activeVideo.preExtractedFrames || activeVideo.sessionId)) ? (
                         <FramePlayer
@@ -659,7 +658,7 @@ export const VideoEditor: React.FC<IProps> = ({
                 </div>
 
                 {/* 顶层：标注编辑器 */}
-                <div className={`AnnotationLayer ${isPlaying ? 'video-playing' : ''} ${isPlaying && activeVideo.fileData?.size ? 'native-video-playing' : ''}`}>
+                <div className={`AnnotationLayer ${isPlaying ? 'video-playing' : ''} ${activeVideo.fileData?.size ? 'native-video-visible' : ''}`}>
                     {currentImageData && activeVideo.videoSize.width > 0 && (
                         <Editor
                             size={canvasEditorSize}

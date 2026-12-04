@@ -5,7 +5,7 @@ import {EditorModel} from '../../staticModels/EditorModel';
 import {ViewPortActions} from '../actions/ViewPortActions';
 
 /**
- * Native playback stays on the compositor; the canvas renders annotations and paused frames.
+ * Native video stays on the compositor; the canvas renders annotations and fallback frames.
  */
 export class VideoPrimaryRenderEngine extends PrimaryEditorRenderEngine {
     private nativeGeometry = '';
@@ -39,7 +39,7 @@ export class VideoPrimaryRenderEngine extends PrimaryEditorRenderEngine {
     public drawImage(image: HTMLImageElement, imageRect: IRect) {
         if (!imageRect) return;
         const video = EditorModel.videoElement;
-        if (VideoSelector.isVideoPlaying() && video && !video.paused && video.readyState >= 2) {
+        if (video && video.readyState >= 2) {
             if (this.positionNativeVideo(video, imageRect)) return;
             this.canvas.getContext('2d')?.drawImage(video, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
             return;
