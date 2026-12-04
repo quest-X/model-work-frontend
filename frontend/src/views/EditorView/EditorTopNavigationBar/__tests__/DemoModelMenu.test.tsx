@@ -129,3 +129,24 @@ it('runs the selected OCR model on the current media through the inference butto
     expect(store.getState().general.activePopupType).toBeNull();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/switch-model'))).toBe(true);
 });
+
+it('opens the matching label view when switching between point, rectangle, polygon and all tools', async () => {
+    store.dispatch(updateSmartAnnotationActiveStatus(false));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar/></Provider>);
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
+    jest.useFakeTimers();
+    try {
+        fireEvent.click(screen.getByAltText('smart-annotation'));
+        act(() => { jest.advanceTimersByTime(200); });
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
+        fireEvent.click(screen.getByAltText('tool-rect'));
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.RECT);
+        fireEvent.click(screen.getByAltText('tool-polygon'));
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POLYGON);
+        fireEvent.click(screen.getByAltText('tool-all'));
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
+    } finally {
+        jest.useRealTimers();
+    }
+});

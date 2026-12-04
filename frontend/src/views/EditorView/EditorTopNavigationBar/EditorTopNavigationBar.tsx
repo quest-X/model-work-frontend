@@ -235,9 +235,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
 
 
-    // 顶部工具栏点击 —— 只切换「编辑工具」(activeLabelType → 渲染引擎)
-    // 侧栏视图 (activeLabelViewType) 由左侧 LabelsToolkit tab 独立控制，两者解耦
-    // 绘制矩形框 / 绘制多边形 / 智能标注 / 查看所有标签 四个工具互斥
+    // 绘制工具同步右侧标签视图。
     const onToolClick = useCallback((toolType: LabelType) => {
         if (smartAnnotationActive) {
             updateSmartAnnotationActiveStatusAction(false);
@@ -245,9 +243,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         // 切换任何工具时无条件关闭橡皮擦（避免 stale closure 漏掉 eraserMode=true 的情况）
         updateEraserModeAction(false);
         updateActiveLabelType(toolType);
+        updateActiveLabelViewType(toolType);
         // 切换工具时重置 cursor 到 DEFAULT —— 避免从 ALL 视图切过来时 GRAB 光标残留
         store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
-    }, [smartAnnotationActive, updateSmartAnnotationActiveStatusAction, updateActiveLabelType, updateEraserModeAction]);
+    }, [smartAnnotationActive, updateSmartAnnotationActiveStatusAction, updateActiveLabelType, updateActiveLabelViewType, updateEraserModeAction]);
 
     // 橡皮擦按钮 —— 2 状态切换：整体擦除 ↔ 局部擦除
     // 首次点击激活橡皮擦（进入整体擦除），之后每次点击在整体/局部之间切换
@@ -394,10 +393,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const previousPointPromptActive = useRef(false);
     useEffect(() => {
         if (pointPromptActive !== previousPointPromptActive.current) {
-            updateActiveLabelViewType(pointPromptActive ? LabelType.POINT : LabelType.ALL);
+            updateActiveLabelViewType(pointPromptActive ? LabelType.POINT : activeLabelType);
             previousPointPromptActive.current = pointPromptActive;
         }
-    }, [pointPromptActive, updateActiveLabelViewType]);
+    }, [pointPromptActive, activeLabelType, updateActiveLabelViewType]);
     // 目标跟踪需要 memory-based SAM 家族（SAM 2 / SAM 3），只有它们有跨帧 memory attention
     // SAM 1 / MobileSAM / FastSAM / YOLO-seg 没有 tracking 能力，按钮保持 disabled
     const isTrackingModelLoaded = useMemo(
