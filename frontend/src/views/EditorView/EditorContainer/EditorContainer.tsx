@@ -28,6 +28,7 @@ import {sortBy} from 'lodash';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsButton';
 import InferenceResultsView, {InferencePreviewSelection} from '../InferenceResultsView/InferenceResultsView';
+import {DepthInferenceResults} from '../InferenceResultsView/DepthInferenceResults';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
 import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
@@ -122,12 +123,18 @@ const EditorContainer: React.FC<IProps> = (
             queueItemId, imageId, frameIndex,
             outcomes: [...(visibleBrowserTaskOutcome(previous, queueItemId, frameIndex, imageId, false) || []), outcome],
         }));
+        if (outcome.depth) {
+            setRightTabStatus(true);
+            setShowBatchStatistics(false);
+            setShowInferenceResults(true);
+        }
     }, []);
 
     const currentImageId = imagesData[activeImageIndex]?.id;
     useEffect(() => { setInferencePreview(null); }, [activeQueueItemId, currentImageId]);
     const browserTaskOutcomes = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
+    const browserTaskOutcome = browserTaskOutcomes?.[selectedBrowserResult];
 
     useEffect(() => {
         if (browserTaskPreview && !browserTaskOutcomes) {
@@ -435,8 +442,9 @@ const EditorContainer: React.FC<IProps> = (
 
     const rightSideBarRender = () => {
         if (showBatchStatistics) return <BatchStatisticsView/>;
-        if (showInferenceResults) return <InferenceResultsView previewImageId={previewImageId}
-            onPreviewResult={setInferencePreview}/>;
+        if (showInferenceResults) return browserTaskOutcome?.depth
+            ? <DepthInferenceResults details={browserTaskOutcome.depth} language={language}/>
+            : <InferenceResultsView previewImageId={previewImageId} onPreviewResult={setInferencePreview}/>;
         return <LabelsToolkit/>;
     };
 
@@ -497,7 +505,7 @@ const EditorContainer: React.FC<IProps> = (
                     videoProcessing={videoProcessing}
                     isDragActive={isDragActive}
                     openFileDialog={openFileDialog}
-                    browserTaskOutcome={browserTaskOutcomes?.[selectedBrowserResult]}
+                    browserTaskOutcome={browserTaskOutcome}
                     browserTaskOutcomes={browserTaskOutcomes}
                     selectedBrowserResult={selectedBrowserResult}
                     onSelectBrowserResult={setSelectedBrowserResult}

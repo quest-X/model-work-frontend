@@ -12,6 +12,8 @@ import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
 import {obbCorners, runBrowserTask} from './BrowserTaskActions';
 
+jest.mock('@ultralytics/yolo', () => ({annotate: jest.fn()}), {virtual: true});
+
 jest.mock('../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
 jest.mock('../../demo/BrowserObjectDetector', () => ({
     ...jest.requireActual('../../demo/BrowserObjectDetector'), predictBrowserTask: jest.fn(),
@@ -58,6 +60,36 @@ it('keeps one Pose result per model and records all keypoint scores for the main
         expect(saved.labelRects[1].poseKeypoints?.[1].confidence).toBe(.1);
         expect(saved.labelPoints).toHaveLength(2);
         expect(saved.labelPoints.every(point => point.poseGroupId === saved.labelRects[1].poseGroupId)).toBe(true);
+    } finally {
+        global.createImageBitmap = originalCreateImageBitmap;
+        jest.restoreAllMocks();
+    }
+});
+
+it('returns depth range, dimensions, visualization settings and timings without making labels', async () => {
+    const testStore = configureStore();
+    jest.mocked(store.dispatch).mockImplementation(testStore.dispatch);
+    jest.mocked(store.getState).mockImplementation(testStore.getState);
+    const image = {...ImageDataUtil.createImageDataFromFileData(new File(['image'], 'depth.jpg')),
+        id: 'depth-image'};
+    testStore.dispatch(updateImageData([image]));
+    testStore.dispatch(updateActiveImageIndex(0));
+    jest.spyOn(IndexedDBManager, 'getWorkspaceId').mockReturnValue('test-workspace');
+    jest.spyOn(SmartAnnotationActions, 'resolveImageBlob').mockResolvedValue(new Blob(['image']));
+    const originalCreateImageBitmap = global.createImageBitmap;
+    global.createImageBitmap = jest.fn().mockResolvedValue({width: 100, height: 80, close: jest.fn()});
+    jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,depth');
+    jest.mocked(predictBrowserTask).mockResolvedValue({task: 'depth', width: 100, height: 80,
+        depth_range: [.72, 8.83], speed: {preprocess: 1, inference: 2, postprocess: 3}} as Results);
+
+    try {
+        const outcome = await runBrowserTask(image, 'yolo26n-depth.onnx');
+        expect(outcome.preview).toBe('data:image/jpeg;base64,depth');
+        expect(outcome.depth).toMatchObject({modelName: 'yolo26n-depth.onnx', range: [.72, 8.83],
+            sourceWidth: 100, sourceHeight: 80, resultWidth: 100, resultHeight: 80,
+            speed: {preprocess: 1, inference: 2, postprocess: 3},
+            visualization: {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65}});
+        expect(testStore.getState().labels.imagesData[0].labelRects).toHaveLength(0);
     } finally {
         global.createImageBitmap = originalCreateImageBitmap;
         jest.restoreAllMocks();

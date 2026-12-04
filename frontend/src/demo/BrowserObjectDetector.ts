@@ -13,6 +13,7 @@ export const BROWSER_TASK_MODELS = [
     {name: 'yolo26n-pose.onnx', task: 'pose' as const},
     {name: 'yolo26n-obb.onnx', task: 'obb' as const},
 ];
+export const BROWSER_DEPTH_VISUALIZATION = {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65} as const;
 let selectedModel: string = BROWSER_DETECTION_MODEL;
 export const getBrowserDetector = (): string => selectedModel;
 
@@ -59,10 +60,13 @@ const loadDetector = (name: string): Promise<YOLO> => {
 };
 
 export const predictBrowserTask = async (blob: Blob, name: string): Promise<Results> => {
-    if (!BROWSER_TASK_MODELS.some(model => model.name === name)) throw new Error('Unsupported browser task model');
+    const task = BROWSER_TASK_MODELS.find(model => model.name === name)?.task;
+    if (!task) throw new Error('Unsupported browser task model');
     const model = await loadDetector(name);
     reportBrowserModelStage('infer');
-    return model.predict(blob);
+    return model.predict(blob,
+        task === 'depth' ? {colormap: BROWSER_DEPTH_VISUALIZATION.colormap,
+            depthViz: BROWSER_DEPTH_VISUALIZATION.depthViz} : undefined);
 };
 
 export const browserDetectionClassNames = async (): Promise<string[]> => {

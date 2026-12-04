@@ -11,11 +11,23 @@ import {addInferenceHistory, toggleImageAILabelsVisibility, toggleImageSegmentat
 import {EditorModel} from '../../staticModels/EditorModel';
 import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {LabelUtil} from '../../utils/LabelUtil';
+import {BROWSER_DEPTH_VISUALIZATION} from '../../demo/BrowserObjectDetector';
 import {AISegmentationActions} from './AISegmentationActions';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
 
-export type BrowserTaskOutcome = {title: string; detail: string; preview?: string};
+export type BrowserDepthDetails = {
+    modelName: string;
+    range: [number, number] | null;
+    sourceWidth: number;
+    sourceHeight: number;
+    resultWidth: number;
+    resultHeight: number;
+    speed?: Results['speed'];
+    visualization: typeof BROWSER_DEPTH_VISUALIZATION;
+};
+
+export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; depth?: BrowserDepthDetails};
 
 export function obbCorners(box: Results['obb'][number], scaleX = 1, scaleY = 1): [number, number][] {
     const cosine = Math.cos(box.angle), sine = Math.sin(box.angle);
@@ -26,12 +38,15 @@ export function obbCorners(box: Results['obb'][number], scaleX = 1, scaleY = 1):
     });
 }
 
-async function prepareImage(blob: Blob): Promise<{blob: Blob; scaleX: number; scaleY: number}> {
+async function prepareImage(blob: Blob): Promise<{
+    blob: Blob; scaleX: number; scaleY: number; sourceWidth: number; sourceHeight: number;
+}> {
     const image = await createImageBitmap(blob);
+    const sourceWidth = image.width, sourceHeight = image.height;
     const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
     if (scale === 1) {
         image.close();
-        return {blob, scaleX: 1, scaleY: 1};
+        return {blob, scaleX: 1, scaleY: 1, sourceWidth, sourceHeight};
     }
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(image.width * scale);
@@ -43,7 +58,7 @@ async function prepareImage(blob: Blob): Promise<{blob: Blob; scaleX: number; sc
     image.close();
     const resized = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .88));
     if (!resized) throw new Error('Cannot encode image for browser inference');
-    return {blob: resized, scaleX, scaleY};
+    return {blob: resized, scaleX, scaleY, sourceWidth, sourceHeight};
 }
 
 function saveBoxesAndPose(image: ImageData, results: Results, modelName: string, sx: number, sy: number): void {
@@ -113,8 +128,23 @@ function saveBoxesAndPose(image: ImageData, results: Results, modelName: string,
 async function preview(blob: Blob, results: Results): Promise<string> {
     const {annotate} = await import('@ultralytics/yolo');
     const canvas = document.createElement('canvas');
-    await annotate(canvas, blob, results, {depthAlpha: .65});
+    await annotate(canvas, blob, results, {depthAlpha: BROWSER_DEPTH_VISUALIZATION.depthAlpha});
     return canvas.toDataURL('image/jpeg', .85);
+}
+
+async function depthOutcome(prepared: {blob: Blob; sourceWidth: number; sourceHeight: number},
+    results: Results, modelName: string, assertCurrentImage: () => void): Promise<BrowserTaskOutcome> {
+    const reportedRange = results.depth_range;
+    const range: [number, number] | null = reportedRange?.length === 2 &&
+        reportedRange.every(Number.isFinite) && reportedRange[0] <= reportedRange[1]
+        ? reportedRange : null;
+    const imagePreview = await preview(prepared.blob, results);
+    assertCurrentImage();
+    return {title: '深度估计', detail: range ? `估计范围 ${range[0].toFixed(2)}–${range[1].toFixed(2)} 米` : '彩色深度图预览',
+        preview: imagePreview,
+        depth: {modelName, range, sourceWidth: prepared.sourceWidth, sourceHeight: prepared.sourceHeight,
+            resultWidth: results.width, resultHeight: results.height, speed: results.speed,
+            visualization: BROWSER_DEPTH_VISUALIZATION}};
 }
 
 export async function runBrowserTask(image: ImageData, modelName: string): Promise<BrowserTaskOutcome> {
@@ -176,12 +206,6 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         if (!results.probs) throw new Error('分类模型未返回概率');
         return {title: results.probs.name, detail: `置信度 ${(results.probs.top1conf * 100).toFixed(1)}%`};
     }
-    if (results.task === 'depth') {
-        const range = results.depth_range;
-        const imagePreview = await preview(prepared.blob, results);
-        assertCurrentImage();
-        return {title: '深度估计', detail: range ? `估计范围 ${range[0].toFixed(2)}–${range[1].toFixed(2)} 米` : '彩色深度图预览',
-            preview: imagePreview};
-    }
+    if (results.task === 'depth') return depthOutcome(prepared, results, modelName, assertCurrentImage);
     throw new Error(`Unsupported browser task: ${results.task}`);
 }

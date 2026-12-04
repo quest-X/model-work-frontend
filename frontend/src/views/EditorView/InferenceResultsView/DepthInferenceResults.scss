@@ -1,0 +1,25 @@
+.DepthInferenceResults {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px 14px;
+  color: #e8e8e8;
+  background: #292929;
+  font-size: 12px;
+
+  h3 { margin: 0 0 8px; font-size: 15px; }
+  &__model { margin: 0 0 16px; color: #aaa; overflow-wrap: anywhere; }
+  dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 8px;
+    margin: 0;
+    padding: 14px 10px;
+    border: 1px solid #454545;
+    border-radius: 5px;
+  }
+  dt { color: #aaa; }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  &__note { line-height: 1.6; color: #aaa; }
+}
