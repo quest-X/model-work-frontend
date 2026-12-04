@@ -222,7 +222,7 @@ class LabelInputField extends React.Component<IProps, IState> {
         const texts = LanguageConfig[language];
         const labelText = pointPrompt
             ? (pointPrompt === 'negative' ? texts.labelTypes.negativePointPrompt : texts.labelTypes.positivePointPrompt)
-            : (value ? truncate(value.name, {length: Settings.MAX_DROPDOWN_OPTION_LENGTH}) : texts.selectLabel);
+            : (value ? value.name : texts.selectLabel);
         const markerColor = pointPrompt ? (pointPrompt === 'negative' ? '#ff4444' : '#44ff88') : value?.color;
         return(
             <div
@@ -254,10 +254,11 @@ class LabelInputField extends React.Component<IProps, IState> {
                     <div className='Content'>
                         <div className='ContentWrapper'>
                             <div className='DropdownLabel'
+                                 title={labelText}
                                  ref={ref => this.dropdownLabel = ref}
                                  onClick={pointPrompt ? undefined : this.openDropdown}
                             >
-                                {labelText}
+                                <span className='LabelText'>{labelText}</span>
                             </div>
                             {this.state.isOpen && <div
                                 className='Dropdown'

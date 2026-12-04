@@ -31,6 +31,7 @@
 
     .Content {
       flex: 1;
+      min-width: 0;
       height: 100%;
       padding: 0 10px;
 
@@ -52,12 +53,24 @@
         align-content: center;
       }
 
+      .ContentWrapper:first-child {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .ContentWrapper:last-child {
+        flex-shrink: 0;
+      }
+
       .DropdownLabel {
         position: relative;
         font-size: 14px;
         cursor: pointer;
         user-select: none;
         width: 150px;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
         height: 30px;
         padding: 0 5px;
         color: white;
@@ -69,6 +82,13 @@
         align-items: center;
 
         overflow: hidden;
+
+        .LabelText {
+          min-width: 0;
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+        }
 
         &:hover {
           &::after {
