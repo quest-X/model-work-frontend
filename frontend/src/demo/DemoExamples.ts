@@ -66,11 +66,11 @@ export async function openDemoExample(sample: typeof samples[number]): Promise<v
     if (model) window.dispatchEvent(new CustomEvent(DEMO_MODEL_SELECTED, {detail: model}));
 }
 
-export const seedDemoExamples = async ({forCurrentQueue = false} = {}): Promise<void> => {
+export const seedDemoExamples = async (): Promise<void> => {
     if (!isDemoMode) return;
     const current = store.getState();
     if (current.queue.items.some(item => item.id === samples[0].id)) return;
-    if (!forCurrentQueue && localStorage.getItem(seededKey) === '1') return;
+    if (localStorage.getItem(seededKey) === '1') return;
     const workspace = IndexedDBManager.getWorkspaceId();
     const item = await loadDemoExample(samples[0]);
     if (workspace !== IndexedDBManager.getWorkspaceId()) return;

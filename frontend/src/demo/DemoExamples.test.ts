@@ -50,6 +50,13 @@ it('reports an unavailable asset', async () => {
     await expect(loadDemoExample(demoHistoryExamples[0])).rejects.toThrow('示例素材无法加载');
 });
 
+it('does not restore a deleted starter item after the demo was seeded', async () => {
+    localStorage.setItem('opensight:ultralytics-examples:v1', '1');
+    await seedDemoExamples();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
+});
+
 it('assigns different covers to overlapping COCO datasets', () => {
     const ids = ['demo-ultralytics-coco8', 'demo-ultralytics-coco8-pose',
         'demo-ultralytics-coco8-seg', 'demo-ultralytics-coco128'];

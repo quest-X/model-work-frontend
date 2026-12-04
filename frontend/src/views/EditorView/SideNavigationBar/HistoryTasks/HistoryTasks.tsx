@@ -9,6 +9,7 @@ import {AutoSaveService} from '../../../../services/AutoSaveService';
 import {ProjectRestoreService} from '../../../../services/ProjectRestoreService';
 import {ContextManager} from '../../../../logic/hotkey/ContextManager';
 import {ContextType} from '../../../../data/enums/ContextType';
+import {isDemoMode} from '../../../../demo/DemoMode';
 import './HistoryTasks.scss';
 
 interface Props {
@@ -162,7 +163,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
     };
 
     const deleteTask = async (task: AnnotatedProjectHistoryEntry, name: string) => {
-        if (openingId || deletingId) return;
+        if (isDemoMode || openingId || deletingId) return;
         const isCurrent = task.workspaceId === IndexedDBManager.getWorkspaceId();
         if (!window.confirm(zh
             ? isCurrent ? `确定删除当前任务“${name}”并清空编辑区？此操作无法撤销。` :
@@ -222,11 +223,11 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                             <time className='HistoryTasks__time' dateTime={new Date(task.lastModified).toISOString()}>{time}</time>
                         </span>
                     </button>
-                    <button className='HistoryTasks__delete' type='button'
+                    {!isDemoMode && <button className='HistoryTasks__delete' type='button'
                         disabled={openingId !== null || deletingId !== null}
                         onClick={() => void deleteTask(task, name)}
                         title={zh ? `删除历史任务 ${name}` : `Delete task ${name}`}
-                        aria-label={zh ? `删除历史任务 ${name}` : `Delete task ${name}`}>×</button>
+                        aria-label={zh ? `删除历史任务 ${name}` : `Delete task ${name}`}>×</button>}
                 </div>;
             })}
         </div>}

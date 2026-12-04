@@ -18,5 +18,6 @@ it('shows saved tasks rather than sample shortcuts in community history', async 
     expect(await screen.findByText('saved task')).toBeInTheDocument();
     expect(screen.getByText('图像, 1/2 张已标注')).toBeInTheDocument();
     expect(screen.getByText(/2026.*13:59/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '删除历史任务 saved task'})).not.toBeInTheDocument();
     expect(screen.queryByText('coco8')).not.toBeInTheDocument();
 });

@@ -123,7 +123,7 @@ const QueueList: React.FC<IProps> = ({
     useEffect(() => {
         if (!isDemoMode) return undefined;
         let active = true;
-        void seedDemoExamples({forCurrentQueue: true}).then(() => {
+        void seedDemoExamples().then(() => {
             if (active) setExampleStatus('ready');
         }).catch(() => {
             if (active) setExampleStatus('error');
@@ -227,7 +227,7 @@ const QueueList: React.FC<IProps> = ({
                             isActive={item.id === activeQueueItemId}
                             language={language}
                             onSelect={handleItemSelect}
-                            onDelete={demoName ? undefined : handleItemDelete}
+                            onDelete={handleItemDelete}
                             nameOverride={demoName}
                         />;
                     })}
