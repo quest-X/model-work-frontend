@@ -1,10 +1,8 @@
 import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
-import {AutoSaveService} from '../services/AutoSaveService';
-import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
 import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
-import {seedDemoExamples} from './DemoExamples';
+import {demoHistoryExamples, loadDemoExample, openDemoExample, seedDemoExamples} from './DemoExamples';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
@@ -13,119 +11,37 @@ jest.mock('../utils/IndexedDBManager', () => ({IndexedDBManager: {getWorkspaceId
 jest.mock('../utils/LocalStorageManager', () => ({LocalStorageManager: {getLastSavedTime: jest.fn()}}));
 jest.mock('./DemoMode', () => ({isDemoMode: true}));
 
-const userItem = {
-    id: 'user-video', name: 'my-video.mp4', type: QueueItemType.VIDEO,
-    status: QueueItemStatus.COMPLETED, uploadedAt: 1,
-};
-
-const setup = (withUserFile: boolean) => {
-    const state = {
-        queue: {items: (withUserFile ? [userItem] : []) as QueueItem[], activeQueueItemId: withUserFile ? userItem.id : null},
-        labels: {imagesData: []},
-    };
-    (store.getState as jest.Mock).mockImplementation(() => state);
-    (store.dispatch as unknown as jest.Mock).mockImplementation(action => {
-        if (action.payload?.items) state.queue.items = action.payload.items;
-    });
-    return state;
-};
-
 beforeEach(() => {
     localStorage.clear();
     jest.clearAllMocks();
-    (IndexedDBManager.getWorkspaceId as jest.Mock).mockReturnValue('current-workspace');
-    global.fetch = jest.fn().mockImplementation(async url => ({
-        ok: true, blob: async () => new Blob(['sample'], {type: String(url).endsWith('.mp4') ? 'video/mp4' : 'image/webp'}),
-    }));
-    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReturnValueOnce(10).mockReturnValue(11);
+    jest.mocked(IndexedDBManager.getWorkspaceId).mockReturnValue('workspace');
+    jest.mocked(store.getState).mockReturnValue({queue: {items: [], activeQueueItemId: null}, labels: {imagesData: []}} as never);
+    jest.mocked(LocalStorageManager.getLastSavedTime).mockReturnValueOnce(1).mockReturnValue(2);
+    global.fetch = jest.fn().mockResolvedValue({ok: true, blob: async () => new Blob(['data'], {type: 'video/mp4'})});
 });
 
-it('appends examples after a restored user file without changing the active file', async () => {
-    const state = setup(true);
-
+it('opens MIMI in a new workspace and keeps the other examples in history', async () => {
     await seedDemoExamples();
+    expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'MIMI_4723_1.MOV', extractionMetadata: expect.objectContaining({totalFrames: 110}),
+        file: expect.objectContaining({name: 'MIMI_4723_1.mp4'}),
+    }), []);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(demoHistoryExamples.map(item => item.name)).toEqual(expect.arrayContaining([
+        'coco8', 'coco8-pose', 'airplane_5237590.mp4', 'cat_dog_9400102.mp4',
+    ]));
+});
 
-    expect(state.queue.items.map(item => item.id)).toEqual([
-        'user-video', 'demo-image-collection', 'demo-video-ducks',
-    ]);
-    expect(state.queue.items[1].files?.map(file => file.name)).toEqual([
-        'demo-goose.webp', 'demo-cat.webp', 'demo-dog.webp', 'demo-bus.webp', 'demo-cyclist.webp',
-    ]);
-    expect(state.queue.items[2]).toEqual(expect.objectContaining({type: QueueItemType.VIDEO, file: expect.any(File)}));
-    expect(state.queue.activeQueueItemId).toBe('user-video');
+it('preserves an existing active task and loads history examples only on request', async () => {
+    jest.mocked(store.getState).mockReturnValue({queue: {items: [], activeQueueItemId: 'user'}, labels: {imagesData: []}} as never);
+    await seedDemoExamples();
     expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
-    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledWith(true);
-    expect(localStorage.getItem('opensight:demo-examples:v2')).toBe('1');
-
-    await seedDemoExamples();
-    expect(global.fetch).toHaveBeenCalledTimes(6);
+    await openDemoExample(demoHistoryExamples[0]);
+    expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(expect.objectContaining({name: 'coco8'}), []);
+    expect(global.fetch).toHaveBeenCalledTimes(9);
 });
 
-it('opens the first example only in an empty workspace', async () => {
-    setup(false);
-
-    await seedDemoExamples();
-
-    expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(
-        expect.objectContaining({id: 'demo-image-collection', files: expect.arrayContaining([expect.any(File)])}), [],
-    );
-});
-
-it('keeps the queue and seed marker untouched when an image fails to load', async () => {
-    const state = setup(true);
-    (global.fetch as jest.Mock).mockRejectedValueOnce(new Error('offline'));
-
-    await expect(seedDemoExamples()).rejects.toThrow('offline');
-
-    expect(state.queue.items).toEqual([userItem]);
-    expect(localStorage.getItem('opensight:demo-examples:v2')).toBeNull();
-});
-
-it('retries the seed after an IndexedDB save fails', async () => {
-    setup(false);
-    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReset().mockReturnValue(10);
-
-    await seedDemoExamples();
-
-    expect(localStorage.getItem('opensight:demo-examples:v2')).toBeNull();
-    (LocalStorageManager.getLastSavedTime as jest.Mock).mockReset()
-        .mockReturnValueOnce(10).mockReturnValue(11);
-    await seedDemoExamples();
-    expect(global.fetch).toHaveBeenCalledTimes(6);
-    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(2);
-    expect(localStorage.getItem('opensight:demo-examples:v2')).toBe('1');
-});
-
-it('adds the new collection and video for existing v1 users without replacing old examples', async () => {
-    const state = setup(true);
-    const oldExample: QueueItem = {id: 'demo-image-cat', name: 'default-project', type: QueueItemType.IMAGE,
-        status: QueueItemStatus.COMPLETED, uploadedAt: 1};
-    state.queue.items.push(oldExample);
-    localStorage.setItem('opensight:demo-examples:v1', '1');
-    await seedDemoExamples();
-    expect(state.queue.items).toEqual(expect.arrayContaining([oldExample,
-        expect.objectContaining({id: 'demo-image-collection'}), expect.objectContaining({id: 'demo-video-ducks'})]));
-    expect(state.queue.activeQueueItemId).toBe('user-video');
-});
-
-it('leaves the newly selected history workspace alone if it changes during loading', async () => {
-    const state = setup(true);
-    (IndexedDBManager.getWorkspaceId as jest.Mock).mockReturnValueOnce('previous-workspace');
-
-    await seedDemoExamples();
-
-    expect(state.queue.items).toEqual([userItem]);
-    expect(AutoSaveService.saveCurrentState).not.toHaveBeenCalled();
-});
-
-it('supplies examples in the current queue of another workspace without taking over its editor', async () => {
-    const state = setup(false);
-    localStorage.setItem('opensight:demo-examples:v2', '1');
-
-    await seedDemoExamples({forCurrentQueue: true});
-    expect(state.queue.items.map(item => item.id)).toEqual(['demo-image-collection', 'demo-video-ducks']);
-    expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
-    await seedDemoExamples({forCurrentQueue: true});
-    expect(global.fetch).toHaveBeenCalledTimes(6);
-    expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(1);
+it('reports an unavailable asset', async () => {
+    jest.mocked(fetch).mockResolvedValueOnce({ok: false} as Response);
+    await expect(loadDemoExample(demoHistoryExamples[0])).rejects.toThrow('示例素材无法加载');
 });

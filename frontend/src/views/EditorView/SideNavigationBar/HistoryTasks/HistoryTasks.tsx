@@ -9,6 +9,8 @@ import {AutoSaveService} from '../../../../services/AutoSaveService';
 import {ProjectRestoreService} from '../../../../services/ProjectRestoreService';
 import {ContextManager} from '../../../../logic/hotkey/ContextManager';
 import {ContextType} from '../../../../data/enums/ContextType';
+import {isDemoMode} from '../../../../demo/DemoMode';
+import {demoHistoryExamples, openDemoExample} from '../../../../demo/DemoExamples';
 import './HistoryTasks.scss';
 
 interface Props {
@@ -36,6 +38,7 @@ const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: stri
         </span>;
     };
 
+// eslint-disable-next-line complexity
 export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
     const zh = language === Language.CHINESE;
     const [tasks, setTasks] = useState<AnnotatedProjectHistoryEntry[]>([]);
@@ -182,6 +185,20 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
         }
     };
 
+    const openExample = async (sample: typeof demoHistoryExamples[number]) => {
+        if (openingId || deletingId) return;
+        setOpeningId(sample.id);
+        setError(null);
+        try {
+            await openDemoExample(sample);
+            setOpenedId(sample.id);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+            setOpeningId(null);
+        }
+    };
+
     const displayedError = error || loadError;
     return <section ref={historyRef} className='HistoryTasks' aria-label={zh ? '历史任务' : 'Task History'}>
         {!embedded && <div className='HistoryTasks__header'>
@@ -189,9 +206,21 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
         </div>}
         {loading && <p className='HistoryTasks__state' role='status'>{zh ? '正在读取历史任务…' : 'Loading tasks…'}</p>}
         {displayedError && <p className='HistoryTasks__state HistoryTasks__error' role='alert'>{displayedError}</p>}
-        {!loading && !displayedError && tasks.length === 0 &&
+        {!isDemoMode && !loading && !displayedError && tasks.length === 0 &&
             <p className='HistoryTasks__state'>{zh ? '还没有已保存的标注任务' : 'No saved annotation tasks yet'}</p>}
-        {!loading && tasks.length > 0 && <div className='HistoryTasks__list'>
+        {!loading && (tasks.length > 0 || isDemoMode) && <div className='HistoryTasks__list'>
+            {isDemoMode && demoHistoryExamples.map(sample => <div className='HistoryTasks__row' key={sample.id}>
+                <button className={`HistoryTasks__item${openedId === sample.id ? ' is-active' : ''}`}
+                    type='button' aria-pressed={openedId === sample.id} aria-busy={openingId === sample.id}
+                    disabled={openingId !== null || deletingId !== null} onClick={() => void openExample(sample)}>
+                    <span className='HistoryTasks__thumbnail'>
+                        <img src={sample.kind === 'images' ? `/demo/ultralytics/${sample.files[0]}` : '/ico/pictures.png'}
+                            alt='' loading='lazy'/>
+                    </span>
+                    <span className='HistoryTasks__copy'><span className='HistoryTasks__name'>{sample.name}</span>
+                        <span className='HistoryTasks__detail'>{zh ? '示例' : 'Example'}</span></span>
+                </button>
+            </div>)}
             {tasks.map(task => {
                 const name = task.projectName?.trim() || (zh ? '未命名任务' : 'Unnamed task');
                 const displayName = task.queueDisplay
