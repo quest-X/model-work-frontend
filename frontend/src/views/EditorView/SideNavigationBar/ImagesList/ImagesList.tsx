@@ -30,22 +30,33 @@ type SourceFilter = 'all' | 'manual' | 'model';
 type StatusFilter = 'all' | 'unannotated' | 'annotated';
 type TaskFilter = 'all' | 'detect' | 'segment' | 'pose' | 'depth' | 'ocr';
 
+const TASKS: Array<{value: Exclude<TaskFilter, 'all'>; zh: string; en: string}> = [
+    {value: 'detect', zh: '目标检测', en: 'Object detection'},
+    {value: 'segment', zh: '目标分割', en: 'Segmentation'},
+    {value: 'pose', zh: '姿态估计', en: 'Pose estimation'},
+    {value: 'depth', zh: '深度估计', en: 'Depth estimation'},
+    {value: 'ocr', zh: '文字识别', en: 'Text recognition'},
+];
+
 // eslint-disable-next-line complexity
 export function matchesImageFilters(image: ImageData, source: SourceFilter, status: StatusFilter, task: TaskFilter): boolean {
     const rects = (image.labelRects || []).filter(rect => !rect.isPrompt);
     const polygons = image.labelPolygons || [];
-    const labels = [...rects, ...polygons, ...(image.labelPoints || []), ...(image.labelLines || [])];
-    const hasManualTags = (image.labelNameIds || []).length > 0;
-    const annotated = labels.length > 0 || hasManualTags;
+    const points = image.labelPoints || [];
+    const lines = image.labelLines || [];
+    const allLabels = [...rects, ...polygons, ...points, ...lines];
+    const hasImageTags = (image.labelNameIds || []).length > 0;
+    const annotated = allLabels.length > 0 || hasImageTags;
     if (status === 'annotated' && !annotated) return false;
     if (status === 'unannotated' && annotated) return false;
-    if (source === 'manual' && !hasManualTags && !labels.some(label => !label.isCreatedByAI)) return false;
-    if (source === 'model' && !labels.some(label => label.isCreatedByAI)) return false;
-    if (task === 'detect') return rects.some(rect => rect.annotationSource !== 'PaddleOCR');
-    if (task === 'segment') return polygons.length > 0;
-    if (task === 'ocr') return rects.some(rect => rect.annotationSource === 'PaddleOCR');
-    if (task === 'pose' || task === 'depth') return false;
-    return true;
+    const fromSource = (label: {isCreatedByAI: boolean}) => source === 'all' ||
+        (source === 'model' ? label.isCreatedByAI === true : label.isCreatedByAI !== true);
+    if (task === 'detect') return rects.some(rect => rect.annotationSource !== 'PaddleOCR' && fromSource(rect));
+    if (task === 'segment') return polygons.some(fromSource);
+    if (task === 'ocr') return rects.some(rect => rect.annotationSource === 'PaddleOCR' && fromSource(rect));
+    if (task === 'pose') return points.some(point => !!point.poseGroupId && fromSource(point));
+    if (task === 'depth') return false;
+    return (source !== 'model' && hasImageTags) || allLabels.some(fromSource) || (source === 'all' && !annotated);
 }
 
 interface IState {
@@ -139,6 +150,13 @@ export class ImagesList extends React.Component<IProps, IState> {
         window.addEventListener(EventType.RESIZE, this.updateListSize);
         window.addEventListener(EventType.KEY_DOWN, this.handleKeyDown);
         window.addEventListener(EventType.KEY_UP, this.handleKeyUp);
+    }
+
+    public componentDidUpdate(prevProps: IProps): void {
+        if (prevProps.imagesData !== this.props.imagesData && this.state.taskFilter !== 'all' &&
+            !this.props.imagesData.some(image => matchesImageFilters(image, 'all', 'all', this.state.taskFilter))) {
+            this.setState({taskFilter: 'all'});
+        }
     }
 
     public componentWillUnmount(): void {
@@ -336,6 +354,8 @@ export class ImagesList extends React.Component<IProps, IState> {
         const { size, isDragActive } = this.state;
         const texts = LanguageConfig[this.props.language];
         const zh = this.props.language === Language.CHINESE;
+        const availableTasks = TASKS.filter(({value}) => this.props.imagesData.some(image =>
+            matchesImageFilters(image, 'all', 'all', value)));
         const indices = this.getFilteredIndices();
         return(
             <div
@@ -348,27 +368,20 @@ export class ImagesList extends React.Component<IProps, IState> {
                 onDrop={this.handleDrop}
             >
                 <div className='images-list-filters'>
-                    <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter === 'all' ? '' : this.state.sourceFilter}
+                    <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter}
                         onChange={event => this.setState({sourceFilter: event.target.value as SourceFilter})}>
-                        <option value='' disabled hidden>{zh ? '按来源' : 'Source'}</option>
-                        <option value='all'>{zh ? '全部' : 'All'}</option>
+                        <option value='all'>{zh ? '按来源 · 全部' : 'Source · All'}</option>
                         <option value='manual'>{zh ? '人工标注' : 'Manual'}</option>
                         <option value='model'>{zh ? '模型标注' : 'Model'}</option>
                     </select>
-                    <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter === 'all' ? '' : this.state.taskFilter}
+                    <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter}
                         onChange={event => this.setState({taskFilter: event.target.value as TaskFilter})}>
-                        <option value='' disabled hidden>{zh ? '按任务' : 'Task'}</option>
-                        <option value='all'>{zh ? '全部' : 'All'}</option>
-                        <option value='detect'>{zh ? '目标检测' : 'Object detection'}</option>
-                        <option value='segment'>{zh ? '目标分割' : 'Segmentation'}</option>
-                        <option value='pose'>{zh ? '姿态估计' : 'Pose estimation'}</option>
-                        <option value='depth'>{zh ? '深度估计' : 'Depth estimation'}</option>
-                        <option value='ocr'>{zh ? '文字识别' : 'Text recognition'}</option>
+                        <option value='all'>{zh ? '按任务 · 全部' : 'Task · All'}</option>
+                        {availableTasks.map(task => <option key={task.value} value={task.value}>{zh ? task.zh : task.en}</option>)}
                     </select>
-                    <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter === 'all' ? '' : this.state.statusFilter}
+                    <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter}
                         onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
-                        <option value='' disabled hidden>{zh ? '按状态' : 'Status'}</option>
-                        <option value='all'>{zh ? '全部' : 'All'}</option>
+                        <option value='all'>{zh ? '按状态 · 全部' : 'Status · All'}</option>
                         <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
                         <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
                     </select>

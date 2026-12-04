@@ -41,3 +41,32 @@ it('refreshes matching previews when filters and annotations change', () => {
     view.rerender(<ImagesList {...props} imagesData={[images[0], images[1], {...images[2], labelRects: [rect]}]}/>);
     expect(screen.getByText('没有符合筛选条件的图像')).toBeInTheDocument();
 });
+
+it('updates task options from labels and restores all matching images when status is reset', () => {
+    const base = ImageDataUtil.createImageDataFromFileData(new File(['x'], 'image.png'));
+    const rect = LabelUtil.createLabelRect('cat', {x: 1, y: 1, width: 2, height: 2});
+    const manual = {...base, id: 'manual', labelRects: [rect]};
+    const model = {...base, id: 'model', labelRects: [{...rect, isCreatedByAI: true}]};
+    const empty = {...base, id: 'empty', labelRects: []};
+    const props = {imagesData: [manual, model, empty], activeImageIndex: 0, activeLabelType: LabelType.ALL,
+        imageAIStates: new Map(), language: Language.CHINESE};
+    const view = render(<ImagesList {...props}/>);
+    const task = screen.getByLabelText('按任务');
+    expect(task).toHaveTextContent('目标检测');
+    expect(task).not.toHaveTextContent('文字识别');
+    fireEvent.change(screen.getByLabelText('按状态'), {target: {value: 'unannotated'}});
+    expect(screen.getByText('empty')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('按状态'), {target: {value: 'all'}});
+    expect(screen.getByLabelText('按状态')).toHaveValue('all');
+    expect(screen.getByText('manual')).toBeInTheDocument();
+    expect(screen.getByText('model')).toBeInTheDocument();
+    view.rerender(<ImagesList {...props} imagesData={[empty, {...model, labelRects: [{...rect,
+        isCreatedByAI: true, annotationSource: 'PaddleOCR'}]}]}/>);
+    expect(task).not.toHaveTextContent('目标检测');
+    expect(task).toHaveTextContent('文字识别');
+    fireEvent.change(task, {target: {value: 'ocr'}});
+    view.rerender(<ImagesList {...props} imagesData={[empty]}/>);
+    expect(task).toHaveValue('all');
+    expect(task).not.toHaveTextContent('文字识别');
+    expect(screen.getByText('empty')).toBeInTheDocument();
+});

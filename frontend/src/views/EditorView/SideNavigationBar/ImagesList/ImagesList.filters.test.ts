@@ -20,3 +20,13 @@ it('filters mixed, historical, OCR and temporary prompt annotations', () => {
     expect(matchesImageFilters(image, 'all', 'annotated', 'pose')).toBe(false);
     expect(matchesImageFilters(image, 'all', 'annotated', 'depth')).toBe(false);
 });
+
+it('matches source and task on the same annotation', () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['x'], 'image.png'));
+    const rect = LabelUtil.createLabelRect('object', {x: 1, y: 1, width: 2, height: 2});
+    image.labelRects = [rect, {...rect, id: 'ocr', isCreatedByAI: true, annotationSource: 'PaddleOCR'}];
+    expect(matchesImageFilters(image, 'manual', 'all', 'detect')).toBe(true);
+    expect(matchesImageFilters(image, 'model', 'all', 'detect')).toBe(false);
+    expect(matchesImageFilters(image, 'manual', 'all', 'ocr')).toBe(false);
+    expect(matchesImageFilters(image, 'model', 'all', 'ocr')).toBe(true);
+});
