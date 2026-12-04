@@ -49,6 +49,31 @@ jobs:
       - name: Stage browser inference assets
         run: bash scripts/stage-browser-yolo.sh dist
 
+      - name: Retain assets used by open browser tabs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --branch main \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          for run in "$previous" 47258928628; do
+            [ -n "$run" ] || continue
+            available=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.expired == false and (.name | startswith("github-pages-")))] | length')
+            [ "$available" -gt 0 ] || continue
+            archive=$(mktemp -d)
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'github-pages-*' --dir "$archive"
+            tarfile=$(find "$archive" -name artifact.tar -print -quit)
+            test -n "$tarfile"
+            mkdir "$archive/previous"
+            tar -xf "$tarfile" -C "$archive/previous"
+            if [ -d "$archive/previous/assets" ]; then
+              cp -an "$archive/previous/assets/." dist/assets/
+            fi
+            rm -rf "$archive"
+          done
+          test -f dist/assets/transformers.web.6e0c6f31.js
+
       - name: Include corresponding source and licenses
         run: |
           revision=$(git rev-parse HEAD)
