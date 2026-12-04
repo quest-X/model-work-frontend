@@ -293,6 +293,13 @@
       color: #bbb;
       font-size: 11px;
     }
+
+    &.depth-result > p {
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      min-height: 41px; // Match the header so both images share a vertical center.
+    }
   }
   
   // 拖拽上传提示覆盖层

@@ -39,7 +39,7 @@ function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutco
         result={inferencePreview.result} image={inferencePreview.image}
         language={language} onClose={onCloseInferencePreview}/>;
     if (!browserTaskOutcome?.preview) return null;
-    return <div className='BrowserTaskResultPane'
+    return <div className={`BrowserTaskResultPane${browserTaskOutcome.depth ? ' depth-result' : ''}`}
         aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
         <div className='BrowserTaskResultHeader'>
             {browserTaskOutcomes?.length > 1 ? <select
