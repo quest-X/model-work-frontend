@@ -342,26 +342,29 @@ export class ImagesList extends React.Component<IProps, IState> {
                 onDrop={this.handleDrop}
             >
                 <div className='images-list-filters'>
-                    <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter}
+                    <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter === 'all' ? '' : this.state.sourceFilter}
                         onChange={event => this.setState({sourceFilter: event.target.value as SourceFilter})}>
-                        <option value='all'>{zh ? '所有来源' : 'Source: All'}</option>
+                        <option value='' disabled hidden>{zh ? '按来源' : 'Source'}</option>
+                        <option value='all'>{zh ? '全部' : 'All'}</option>
                         <option value='manual'>{zh ? '人工标注' : 'Manual'}</option>
                         <option value='model'>{zh ? '模型标注' : 'Model'}</option>
                     </select>
-                    <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter}
-                        onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
-                        <option value='all'>{zh ? '所有状态' : 'Status: All'}</option>
-                        <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
-                        <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
-                    </select>
-                    <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter}
+                    <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter === 'all' ? '' : this.state.taskFilter}
                         onChange={event => this.setState({taskFilter: event.target.value as TaskFilter})}>
-                        <option value='all'>{zh ? '所有任务' : 'Task: All'}</option>
+                        <option value='' disabled hidden>{zh ? '按任务' : 'Task'}</option>
+                        <option value='all'>{zh ? '全部' : 'All'}</option>
                         <option value='detect'>{zh ? '目标检测' : 'Object detection'}</option>
                         <option value='segment'>{zh ? '目标分割' : 'Segmentation'}</option>
                         <option value='pose'>{zh ? '姿态估计' : 'Pose estimation'}</option>
                         <option value='depth'>{zh ? '深度估计' : 'Depth estimation'}</option>
                         <option value='ocr'>{zh ? '文字识别' : 'Text recognition'}</option>
+                    </select>
+                    <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter === 'all' ? '' : this.state.statusFilter}
+                        onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
+                        <option value='' disabled hidden>{zh ? '按状态' : 'Status'}</option>
+                        <option value='all'>{zh ? '全部' : 'All'}</option>
+                        <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
+                        <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
                     </select>
                 </div>
                 {isDragActive && (
