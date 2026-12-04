@@ -1,6 +1,8 @@
 import {NotificationType} from '../../data/enums/NotificationType';
 import {Action} from '../Actions';
 
+export type InferenceTask = 'detect' | 'segment' | 'pose' | 'obb' | 'depth' | 'ocr' | 'classify' | 'track' | 'retrieve';
+
 export interface INotification {
     id: string,
     type: NotificationType,
@@ -12,6 +14,13 @@ export interface INotification {
     i18nParams?: Record<string, string>, // params for template substitution
     // 推理进度相关字段
     isInferenceProgress?: boolean,
+    inferenceModel?: string,
+    inferenceTask?: InferenceTask,
+    processedUnits?: number,
+    totalUnits?: number,
+    inferenceUnit?: 'image' | 'frame',
+    modelIndex?: number,
+    modelCount?: number,
     currentStep?: number,
     totalSteps?: number,
     stepDescription?: string,

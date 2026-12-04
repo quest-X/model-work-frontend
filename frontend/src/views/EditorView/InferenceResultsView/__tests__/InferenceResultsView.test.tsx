@@ -110,6 +110,22 @@ it('shows the external model source when an AI detection has no confidence', () 
     expect(screen.getByTitle('deepseek-v4.1-flash-1017')).toBeInTheDocument();
 });
 
+it('keeps existing detection cards below a depth inference card', () => {
+    const rect = {...LabelUtil.createLabelRect('person', {x: 30, y: 0, width: 10, height: 10}),
+        id: 'rect-before-depth', isCreatedByAI: true, confidence: .93};
+    testStore.dispatch(updateImageData([{...image(), labelRects: [rect]}]));
+    render(<Provider store={testStore}><InferenceResultsView
+        depth={{modelName: 'yolo26n-depth.onnx', range: [.59, 2.36],
+            sourceWidth: 640, sourceHeight: 428, resultWidth: 640, resultHeight: 428,
+            visualization: {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65}}}
+        depthPreview="data:image/png;base64,depth"/></Provider>);
+
+    expect(screen.getByRole('region', {name: 'Depth estimation result'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: 'Depth estimation result'})).toBeInTheDocument();
+    expect(screen.getByText('person')).toBeInTheDocument();
+    expect(screen.getByText('93.0%')).toBeInTheDocument();
+});
+
 it('shows OBB geometry and numbers two targets of the same class separately', () => {
     const obb = {...polygon('plane'), vertices: [
         {x: 10, y: 20}, {x: 50, y: 20}, {x: 50, y: 40}, {x: 10, y: 40},

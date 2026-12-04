@@ -84,7 +84,10 @@ it('holds the flag during inference, preserves all progress steps and clears onl
     expect(promptWindow.__openSightPromptInferring).toBe(false);
     expect(AISegmentationActions.applySingleResult).toHaveBeenCalledWith(expect.objectContaining({id: image.id,
         labelRects: [expect.objectContaining({id: 'manual'})]}), [], 'smart');
-    expect(testStore.getState().notifications.queue).toEqual([]);
+    expect(testStore.getState().notifications.queue).toEqual([
+        expect.objectContaining({type: NotificationType.SUCCESS, i18nHeader: 'aiInference.completed',
+            description: '生成 0 个分割区域'}),
+    ]);
     const actions = jest.mocked(store.dispatch).mock.calls.map(([action]) => action);
     expect(actions.flatMap(action => action.type === Action.UPDATE_NOTIFICATION_BY_ID
         ? [action.payload.notification.currentStep] : [])).toEqual([1, 2, 3]);
@@ -92,8 +95,8 @@ it('holds the flag during inference, preserves all progress steps and clears onl
 });
 
 it.each([
-    [true, Language.CHINESE, 'Meta/SAM ViT-B 推理中'],
-    [true, Language.ENGLISH, 'Meta/SAM ViT-B Inferring'],
+    [true, Language.CHINESE, '推理中'],
+    [true, Language.ENGLISH, 'Inferring'],
     [false, Language.CHINESE, '推理中'],
     [false, Language.ENGLISH, 'Inferring'],
 ])('reports the actual model when available (demo=%s, %s)', async (isDemoMode, language, stepDescription) => {
@@ -109,7 +112,8 @@ it.each([
         const updates = jest.mocked(store.dispatch).mock.calls.flatMap(([action]) =>
             action.type === Action.UPDATE_NOTIFICATION_BY_ID ? [action.payload.notification] : []);
         expect(updates[1]).toMatchObject({
-            currentStep: 2, stepDescription, i18nHeader: 'aiInference.smartAnnotationInProgress',
+            currentStep: 2, stepDescription, i18nHeader: 'aiInference.inProgress',
+            inferenceModel: isDemoMode ? 'SAM ViT-B' : undefined, inferenceTask: 'segment',
         });
     } finally {
         demo.isDemoMode = false;

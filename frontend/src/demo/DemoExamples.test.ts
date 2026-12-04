@@ -33,6 +33,7 @@ it('opens MIMI in a new workspace and keeps the other examples in history', asyn
         'coco8', 'coco8-pose', 'airplane_5237590.mp4', 'cat_dog_9400102.mp4',
     ]));
     expect(demoHistoryExamples.some(item => item.id === 'demo-semantics')).toBe(false);
+    expect(demoHistoryExamples.some(item => item.id === 'demo-classify')).toBe(false);
 });
 
 it('preserves an existing active task and loads history examples only on request', async () => {

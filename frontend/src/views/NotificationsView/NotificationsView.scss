@@ -19,6 +19,13 @@ $warningColor: #eed202;
   overflow: hidden;
   z-index: #{$baseZIndex};
 
+  &.inference-wrapper {
+    height: 290px;
+
+    .notification { height: 270px; }
+    .notification:hover { cursor: default; }
+  }
+
   .notification {
     position: relative;
     width: #{$messageWidth};
@@ -69,6 +76,15 @@ $warningColor: #eed202;
           justify-content: space-between;
           align-items: center;
           margin-bottom: 15px;
+
+          .model-name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 14px;
+            font-weight: 600;
+          }
           
           .step-text {
             font-size: 14px;
@@ -79,6 +95,12 @@ $warningColor: #eed202;
             font-size: 12px;
             color: rgba(255, 255, 255, 0.8);
           }
+        }
+
+        .step-description {
+          margin-bottom: 12px;
+          font-size: 12px;
+          color: rgba(255, 255, 255, 0.8);
         }
         
         .progress-bar {
@@ -94,6 +116,11 @@ $warningColor: #eed202;
             background: linear-gradient(90deg, #{$secondaryColor}, #40a9ff); // 推理中使用蓝色渐变
             border-radius: 3px;
             transition: width 0.3s ease;
+
+            &.indeterminate {
+              width: 30%;
+              animation: inference-progress-indeterminate 1.4s ease-in-out infinite;
+            }
           }
         }
         
@@ -286,6 +313,11 @@ $warningColor: #eed202;
     animation-timing-function: ease-in;
     animation-fill-mode: forwards;
   }
+}
+
+@keyframes inference-progress-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
 }
 
 @keyframes animation-in {

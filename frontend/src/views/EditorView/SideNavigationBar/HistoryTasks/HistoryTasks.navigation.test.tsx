@@ -8,7 +8,7 @@ import {QueueItemType} from '../../../../store/queue/types';
 import {ProjectRestoreService} from '../../../../services/ProjectRestoreService';
 
 jest.mock('../../../../services/AutoSaveService', () => ({
-    AutoSaveService: {saveCurrentState: jest.fn(), suspend: jest.fn(), drain: jest.fn(), resume: jest.fn()},
+    AutoSaveService: {ensureCurrentStateSaved: jest.fn(), suspend: jest.fn(), drain: jest.fn(), resume: jest.fn()},
 }));
 jest.mock('../../../../services/ProjectRestoreService', () => ({ProjectRestoreService: {restoreProject: jest.fn()}}));
 jest.mock('../../../../logic/hotkey/ContextManager', () => ({ContextManager: {switchCtx: jest.fn(), restoreCtx: jest.fn()}}));
@@ -33,6 +33,8 @@ it.each([Language.CHINESE, Language.ENGLISH])('includes the year in the history 
     const time = (await screen.findByText('saved task')).parentElement?.querySelector('time');
     expect(time).toHaveTextContent(/2026.*11:07/);
     expect(time).toHaveAttribute('datetime', lastModified.toISOString());
+    expect(screen.getByText(language === Language.CHINESE
+        ? '图像, 1/1 张已标注' : 'Images, 1/1 images annotated')).toBeInTheDocument();
 });
 
 it('opens history inside the mounted page and returns the writer to the selected task', async () => {
@@ -129,7 +131,7 @@ it('shows the same video title as the file queue', async () => {
     } as never]);
     render(<HistoryTasks language={Language.CHINESE}/>);
     expect(await screen.findByText('cat_7429360 (900 帧 @ 30fps)')).toBeInTheDocument();
-    expect(screen.getByText('880/900 帧已标注')).toBeInTheDocument();
+    expect(screen.getByText('视频, 880/900 帧已标注')).toBeInTheDocument();
 });
 
 it('refreshes history automatically without replacing the visible list or overlapping requests', async () => {
@@ -158,7 +160,7 @@ it('refreshes history automatically without replacing the visible list or overla
         expect(database.listAnnotatedProjects).toHaveBeenCalledTimes(2);
         await act(async () => { finish([{...task, projectName: 'after', labelCount: 2}]); });
         expect(screen.getByText('after')).toBeInTheDocument();
-        expect(screen.getByText('2/2 张已标注')).toBeInTheDocument();
+        expect(screen.getByText('图像, 2/2 张已标注')).toBeInTheDocument();
         expect(container.querySelector('.HistoryTasks__list')).toBe(list);
         expect(list.scrollTop).toBe(50);
         unmount();
@@ -215,12 +217,11 @@ it('recovers from a failed history read automatically', async () => {
 });
 
 it('keeps the current editor open when its recovery snapshot could not be saved', async () => {
-    const save = AutoSaveService.saveCurrentState as jest.Mock;
+    const save = AutoSaveService.ensureCurrentStateSaved as jest.Mock;
     const database = IndexedDBManager as jest.Mocked<typeof IndexedDBManager>;
     const clock = jest.spyOn(Date, 'now').mockReturnValue(100);
-    save.mockResolvedValue(undefined);
+    save.mockRejectedValue(new Error('当前任务保存失败'));
     database.getWorkspaceId.mockReturnValue('current-workspace');
-    database.getWorkspaceSaveTime.mockResolvedValue(10);
     database.listAnnotatedProjects.mockResolvedValue([{
         workspaceId: 'older-workspace', projectName: 'dog_4166347',
         labelCount: 1, imageCount: 2, isVideoProject: true, lastModified: 1,
@@ -229,21 +230,20 @@ it('keeps the current editor open when its recovery snapshot could not be saved'
         render(<HistoryTasks language={Language.CHINESE}/>);
         fireEvent.click(await screen.findByTitle('在当前页面打开此任务'));
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('当前任务保存失败'));
-        expect(save).toHaveBeenCalledWith(true);
-        expect(database.getWorkspaceSaveTime).toHaveBeenCalledWith('current-workspace');
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(database.getWorkspaceSaveTime).not.toHaveBeenCalled();
         expect(database.getProjectMeta).not.toHaveBeenCalledWith('older-workspace');
         expect(window.location.search).toBe('');
     } finally {
+        save.mockReset();
         clock.mockRestore();
     }
 });
 
 it('deletes a confirmed historical task without opening it', async () => {
-    const save = AutoSaveService.saveCurrentState as jest.Mock;
     const database = IndexedDBManager as jest.Mocked<typeof IndexedDBManager>;
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
     const clock = jest.spyOn(Date, 'now').mockReturnValue(100);
-    save.mockResolvedValue(undefined);
     database.getWorkspaceId.mockReturnValue('current-workspace');
     database.getWorkspaceSaveTime.mockResolvedValue(100);
     database.deleteAnnotatedProject.mockResolvedValue(true);

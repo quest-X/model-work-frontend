@@ -17,6 +17,9 @@ import {EditorModel} from "../../staticModels/EditorModel";
 import {TaskTracker} from "../../services/TaskTracker";
 import {TaskType} from "../../store/tasks/types";
 import {captureBrowserVideoFrames} from "./BrowserVideoFrameCapture";
+import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
+import {isDemoMode} from '../../demo/DemoMode';
+import {BROWSER_SAM_MODEL} from '../../demo/BrowserSam';
 
 /**
  * 按视频分辨率压缩前端 in-flight 并发数。后端 SAM 是单 GPU 串行(torch.inference_mode),
@@ -30,6 +33,14 @@ function computeBatchConcurrency(width: number, height: number): number {
     return 4;                            // 720p 及以下保持原行为
 }
 
+function segmentResultMessage(successCount: number, regionCount: number, seconds: string,
+    isVideo: boolean, language: string): string {
+    if (language === 'zh') {
+        return `已处理 ${successCount} ${isVideo ? '帧' : '张'}，生成 ${regionCount} 个分割区域，耗时 ${seconds} 秒`;
+    }
+    return `Processed ${successCount} ${isVideo ? 'frames' : 'images'}, generated ${regionCount} regions in ${seconds}s`;
+}
+
 export class AISegmentationActions {
 
     /** 自动模式 UX 提示：每会话首次进入 segmentBatch 时弹一次，告诉用户 ~20s/图 是正常的 */
@@ -41,6 +52,17 @@ export class AISegmentationActions {
 
     private static isCancelled(): boolean {
         return !store.getState().ai.isFullImageInferenceInProgress;
+    }
+
+    private static showAutomaticModeHint(): void {
+        if (this.automaticModeHintShown) return;
+        this.automaticModeHintShown = true;
+        const lang = store.getState().general.language;
+        const display = formatModelDisplay(ActiveModel.getSegmentation());
+        const hint = lang === 'zh'
+            ? { header: `${display} 自动模式`, description: '无 prompt 时每张图约 20 秒（grid sampling）。如需更快，先画 bbox 或点作为提示。' }
+            : { header: `${display} automatic mode`, description: '~20s per image without prompt (grid sampling). Draw a bbox or points first for instant results.' };
+        store.dispatch(submitNewNotification(NotificationUtil.createMessageNotification(hint)));
     }
 
     private static async withConcurrency<T>(
@@ -77,21 +99,13 @@ export class AISegmentationActions {
      * @param isBatch true = 批量模式,跳过已有 AI 多边形的图像(避免重复推理);
      *                false = 单图模式,允许对已推理过的图像重复推理。
      */
-    public static async segmentBatch(imagesToSegment: ImageData[], isBatch: boolean = true): Promise<void> {
+    public static async segmentBatch(imagesToSegment: ImageData[], isBatch: boolean = true,
+        modelIndex?: number, modelCount?: number): Promise<void> {
         if (!SegmentationAPIDetector.isEnabled() || imagesToSegment.length === 0) return;
 
         // SAM 自动模式（无 prompt）每图 ~20s 是 grid sampling 的算法特性，不是卡死。
         // 首次告知用户预期，之后不再打扰。
-        if (!AISegmentationActions.automaticModeHintShown) {
-            AISegmentationActions.automaticModeHintShown = true;
-            const lang = store.getState().general.language;
-            const { ActiveModel, formatModelDisplay } = await import('../../ai/ActiveModel');
-            const display = formatModelDisplay(ActiveModel.getSegmentation());
-            const hint = lang === 'zh'
-                ? { header: `${display} 自动模式`, description: '无 prompt 时每张图约 20 秒（grid sampling）。如需更快，先画 bbox 或点作为提示。' }
-                : { header: `${display} automatic mode`, description: '~20s per image without prompt (grid sampling). Draw a bbox or points first for instant results.' };
-            store.dispatch(submitNewNotification(NotificationUtil.createMessageNotification(hint)));
-        }
+        this.showAutomaticModeHint();
 
         const startTime = Date.now();
         const t = () => LanguageConfig[store.getState().general.language]; // 实时读语言
@@ -103,7 +117,12 @@ export class AISegmentationActions {
         console.log('[BatchSegment] Starting', { total });
 
         store.dispatch(updateFullImageInferenceStatus(true));
-        const progressNotification = NotificationUtil.createInferenceProgressNotification();
+        const model = isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation();
+        const progressNotification = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: model ? formatModelDisplay(model).replace(/^Meta\//, '') : undefined,
+            inferenceTask: 'segment', modelIndex, modelCount,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
+        });
         store.dispatch(submitNewNotification(progressNotification));
 
         // P1 Task Manager 行：可取消，onCancel 走现有 isCancelled() 路径。
@@ -123,7 +142,8 @@ export class AISegmentationActions {
 
         // 通知辅助（节流 150ms）
         let lastNotifyTime = 0;
-        const notify = (step: number, stepDesc: string, detail: string, force = false) => {
+        const notify = (step: number, stepDesc: string, detail: string, force = false,
+            processedUnits?: number, totalUnits?: number) => {
             const now = Date.now();
             if (!force && now - lastNotifyTime < 150) return;
             lastNotifyTime = now;
@@ -131,7 +151,9 @@ export class AISegmentationActions {
                 ...progressNotification,
                 currentStep: step,
                 stepDescription: stepDesc,
-                description: detail
+                description: detail,
+                processedUnits,
+                totalUnits,
             }));
             const m = /^(\d+)%/.exec(detail);
             const pct = m ? parseInt(m[1], 10) : undefined;
@@ -170,7 +192,9 @@ export class AISegmentationActions {
 
             await this.withConcurrency(imageTasks, 4, (done, ttl) => {
                 const pct = Math.round((done / ttl) * 100);
-                notify(2, `${t().aiInference.steps.inferring} (${done}/${ttl})`, `${pct}% — ${imageQueue[done - 1]?.fileData?.name || `Image ${done}`}`);
+                notify(2, t().aiInference.steps.inferring,
+                    `${pct}% — ${imageQueue[done - 1]?.fileData?.name || `Image ${done}`}`,
+                    false, done, ttl);
             });
         };
 
@@ -283,7 +307,9 @@ export class AISegmentationActions {
             console.log(`[Segment] concurrency=${concurrency} (videoSize=${videoSize?.width}x${videoSize?.height})`);
             await this.withConcurrency(tasks, concurrency, (done, ttl) => {
                 const pct = preFrames ? Math.round((done / ttl) * 90) : 33 + Math.round((done / ttl) * 55);
-                notify(2, `${t().aiInference.steps.inferring} (${done}/${ttl})`, `${pct}% — ${t().video.frame} ${frameQueue[Math.min(done - 1, ttl - 1)].frameIdx}`);
+                notify(2, t().aiInference.steps.inferring,
+                    `${pct}% — ${t().video.frame} ${frameQueue[Math.min(done - 1, ttl - 1)].frameIdx}`,
+                    false, done, ttl);
             });
 
             console.log('[Segment] Streaming complete', {
@@ -313,19 +339,12 @@ export class AISegmentationActions {
 
             const doneTexts = t();
             const completionNotification = wasCancelled
-                ? NotificationUtil.createMessageNotification({
-                    header: doneTexts.taskManager.statusCancelled,
-                    description: doneTexts.taskManager.types.batchSegment,
-                })
+                ? NotificationUtil.createInferenceResultNotification('cancelled', doneTexts.taskManager.types.batchSegment)
                 : allFailed
-                ? NotificationUtil.createErrorNotification(doneTexts.notifications.modelInferenceError)
-                : NotificationUtil.createSuccessNotification({
-                    header: doneTexts.notifications.batchDetectionCompleted,
-                    description: doneTexts.notifications.batchDetectionCompletedMessage
-                        .replace('{total}', String(successCount))
-                        .replace('{count}', String(totalObjects))
-                        .replace('{time}', totalTime)
-                });
+                ? NotificationUtil.createInferenceResultNotification('failed', doneTexts.notifications.modelInferenceError.description)
+                : NotificationUtil.createInferenceResultNotification('completed',
+                    segmentResultMessage(successCount, totalObjects, totalTime, isVideo, store.getState().general.language)
+                );
             store.dispatch(submitNewNotification(completionNotification));
 
             if (!store.getState().general.enablePerClassColoration) {

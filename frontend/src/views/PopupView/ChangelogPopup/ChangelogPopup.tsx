@@ -14,6 +14,16 @@ interface ChangelogEntry {
 
 const CHANGELOG_DATA: ChangelogEntry[] = [
     {
+        version: '2.9.9',
+        date: '2026-12-04',
+        changes: [
+            { zh: '【推理】统一进度窗口的模型、任务类型、阶段和完成状态，批量任务显示实际处理数量', en: '[Inference] Unified the progress window with model, task, stage and outcome details, plus actual batch counts' },
+            { zh: '【编辑器】调整绘图工具顺序，并改进姿态关键点、实例掩码和推理结果预览', en: '[Editor] Reordered drawing tools and improved pose keypoints, instance masks and inference previews' },
+            { zh: '【历史】优化队列与历史任务切换，减少大数据集切换时的卡顿', en: '[History] Reduced stalls when switching queues and history tasks with large datasets' },
+            { zh: '【可靠性】加强自动保存和本地恢复，减少标注状态丢失风险', en: '[Reliability] Hardened autosave and local recovery to reduce annotation state loss' },
+        ],
+    },
+    {
         version: '2.9.8',
         date: '2026-11-28',
         changes: [

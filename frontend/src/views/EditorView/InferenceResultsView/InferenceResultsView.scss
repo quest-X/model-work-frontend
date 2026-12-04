@@ -1,5 +1,67 @@
 @import '../../../settings/Settings';
 
+.InferenceImagePreviewBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.72);
+
+  .InferenceImagePreviewDialog {
+    display: flex;
+    flex-direction: column;
+    width: min(820px, 100%);
+    max-height: 100%;
+    overflow: hidden;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #202020;
+    color: #eee;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  }
+
+  .InferenceImagePreviewHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 42px;
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid #383838;
+    font-size: 14px;
+
+    button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 24px;
+      line-height: 1;
+    }
+  }
+
+  .InferenceImagePreviewImage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100px;
+    padding: 16px;
+    overflow: auto;
+
+    img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-width: 100%;
+      max-height: calc(100vh - 140px);
+      object-fit: contain;
+    }
+  }
+}
+
 .InferenceResultsView {
   align-self: stretch;
   flex: 1;

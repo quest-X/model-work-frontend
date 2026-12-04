@@ -33,7 +33,7 @@ import { AIModelsSelector } from '../../../store/selectors/AIModelsSelector';
 import { YOLO_MODEL_FAMILIES, SEG_MODEL_FAMILIES, prepareModelLoad, YOLOModelFamily } from '../../PopupView/CallModelPopup/CallModelPopup';
 import { EditorActions } from '../../../logic/actions/EditorActions';
 import { ObjectTrackingActions } from '../../../logic/actions/ObjectTrackingActions';
-import { submitNewNotification, deleteNotificationById } from '../../../store/notifications/actionCreators';
+import { submitNewNotification, deleteNotificationById, updateNotificationById } from '../../../store/notifications/actionCreators';
 import { getTimelineRange, FrameRange } from '../VideoTimeline/VideoTimeline';
 import { NotificationUtil } from '../../../utils/NotificationUtil';
 import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
@@ -378,10 +378,22 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const [runningModelLabel, setRunningModelLabel] = useState('');
     const [browserModelStage, setBrowserModelStage] = useState<BrowserModelStage>(null);
     const browserPlanRunning = useRef(false);
+    const browserProgressId = useRef<string | null>(null);
     useEffect(() => {
         if (!isDemoMode) return undefined;
         const onStage = (event: Event) => {
-            if (browserPlanRunning.current) setBrowserModelStage((event as CustomEvent<BrowserModelStage>).detail);
+            if (!browserPlanRunning.current) return;
+            const stage = (event as CustomEvent<BrowserModelStage>).detail;
+            setBrowserModelStage(stage);
+            const progress = store.getState().notifications.queue.find(note => note.id === browserProgressId.current);
+            if (!progress) return;
+            const lang = store.getState().general.language;
+            const text = stage === 'infer' ? LanguageConfig[lang].aiInference.steps.inference
+                : (lang === 'zh' ? {download: '下载模型', load: '加载模型', prepare: '下载并加载模型'}
+                    : {download: 'Downloading model', load: 'Loading model', prepare: 'Preparing model'})[stage];
+            store.dispatch(updateNotificationById(progress.id, {
+                ...progress, currentStep: stage === 'infer' ? 2 : 0, stepDescription: text,
+            }));
         };
         window.addEventListener(BROWSER_MODEL_STAGE_EVENT, onStage);
         return () => window.removeEventListener(BROWSER_MODEL_STAGE_EVENT, onStage);
@@ -763,7 +775,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             : useModelMultiSelect ? (language === 'zh' ? '请选择模型' : 'Select models')
                 : loadedModels.length === 0 ? (language === 'zh' ? '未加载模型' : 'No model') : activeModelName);
     };
-    const modelButtonLabel = stageLabel ? `${getModelButtonLabel()} · ${stageLabel}` : getModelButtonLabel();
+    const modelButtonLabel = getModelButtonLabel();
 
 
     // 判断当前活跃模型是否为分割类型:
@@ -847,11 +859,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const executeInferencePlan = async (
         inferencePlan: Array<{ name: string; task: string }>, targets: ImageData[],
         isBatchMode: boolean, forceSerial = false,
+        modelOffset = 0, planModelCount = inferencePlan.length,
     ) => {
         const detectionModelCount = inferencePlan.filter(entry => entry.task === 'detect').length;
         const segmentationModelCount = inferencePlan.filter(entry => entry.task === 'segment').length;
 
-        for (const entry of inferencePlan) {
+        for (const [index, entry] of inferencePlan.entries()) {
             if (multiInferenceCancelledRef.current) break;
 
             const model = modelDropdownEntries.find(candidate => candidate.name === entry.name);
@@ -870,17 +883,19 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             if (entry.task === 'segment') {
                 await AISegmentationActions.segmentBatch(
                     targets,
-                    isBatchMode && segmentationModelCount === 1
+                    isBatchMode && segmentationModelCount === 1,
+                    modelOffset + index + 1, planModelCount,
                 );
             } else {
                 // 单模型单帧沿用原来的轻量回调路径；多模型单帧改走可等待的
                 // detectBatch(false)，确保检测完成后再开始下一项推理。
                 if (inferencePlan.length === 1 && !isBatchMode && !forceSerial) {
-                    AIDetectionActions.detectObjects(targets[0]);
+                    AIDetectionActions.detectObjects(targets[0], modelOffset + index + 1, planModelCount);
                 } else {
                     await AIDetectionActions.detectBatch(
                         targets,
-                        isBatchMode && detectionModelCount === 1
+                        isBatchMode && detectionModelCount === 1,
+                        modelOffset + index + 1, planModelCount,
                     );
                 }
             }
@@ -889,32 +904,33 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const ocrRequest = useRef<AbortController | null>(null);
 
-    const runBrowserOcr = useCallback(async (activeImageData: ImageData) => {
+    const runBrowserOcr = useCallback(async (activeImageData: ImageData,
+        modelIndex?: number, modelCount?: number) => {
         const controller = new AbortController();
         ocrRequest.current = controller;
         updateFullImageInferenceStatus(true);
-        const note = NotificationUtil.createInferenceProgressNotification();
+        const note = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: 'PP-OCRv5 Mobile', inferenceTask: 'ocr', modelIndex, modelCount,
+        });
         store.dispatch(submitNewNotification(note));
         controller.signal.addEventListener('abort', () => {
             if (ocrRequest.current === controller) {
                 ocrRequest.current = null;
                 updateFullImageInferenceStatus(false);
                 store.dispatch(deleteNotificationById(note.id));
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    'cancelled', language === 'zh' ? '文字识别' : 'Text recognition')));
             }
         }, {once: true});
         try {
             const count = await recognizeCurrentImage(activeImageData, controller.signal);
             if (!controller.signal.aborted) {
-                store.dispatch(submitNewNotification(NotificationUtil.createSuccessNotification({
-                    header: language === 'zh' ? '文字识别完成' : 'Text recognition complete',
-                    description: language === 'zh' ? `识别到 ${count} 个文字区域` : `${count} text regions found`,
-                })));
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    'completed', language === 'zh' ? `识别到 ${count} 个文字区域` : `${count} text regions found`)));
             }
         } catch (error) {
-            if (!controller.signal.aborted) store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
-                header: language === 'zh' ? '文字识别失败' : 'Text recognition failed',
-                description: error instanceof Error ? error.message : String(error),
-            })));
+            if (!controller.signal.aborted) store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                'failed', error instanceof Error ? error.message : String(error))));
         } finally {
             if (ocrRequest.current === controller) {
                 ocrRequest.current = null;
@@ -924,23 +940,27 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
     }, [language, updateFullImageInferenceStatus]);
 
-    const runSelectedBrowserTask = useCallback(async (activeImageData: ImageData, modelName: string) => {
+    const runSelectedBrowserTask = useCallback(async (activeImageData: ImageData, modelName: string,
+        modelIndex?: number, modelCount?: number) => {
         setBrowserTaskRunning(true);
         updateFullImageInferenceStatus(true);
-        const note = NotificationUtil.createInferenceProgressNotification();
+        const model = demoInferenceModels.find(entry => entry.name === modelName);
+        const note = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: model?.displayName.replace(/^(ultralytics|Meta)\//, ''),
+            inferenceTask: model?.task, modelIndex, modelCount,
+        });
+        browserProgressId.current = note.id;
         store.dispatch(submitNewNotification(note));
         try {
             const outcome = await runBrowserTask(activeImageData, modelName);
             onBrowserTaskOutcome?.(activeImageData.id, outcome);
-            store.dispatch(submitNewNotification(NotificationUtil.createSuccessNotification({
-                header: outcome.title, description: outcome.detail,
-            })));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                'completed', outcome.detail)));
         } catch (error) {
-            store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
-                header: language === 'zh' ? '模型推理失败' : 'Model inference failed',
-                description: error instanceof Error ? error.message : String(error),
-            })));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                'failed', error instanceof Error ? error.message : String(error))));
         } finally {
+            browserProgressId.current = null;
             setBrowserTaskRunning(false);
             updateFullImageInferenceStatus(false);
             store.dispatch(deleteNotificationById(note.id));
@@ -975,7 +995,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             browserPlanRunning.current = true;
             onBrowserTaskOutcome?.(activeImageData.id, null);
             try {
-                for (const entry of selectedModelEntries) {
+                for (const [index, entry] of selectedModelEntries.entries()) {
                     if (multiInferenceCancelledRef.current ||
                         LabelsSelector.getActiveImageData()?.id !== activeImageData.id) break;
                     setBrowserModelStage(null);
@@ -989,14 +1009,15 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                             continue;
                         }
                         await switchModel(entry.name);
-                        await SmartAnnotationActions.runAllPrompts();
+                        await SmartAnnotationActions.runAllPrompts(index + 1, selectedModelEntries.length);
                     } else if (entry.task === 'ocr') {
-                        await runBrowserOcr(activeImageData);
+                        await runBrowserOcr(activeImageData, index + 1, selectedModelEntries.length);
                     } else if (entry.task === 'detect') {
                         const {isBatchMode, targets} = getInferenceTargets(imagesData, activeImageData, getTimelineRange());
-                        if (targets.length) await executeInferencePlan([entry], targets, isBatchMode, true);
+                        if (targets.length) await executeInferencePlan(
+                            [entry], targets, isBatchMode, true, index, selectedModelEntries.length);
                     } else {
-                        await runSelectedBrowserTask(activeImageData, entry.name);
+                        await runSelectedBrowserTask(activeImageData, entry.name, index + 1, selectedModelEntries.length);
                     }
                 }
             } finally {
@@ -1059,33 +1080,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderDrawingTools = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper DrawingToolsWrapper' ref={groupRef}>
-            {(() => {
-                const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
-                return getButtonWithTooltip(
-                    'toggle-ai-labels',
-                    anyVisible ? '隐藏标签' : '显示标签',
-                    icon,
-                    'toggle-ai-labels',
-                    !isDisabled && anyVisible,
-                    undefined,
-                    isDisabled ? undefined : toggleAILabelsOnClick,
-                    isDisabled
-                );
-            })()}
-            {
-                getButtonWithTooltip(
-                    'smart-annotation',
-                    getSmartAnnotationTooltip(pointPromptActive, samNegativeMode, language, canUsePointPrompt),
-                    'ico/point.png',
-                    'smart-annotation',
-                    pointPromptActive && !eraserMode,
-                    undefined,
-                    smartAnnotationOnClick,
-                    false,
-                    undefined,
-                    undefined,
-                )
-            }
             {getButtonWithTooltip(
                 'cross-hair',
                 language === 'zh'
@@ -1100,6 +1094,20 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     EditorActions.fullRender();
                 },
             )}
+            {
+                getButtonWithTooltip(
+                    'smart-annotation',
+                    getSmartAnnotationTooltip(pointPromptActive, samNegativeMode, language, canUsePointPrompt),
+                    'ico/point.png',
+                    'smart-annotation',
+                    pointPromptActive && !eraserMode,
+                    undefined,
+                    smartAnnotationOnClick,
+                    false,
+                    undefined,
+                    undefined,
+                )
+            }
             {
                 getButtonWithTooltip(
                     'tool-rect',
@@ -1313,6 +1321,28 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         </>
     );
 
+    const getInferenceButtonLabel = () => {
+        const label = trackingMode
+            ? (language === 'zh' ? '检索' : 'Retrieve')
+            : (language === 'zh' ? '推理' : 'Infer');
+        if (browserRunsOnCurrentImage && selectedModelEntries.length) return `${label} x1`;
+        if (timelineRange) {
+            const rangeCount = timelineRange.endFrame - timelineRange.startFrame + 1;
+            return `${label} x${rangeCount}`;
+        }
+        const selected = imagesData.filter((img: ImageData) => img.isSelected);
+        const count = selected.length > 0 ? selected.length : imagesData.length > 0 ? 1 : 0;
+        return `${label} x${count}`;
+    };
+
+    const getInferenceButtonText = () => {
+        if (browserPlanRunning.current && (!isFullImageInferenceInProgress || browserTaskRunning)) {
+            return stageLabel || (language === 'zh' ? '准备推理' : 'Preparing');
+        }
+        if (isFullImageInferenceInProgress) return language === 'zh' ? '停止' : 'Stop';
+        return getInferenceButtonLabel();
+    };
+
     const renderInferenceButton = () => (
         <button
             data-action='run-inference'
@@ -1346,24 +1376,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 boxSizing: 'border-box',
             }}
         >
-            {browserPlanRunning.current && (!isFullImageInferenceInProgress || browserTaskRunning)
-                ? stageLabel || (language === 'zh' ? '准备推理' : 'Preparing')
-                : isFullImageInferenceInProgress
-                ? (language === 'zh' ? '停止' : 'Stop')
-                : (() => {
-                    const label = trackingMode
-                        ? (language === 'zh' ? '检索' : 'Retrieve')
-                        : (language === 'zh' ? '推理' : 'Infer');
-                    if (browserRunsOnCurrentImage && selectedModelEntries.length) return `${label} x1`;
-                    // 时间轴选区优先显示帧数
-                    if (timelineRange) {
-                        const rangeCount = timelineRange.endFrame - timelineRange.startFrame + 1;
-                        return `${label} x${rangeCount}`;
-                    }
-                    const selected = imagesData.filter((img: ImageData) => img.isSelected);
-                    const count = selected.length > 0 ? selected.length : imagesData.length > 0 ? 1 : 0;
-                    return `${label} x${count}`;
-                })()}
+            {getInferenceButtonText()}
         </button>
     );
 
@@ -1450,15 +1463,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         );
 
         return <>
-            {isTrackingModelLoaded && getButtonWithTooltip(
-                'object-tracking',
-                language === 'zh' ? '检索' : 'Retrieve',
-                'ico/tracking.png',
-                'object-tracking',
-                trackingMode && !eraserMode,
-                undefined,
-                trackingOnClick,
-            )}
             {hasAnyLabel && getButtonWithTooltip(
                 'eraser',
                 language === 'zh'
@@ -1469,6 +1473,15 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 eraserMode,
                 undefined,
                 eraserOnClick
+            )}
+            {isTrackingModelLoaded && getButtonWithTooltip(
+                'object-tracking',
+                language === 'zh' ? '检索' : 'Retrieve',
+                'ico/tracking.png',
+                'object-tracking',
+                trackingMode && !eraserMode,
+                undefined,
+                trackingOnClick,
             )}
         </>;
     }, [imagesData, activeImageIndex, isTrackingModelLoaded, trackingOnClick, trackingMode, currentTexts, eraserMode, eraserFineMode, eraserOnClick, language]);
@@ -1524,6 +1537,19 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderAnnotationTools = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper' ref={groupRef}>
+            {(() => {
+                const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
+                return getButtonWithTooltip(
+                    'toggle-ai-labels',
+                    anyVisible ? '隐藏标签' : '显示标签',
+                    icon,
+                    'toggle-ai-labels',
+                    !isDisabled && anyVisible,
+                    undefined,
+                    isDisabled ? undefined : toggleAILabelsOnClick,
+                    isDisabled
+                );
+            })()}
             {annotationToolButtons}
         </div>
     );
@@ -1577,9 +1603,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     onClick={() => setToolbarOverflowOpen(false)}
                 >
                     {collapsedToolbarGroups.includes('accept-reject') && renderAcceptReject()}
-                    {collapsedToolbarGroups.includes('annotation-tools') && renderAnnotationTools()}
                     {collapsedToolbarGroups.includes('zoom') && renderZoomGroup()}
                     {collapsedToolbarGroups.includes('drawing-tools') && renderDrawingTools()}
+                    {collapsedToolbarGroups.includes('annotation-tools') && renderAnnotationTools()}
                 </div>
             )}
         </div>

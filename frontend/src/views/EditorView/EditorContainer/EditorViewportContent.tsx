@@ -11,7 +11,6 @@ import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {ViewPortActions} from '../../../logic/actions/ViewPortActions';
 import {EditorActions} from '../../../logic/actions/EditorActions';
-import {InferencePreviewSelection, ResultImagePreview} from '../InferenceResultsView/InferenceResultsView';
 
 interface Props {
     activeQueueItem: QueueItem | null;
@@ -28,16 +27,10 @@ interface Props {
     selectedBrowserResult?: number;
     onSelectBrowserResult?: (index: number) => void;
     onCloseBrowserTaskOutcome?: () => void;
-    inferencePreview?: InferencePreviewSelection | null;
-    onCloseInferencePreview: () => void;
 }
 
 function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutcome,
-    browserTaskOutcomes, selectedBrowserResult, onSelectBrowserResult,
-    inferencePreview, onCloseInferencePreview}: Props): React.ReactNode {
-    if (inferencePreview) return <ResultImagePreview
-        result={inferencePreview.result} image={inferencePreview.image}
-        language={language} onClose={onCloseInferencePreview}/>;
+    browserTaskOutcomes, selectedBrowserResult, onSelectBrowserResult}: Props): React.ReactNode {
     if (!browserTaskOutcome?.preview) return null;
     return <div className={`BrowserTaskResultPane${browserTaskOutcome.depth ? ' depth-result' : ''}`}
         aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
@@ -61,8 +54,8 @@ function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutco
 
 export const EditorViewportContent: React.FC<Props> = (props) => {
     const {language, isVideoMode, imageData, totalImageCount, size,
-        videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, inferencePreview} = props;
-    const hasResult = Boolean(inferencePreview || browserTaskOutcome?.preview);
+        videoProcessing, isDragActive, openFileDialog, browserTaskOutcome} = props;
+    const hasResult = Boolean(browserTaskOutcome?.preview);
     React.useLayoutEffect(() => {
         EditorModel.maskOverlay = null;
         const source = browserTaskOutcome?.maskOverlay;

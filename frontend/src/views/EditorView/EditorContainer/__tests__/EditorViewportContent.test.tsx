@@ -15,7 +15,6 @@ it('preserves video fallback, progress and empty-state import', () => {
         activeQueueItem: null,
         language: Language.ENGLISH, isVideoMode: true, imageData: null, totalImageCount: 0,
         size: {width: 640, height: 480}, videoProcessing: null, isDragActive: false, openFileDialog: onOpen,
-        onCloseInferencePreview: jest.fn(),
     };
     const view = render(<EditorViewportContent {...props}/>);
     expect(screen.getByText('video viewport')).toBeInTheDocument();
@@ -34,7 +33,6 @@ it('places the original and inference result side by side without a dialog', () 
         imageData: {id: 'current'} as never, totalImageCount: 1,
         size: {width: 640, height: 480}, videoProcessing: null, isDragActive: false,
         openFileDialog: jest.fn(), onCloseBrowserTaskOutcome: onClose,
-        onCloseInferencePreview: jest.fn(),
         browserTaskOutcome: {title: 'Pose：1 人', detail: '骨架预览', preview: 'data:image/png;base64,preview'},
     };
     const view = render(<EditorViewportContent {...props}/>);
@@ -50,28 +48,9 @@ it('places the original and inference result side by side without a dialog', () 
     expect(screen.getByText('video viewport')).toBeInTheDocument();
     expect(screen.getByLabelText('处理结果')).toBeInTheDocument();
     view.rerender(<EditorViewportContent {...props}
-        browserTaskOutcome={{classification: true, title: 'English_springer', detail: '置信度 72.4%'}}/>);
+        browserTaskOutcome={{title: 'metadata only', detail: 'no image preview'}}/>);
     expect(screen.queryByLabelText('处理结果')).not.toBeInTheDocument();
     expect(screen.queryByText('原图')).not.toBeInTheDocument();
-});
-
-it('shows a result crop in the same side column and closes that column', () => {
-    const onClose = jest.fn();
-    render(<EditorViewportContent
-        activeQueueItem={null} language={Language.CHINESE} isVideoMode={false}
-        imageData={{id: 'current'} as never} totalImageCount={1}
-        size={{width: 640, height: 480}} videoProcessing={null} isDragActive={false}
-        openFileDialog={jest.fn()} onCloseInferencePreview={onClose}
-        inferencePreview={{
-            result: {class_name: 'person', bbox: {x1: 0, y1: 0, x2: 10, y2: 10}} as never,
-            image: {id: 'current'} as never,
-        }}/>
-    );
-    expect(screen.getByText('原图')).toBeInTheDocument();
-    expect(screen.getByRole('region', {name: '图片预览'})).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: '关闭图片预览'}));
-    expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it('keeps instance segmentation on the original canvas without a result column', () => {
@@ -79,7 +58,7 @@ it('keeps instance segmentation on the original canvas without a result column',
         activeQueueItem={null} language={Language.CHINESE} isVideoMode={false}
         imageData={{id: 'current'} as never} totalImageCount={1}
         size={{width: 640, height: 480}} videoProcessing={null} isDragActive={false}
-        openFileDialog={jest.fn()} onCloseInferencePreview={jest.fn()}
+        openFileDialog={jest.fn()}
         browserTaskOutcome={{title: '分割：1 个目标', detail: '彩色掩码叠加显示', maskOverlay: 'data:image/png;base64,preview'}}/>
     );
     expect(screen.getByText('image viewport')).toBeInTheDocument();

@@ -88,7 +88,7 @@ export class PointRenderEngine extends BaseRenderEngine {
             const pointSnapped: IPoint = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
             const pointOnImage: IPoint = RenderEngineUtil.transferPointFromViewPortContentToImage(pointSnapped, data);
 
-            imageData.labelPoints = imageData.labelPoints.map((labelPoint: LabelPoint) => {
+            const labelPoints = imageData.labelPoints.map((labelPoint: LabelPoint) => {
                 if (labelPoint.id === activeLabelPoint.id) {
                     return {
                         ...labelPoint,
@@ -97,7 +97,7 @@ export class PointRenderEngine extends BaseRenderEngine {
                 }
                 return labelPoint;
             });
-            store.dispatch(updateImageDataById(imageData.id, imageData));
+            store.dispatch(updateImageDataById(imageData.id, {...imageData, labelPoints}));
         }
         EditorActions.setViewPortActionsDisabledStatus(false);
     }

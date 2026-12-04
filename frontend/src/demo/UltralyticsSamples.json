@@ -455,14 +455,6 @@
     ]
   },
   {
-    "id": "demo-classify",
-    "name": "Animal photo · Image classification",
-    "kind": "images",
-    "files": [
-      "/demo/examples/dog.webp"
-    ]
-  },
-  {
     "id": "demo-sam-prompt",
     "name": "Pet photo · Point prompt",
     "kind": "images",

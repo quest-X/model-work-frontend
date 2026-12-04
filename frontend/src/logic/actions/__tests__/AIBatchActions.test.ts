@@ -34,7 +34,10 @@ jest.mock('../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.
 jest.mock('../EditorActions', () => ({EditorActions: {fullRender: jest.fn()}}));
 jest.mock('../../../services/FrameExtractorService', () => ({FrameExtractorService: {fetchFrameRange: jest.fn()}}));
 jest.mock('../../../services/TaskTracker', () => ({TaskTracker: {startTask: jest.fn()}}));
-jest.mock('../../../ai/ActiveModel', () => ({ActiveModel: {getSegmentation: () => null}, formatModelDisplay: () => 'SAM'}));
+jest.mock('../../../ai/ActiveModel', () => ({
+    ActiveModel: {getDetection: () => null, getSegmentation: () => null},
+    formatModelDisplay: () => 'SAM',
+}));
 
 const reducer = combineReducers({labels: labelsReducer, ai: aiReducer, general: generalReducer, video: videoReducer});
 const createTestStore = () => createStore(reducer);
@@ -317,7 +320,7 @@ it.each(['empty', 'cancel'] as const)('does not report success when browser segm
     global.createImageBitmap = jest.fn().mockResolvedValue({close});
     const predict = jest.spyOn(SegmentationAPIDetector, 'predictFromBlob');
     const successNotification = jest.spyOn(NotificationUtil, 'createSuccessNotification');
-    const messageNotification = jest.spyOn(NotificationUtil, 'createMessageNotification');
+    const resultNotification = jest.spyOn(NotificationUtil, 'createInferenceResultNotification');
 
     await AISegmentationActions.segmentBatch([images[2]]);
 
@@ -331,9 +334,8 @@ it.each(['empty', 'cancel'] as const)('does not report success when browser segm
     } else {
         expect(encode).toHaveBeenCalledTimes(1);
         expect(task.cancel).toHaveBeenCalledTimes(1);
-        expect(messageNotification).toHaveBeenCalledWith(expect.objectContaining({
-            header: LanguageConfig[testStore.getState().general.language].taskManager.statusCancelled,
-        }));
+        expect(resultNotification).toHaveBeenCalledWith('cancelled',
+            LanguageConfig[testStore.getState().general.language].taskManager.types.batchSegment);
         expect(close).toHaveBeenCalledTimes(1);
     }
     expect(encode.mock.instances[0]).toMatchObject({width: 0, height: 0});

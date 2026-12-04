@@ -7,6 +7,8 @@ import {store} from "../index";
 
 type InferenceProgressNotification = INotification & Required<Pick<INotification,
     'startTime' | 'currentStep' | 'totalSteps' | 'stepTimes'>>;
+type InferenceProgressOptions = Pick<INotification,
+    'inferenceModel' | 'inferenceTask' | 'totalUnits' | 'inferenceUnit' | 'modelIndex' | 'modelCount'>;
 
 export class NotificationUtil {
     public static createErrorNotification(content: NotificationContent): INotification {
@@ -45,7 +47,7 @@ export class NotificationUtil {
         }
     }
 
-    public static createInferenceProgressNotification(): InferenceProgressNotification {
+    public static createInferenceProgressNotification(options: InferenceProgressOptions = {}): InferenceProgressNotification {
         const now = Date.now();
         const language = store.getState().general.language;
         const texts = LanguageConfig[language];
@@ -54,12 +56,13 @@ export class NotificationUtil {
             id: uuidv4(),
             type: NotificationType.INFERENCE,
             header: texts.aiInference.inProgress,
-            description: `${texts.aiInference.stepProgress.replace('{current}', '1').replace('{total}', '3')}: ${texts.aiInference.steps.preprocessing}`,
+            description: texts.aiInference.processing,
             i18nHeader: 'aiInference.inProgress',
             isInferenceProgress: true,
-            currentStep: 1, // 从步骤1开始，而不是0
+            ...options,
+            currentStep: 0,
             totalSteps: 3,
-            stepDescription: '准备开始推理',
+            stepDescription: '',
             startTime: now,
             stepTimes: {
                 stepStartTime: now,
@@ -75,7 +78,7 @@ export class NotificationUtil {
         const texts = LanguageConfig[language];
         
         // 如果是新步骤，记录上一步的耗时
-        if (step > notification.currentStep && notification.stepTimes) {
+        if (notification.currentStep > 0 && step > notification.currentStep && notification.stepTimes) {
             const lastStepDuration = now - notification.stepTimes.stepStartTime;
             newStepTimes.stepDurations = [...notification.stepTimes.stepDurations, lastStepDuration];
             newStepTimes.stepStartTime = now; // 记录新步骤开始时间
@@ -87,8 +90,6 @@ export class NotificationUtil {
             currentStep: step,
             stepDescription: description,
             description: `${texts.aiInference.stepProgress.replace('{current}', step.toString()).replace('{total}', notification.totalSteps?.toString() || '3')}: ${description}`,
-            header: texts.aiInference.inProgress,
-            i18nHeader: 'aiInference.inProgress',
             stepTimes: newStepTimes
         }
     }
@@ -116,5 +117,19 @@ export class NotificationUtil {
                 totalObjects: objectCount
             }
         }
+    }
+
+    public static createInferenceResultNotification(
+        status: 'completed' | 'failed' | 'cancelled', description: string
+    ): INotification {
+        const texts = LanguageConfig[store.getState().general.language].aiInference;
+        return {
+            id: uuidv4(),
+            type: status === 'completed' ? NotificationType.SUCCESS
+                : status === 'failed' ? NotificationType.ERROR : NotificationType.MESSAGE,
+            header: texts[status],
+            i18nHeader: `aiInference.${status}`,
+            description,
+        };
     }
 }

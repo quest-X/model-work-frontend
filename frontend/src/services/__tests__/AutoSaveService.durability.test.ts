@@ -113,7 +113,7 @@ describe('AutoSaveService durability', () => {
             pendingSave: false,
             pendingForce: false,
             suspendDepth: 0,
-            lastSavedSignature: '',
+            lastSavedSignatures: new Map(),
         });
     });
 
@@ -203,13 +203,11 @@ describe('AutoSaveService durability', () => {
 
         await AutoSaveService['saveProjectData']();
 
-        expect(savedProject?.images.map(image => ({
-            bytes: (image.fileData as ArrayBuffer).byteLength,
-            placeholder: image.isPlaceholder,
-        }))).toEqual([
-            {bytes: 1, placeholder: false},
-            {bytes: 1, placeholder: false},
-        ]);
+        expect(savedProject?.images.map(image => image.fileData)).toEqual(
+            state.labels.imagesData.map(image => image.fileData),
+        );
+        expect(savedProject?.images.every(image => !image.isPlaceholder)).toBe(true);
+        state.labels.imagesData.forEach(image => expect(image.fileData.arrayBuffer).not.toHaveBeenCalled());
     });
 
     it('never truncates pre-extracted frames without a durable source or dataset', async () => {
@@ -247,9 +245,8 @@ describe('AutoSaveService durability', () => {
 
         expect(savedProject?.videoRecovery?.sourceFile).toBeUndefined();
         expect(savedProject?.images.every(image => !image.isPlaceholder)).toBe(true);
-        expect(savedProject?.images.map(
-            image => (image.fileData as ArrayBuffer).byteLength,
-        )).toEqual([1, 1]);
+        expect(savedProject?.images.map(image => image.fileData)).toEqual(frames);
+        frames.forEach(frame => expect(frame.arrayBuffer).not.toHaveBeenCalled());
     });
 
     it('stores an oversized video source once and only budgets its rebuildable frame cache', async () => {
@@ -286,9 +283,9 @@ describe('AutoSaveService durability', () => {
         expect(savedProject?.videoRecovery?.sourceFile).toBe(source);
         expect(savedProject?.queueItems?.[0].file).toBeUndefined();
         expect(savedProject?.images.map(image => image.isPlaceholder)).toEqual([false, true]);
-        expect(savedProject?.images.map(
-            image => (image.fileData as ArrayBuffer).byteLength,
-        )).toEqual([1, 0]);
+        expect(savedProject?.images[0].fileData).toBe(frames[0]);
+        expect((savedProject?.images[1].fileData as ArrayBuffer).byteLength).toBe(0);
+        frames.forEach(frame => expect(frame.arrayBuffer).not.toHaveBeenCalled());
         expect(source.arrayBuffer).not.toHaveBeenCalled();
     });
 
@@ -377,7 +374,7 @@ describe('AutoSaveService durability', () => {
         expect(saveAIState).not.toHaveBeenCalled();
         expect(LocalStorageManager.getLastSavedTime()).toBe(123);
         expect(AIStateStorageManager.getLastSavedTime()).toBe(0);
-        expect(AutoSaveService['lastSavedSignature']).toBe('');
+        expect(AutoSaveService['lastSavedSignatures'].size).toBe(0);
     });
 
     it('blocks a batch switch until the current snapshot has committed', async () => {
@@ -392,11 +389,41 @@ describe('AutoSaveService durability', () => {
         mockMethod('saveAIState').mockResolvedValue();
 
         await expect(AutoSaveService.ensureCurrentStateSaved()).rejects.toThrow('保存当前批次失败');
-        expect(AutoSaveService['lastSavedSignature']).toBe('');
+        expect(AutoSaveService['lastSavedSignatures'].size).toBe(0);
 
         saveProject.mockResolvedValue(true);
         await expect(AutoSaveService.ensureCurrentStateSaved()).resolves.toBeUndefined();
-        expect(AutoSaveService['lastSavedSignature']).toBe(buildPersistenceSignature(state));
+        expect(AutoSaveService['lastSavedSignatures'].get(IndexedDBManager.getWorkspaceId()))
+            .toBe(buildPersistenceSignature(state));
+    });
+
+    it('reuses an unchanged committed snapshot and saves again for a different workspace', async () => {
+        let state = signatureState();
+        jest.spyOn(store, 'getState').mockImplementation(() => state);
+        let workspaceId = 'first';
+        jest.spyOn(IndexedDBManager, 'getWorkspaceId').mockImplementation(() => workspaceId);
+        jest.spyOn(TaskTracker, 'startTask').mockReturnValue({
+            id: 'save-task', update: jest.fn(), cancel: jest.fn(), complete: jest.fn(), fail: jest.fn(),
+        });
+        const saveProject = mockMethod('saveProjectData').mockResolvedValue(true);
+        mockMethod('saveSettings').mockResolvedValue();
+        mockMethod('saveAIState').mockResolvedValue();
+
+        await AutoSaveService.ensureCurrentStateSaved();
+        await AutoSaveService.ensureCurrentStateSaved();
+        expect(saveProject).toHaveBeenCalledTimes(1);
+
+        workspaceId = 'second';
+        await AutoSaveService.ensureCurrentStateSaved();
+        expect(saveProject).toHaveBeenCalledTimes(2);
+
+        workspaceId = 'first';
+        await AutoSaveService.ensureCurrentStateSaved();
+        expect(saveProject).toHaveBeenCalledTimes(2);
+
+        state = signatureState(9);
+        await AutoSaveService.ensureCurrentStateSaved();
+        expect(saveProject).toHaveBeenCalledTimes(3);
     });
 
     it('serializes overlapping save requests and coalesces them into one newer write', async () => {

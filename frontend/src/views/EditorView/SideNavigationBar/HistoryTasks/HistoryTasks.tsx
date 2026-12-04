@@ -36,6 +36,13 @@ const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: stri
         </span>;
     };
 
+const formatTaskProgress = (task: AnnotatedProjectHistoryEntry, zh: boolean): string => {
+    const type = zh ? (task.isVideoProject ? '视频' : '图像') : (task.isVideoProject ? 'Video' : 'Images');
+    const unit = zh ? (task.isVideoProject ? '帧已标注' : '张已标注')
+        : (task.isVideoProject ? 'frames annotated' : 'images annotated');
+    return `${type}, ${task.labelCount}/${task.imageCount} ${unit}`;
+};
+
 // eslint-disable-next-line complexity
 export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
     const zh = language === Language.CHINESE;
@@ -93,10 +100,9 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
     }, [refresh]);
 
     const saveCurrentTask = async () => {
-        const saveStartedAt = Date.now();
-        await AutoSaveService.saveCurrentState(true);
+        await AutoSaveService.ensureCurrentStateSaved();
         const savedAt = await IndexedDBManager.getWorkspaceSaveTime(IndexedDBManager.getWorkspaceId());
-        if (savedAt === null || savedAt < saveStartedAt) {
+        if (savedAt === null) {
             throw new Error(zh ? '当前任务保存失败，请重试' : 'Could not save the current task; try again');
         }
     };
@@ -211,9 +217,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                         <span className='HistoryTasks__copy'>
                             <span className='HistoryTasks__name'>{displayName}</span>
                             <span className='HistoryTasks__detail'>
-                                {task.labelCount}/{task.imageCount} {zh
-                                    ? task.isVideoProject ? '帧已标注' : '张已标注'
-                                    : task.isVideoProject ? 'frames annotated' : 'images annotated'}
+                                {formatTaskProgress(task, zh)}
                             </span>
                             <time className='HistoryTasks__time' dateTime={new Date(task.lastModified).toISOString()}>{time}</time>
                         </span>

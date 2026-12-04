@@ -19,7 +19,6 @@ const demoTaskNames = {
     detect: ['目标检测', 'Object Detection'],
     segment: ['实例分割', 'Instance Segmentation'],
     depth: ['深度估计', 'Depth Estimation'],
-    classify: ['图像分类', 'Image Classification'],
     pose: ['姿态估计', 'Pose Estimation'],
     obb: ['旋转框检测', 'Oriented Box Detection'],
     ocr: ['文字识别', 'Text Recognition'],
@@ -30,7 +29,6 @@ export const formatDemoModelName = (model: typeof demoInferenceModels[number], z
 
 const recommendedByDataset: Record<string, string> = {
     'demo-depth': 'yolo26n-depth.onnx',
-    'demo-classify': 'yolo26n-cls.onnx',
     'demo-sam-prompt': BROWSER_SAM_MODEL,
     'demo-ocr': BROWSER_OCR_MODEL,
     'demo-ultralytics-mimi': 'yolo26n.onnx',

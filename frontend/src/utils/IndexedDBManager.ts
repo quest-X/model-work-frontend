@@ -309,6 +309,7 @@ export class IndexedDBManager {
     private static activeReadLastModified: number | null = null;
     private static pinnedReadLocation: ResolvedProjectLocation | null = null;
     private static dismissedForeignSnapshots: DismissedForeignSnapshots | null = null;
+    private static historyEntryCache = new Map<string, {revision: string; entry: AnnotatedProjectHistoryEntry}>();
 
     private static generateWorkspaceId(): string {
         return globalThis.crypto?.randomUUID?.()
@@ -976,6 +977,9 @@ export class IndexedDBManager {
     }
 
     private static async historyEntryFromRecord(record: WorkspaceMetaRecord): Promise<AnnotatedProjectHistoryEntry> {
+        const revision = `${record.projectId}:${record.lastModified}`;
+        const cached = this.historyEntryCache.get(record.id);
+        if (cached?.revision === revision) return cached.entry;
         // Older snapshots predate the project name, preview, and queue title metadata.
         let projectName = record.projectName;
         let thumbnail = record.thumbnail;
@@ -997,7 +1001,7 @@ export class IndexedDBManager {
                 firstImageFileType = firstImage.fileType;
             }
         }
-        return {
+        const entry = {
             ...this.publicMeta(record),
             projectName,
             thumbnail,
@@ -1006,6 +1010,8 @@ export class IndexedDBManager {
             firstImageFileType,
             workspaceId: record.id,
         };
+        this.historyEntryCache.set(record.id, {revision, entry});
+        return entry;
     }
 
     public static async listAnnotatedProjects(): Promise<AnnotatedProjectHistoryEntry[]> {
@@ -1028,6 +1034,10 @@ export class IndexedDBManager {
         const annotated = records.filter(record =>
             record.hasRecoverableProject && record.labelCount > 0,
         ).sort((left, right) => right.lastModified - left.lastModified);
+        const visibleIds = new Set(annotated.map(record => record.id));
+        for (const id of this.historyEntryCache.keys()) {
+            if (!visibleIds.has(id)) this.historyEntryCache.delete(id);
+        }
         const entries: AnnotatedProjectHistoryEntry[] = [];
         for (const record of annotated) {
             entries.push(await this.historyEntryFromRecord(record));

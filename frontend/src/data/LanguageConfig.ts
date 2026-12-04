@@ -457,9 +457,17 @@ export interface LanguageTexts {
     // AI Inference Notifications
     aiInference: {
         inProgress: string;
-        smartAnnotationInProgress: string;
         completed: string;
         failed: string;
+        cancelled: string;
+        preparingModel: string;
+        processing: string;
+        modelProgress: string;
+        units: {image: string; frame: string};
+        taskTypes: {
+            detect: string; segment: string; pose: string; obb: string; depth: string;
+            ocr: string; classify: string; track: string; retrieve: string;
+        };
         steps: {
             preprocessing: string;
             inference: string;
@@ -969,10 +977,18 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
 
         // AI Inference Notifications
         aiInference: {
-            inProgress: 'AI推理中',
-            smartAnnotationInProgress: '智能标注中',
+            inProgress: 'AI 推理中',
             completed: '推理完成',
             failed: '推理失败',
+            cancelled: '已取消',
+            preparingModel: '正在准备模型',
+            processing: '正在处理',
+            modelProgress: '模型 {current}/{total}',
+            units: {image: '张', frame: '帧'},
+            taskTypes: {
+                detect: '目标检测', segment: '实例分割', pose: '姿态估计', obb: '旋转框检测',
+                depth: '深度估计', ocr: '文字识别', classify: '图像分类', track: '目标跟踪', retrieve: '检索',
+            },
             steps: {
                 preprocessing: '预处理',
                 inference: '推理过程',
@@ -1478,10 +1494,19 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
 
         // AI Inference Notifications
         aiInference: {
-            inProgress: 'AI Inference',
-            smartAnnotationInProgress: 'Smart Annotation',
+            inProgress: 'AI Inference in Progress',
             completed: 'Inference Completed',
             failed: 'Inference Failed',
+            cancelled: 'Cancelled',
+            preparingModel: 'Preparing model',
+            processing: 'Processing',
+            modelProgress: 'Model {current}/{total}',
+            units: {image: 'images', frame: 'frames'},
+            taskTypes: {
+                detect: 'Object Detection', segment: 'Instance Segmentation', pose: 'Pose Estimation',
+                obb: 'Oriented Box Detection', depth: 'Depth Estimation', ocr: 'Text Recognition',
+                classify: 'Image Classification', track: 'Object Tracking', retrieve: 'Retrieval',
+            },
             steps: {
                 preprocessing: 'Pre-processing',
                 inference: 'Inference',

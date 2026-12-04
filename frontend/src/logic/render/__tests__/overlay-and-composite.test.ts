@@ -127,6 +127,38 @@ it('draws grouped Pose joints with their label colors and names without joining 
     expect(text).toHaveBeenCalledWith(canvas, 'name-joint-5', 10, expect.any(Object), '#ffffff', false, 'left');
 });
 
+it('drags an existing Pose joint in the all-label view without panning or creating a point', () => {
+    const point = {
+        id: 'joint', labelId: 'nose', isVisible: true, isCreatedByAI: true,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '', point: {x: 20, y: 20},
+        poseGroupId: 'person-1', keypointIndex: 0,
+    };
+    store.dispatch(updateImageData([{...image, labelPoints: [point]}]));
+    store.dispatch(updateActiveImageIndex(0));
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);
+    const pan = jest.spyOn(ViewPortHelper.prototype, 'update').mockImplementation(() => undefined);
+    EditorModel.viewPortHelper = new ViewPortHelper();
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0})});
+
+    engine.update(at('mousedown', 20, 20));
+    engine.update(at('mousemove', 35, 40));
+    expect(pan).not.toHaveBeenCalled();
+    engine.update(at('mouseup', 35, 40));
+
+    const saved = LabelsSelector.getActiveImageData();
+    expect(saved.labelPoints).toHaveLength(1);
+    expect(saved.labelPoints[0].point).toEqual({x: 35, y: 40});
+    expect(store.getState().labels.activeLabelId).toBe('joint');
+    expect(EditorModel.viewPortActionsDisabled).toBe(false);
+    engine.update(at('mousedown', 80, 80));
+    expect(pan).toHaveBeenCalledTimes(1);
+});
+
 
 it('adds right-click negative prompts and preserves left-click and drag behavior', () => {
     jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);

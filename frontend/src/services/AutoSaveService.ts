@@ -210,7 +210,7 @@ export class AutoSaveService {
     private static visibilityListener: (() => void) | null = null;
     private static isInitialized = false;
     private static initializationPromise: Promise<void> | null = null;
-    private static lastSavedSignature = '';
+    private static lastSavedSignatures = new Map<string, string>();
     private static inFlightSave: Promise<void> | null = null;
     private static pendingSave = false;
     private static pendingForce = false;
@@ -300,8 +300,9 @@ export class AutoSaveService {
     }
 
     public static async ensureCurrentStateSaved(): Promise<void> {
-        await this.saveCurrentState(true);
-        if (this.lastSavedSignature !== buildPersistenceSignature(store.getState())) {
+        await this.saveCurrentState();
+        if (this.lastSavedSignatures.get(IndexedDBManager.getWorkspaceId()) !==
+            buildPersistenceSignature(store.getState())) {
             throw new Error('保存当前批次失败，请检查浏览器存储空间后重试');
         }
     }
@@ -329,7 +330,8 @@ export class AutoSaveService {
 
     private static async performSave(force: boolean): Promise<void> {
         const signature = buildPersistenceSignature(store.getState());
-        if (!force && signature === this.lastSavedSignature && this.lastSavedSignature !== '') return;
+        const workspaceId = IndexedDBManager.getWorkspaceId();
+        if (!force && signature === this.lastSavedSignatures.get(workspaceId)) return;
 
         const stateAtStart = store.getState();
         const texts = LanguageConfig[stateAtStart.general.language].taskManager;
@@ -351,7 +353,7 @@ export class AutoSaveService {
             // point after the IndexedDB transaction has committed.
             await this.saveSettings();
             await this.saveAIState();
-            this.lastSavedSignature = signature;
+            this.lastSavedSignatures.set(workspaceId, signature);
             this.onSaveComplete?.();
             task.complete();
         } catch (error) {
@@ -441,27 +443,16 @@ export class AutoSaveService {
         });
     }
 
-    private static async storedImageFor(
+    private static storedImageFor(
         decision: FramePersistenceDecision,
-    ): Promise<StoredImageData> {
+    ): StoredImageData {
         const {image, frameIndex} = decision;
-        let fileData = new ArrayBuffer(0);
-        let isPlaceholder = true;
-        if (decision.persistBytes) {
-            try {
-                fileData = await image.fileData.arrayBuffer();
-                isPlaceholder = fileData.byteLength === 0;
-            } catch (error) {
-                if (!decision.allowPlaceholder) throw error;
-                fileData = new ArrayBuffer(0);
-            }
-        }
         return {
             id: image.id,
             frameIndex,
-            isPlaceholder,
+            isPlaceholder: !decision.persistBytes,
             fileName: image.fileData.name,
-            fileData,
+            fileData: decision.persistBytes ? image.fileData : new ArrayBuffer(0),
             fileType: image.fileData.type,
             loadStatus: image.loadStatus,
             labelRects: image.labelRects || [],
@@ -482,9 +473,7 @@ export class AutoSaveService {
         // Preserve annotations and frame topology even when pixels are only a
         // runtime/backend cache. A zero-byte frame is a record, not an empty project.
         const decisions = this.frameDecisions(imagesData, videoRecovery);
-        const storedImages = await Promise.all(
-            decisions.map(decision => this.storedImageFor(decision)),
-        );
+        const storedImages = decisions.map(decision => this.storedImageFor(decision));
 
         const imageSegmentationResults: Record<string, AppState['ai']['segmentationResults']> = {};
         state.ai?.imageSegmentationResults?.forEach((results, imageId) => {

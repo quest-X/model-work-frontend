@@ -36,7 +36,6 @@ download "$model_url" "$staging/yolo26n.onnx"
 printf '%s  %s\n' "$model_sha256" "$staging/yolo26n.onnx" | shasum -a 256 -c
 for model in \
     yolo26n-seg.onnx:711e0ef837c677ae4006f65fe503a62a6b0529979f4828ed50b674a7482b7d2e \
-    yolo26n-cls.onnx:4592c7decf302241346fad321d7f155ff796bfc441086426848b0d7175bd20a1 \
     yolo26n-obb.onnx:02f7c539600296d7389341280beb82da810b15dc09c54cf2bc70f7f610331b38 \
     yolo26n-pose.onnx:93fc5e1d6b7690f33b4e1d60d6e9aec1cea14bdbc361bfae11778969be662078 \
     yolo26n-depth.onnx:6583ec12521a7e75eacb209db63393158c7e0e772cda9fdad8c8c0fe74af2a1e; do
@@ -72,7 +71,7 @@ SHA-256: $model_sha256
 Source checkpoint: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt
 Export code: https://github.com/ultralytics/ultralytics/tree/v8.4.38
 Assets source: https://github.com/ultralytics/assets/tree/v8.4.0
-Task models: yolo26n-seg/cls/depth/pose/obb.onnx from the same v8.4.0 release; verified by SHA-256 during staging.
+Task models: yolo26n-seg/depth/pose/obb.onnx from the same v8.4.0 release; verified by SHA-256 during staging.
 License: AGPL-3.0, see Ultralytics-AGPL-3.0.txt
 License information: https://www.ultralytics.com/license
 
@@ -132,6 +131,7 @@ SOFTWARE.
 EOF
 
 mkdir -p "$output/models/ort"
+rm -f "$output/models/yolo26n-cls.onnx"
 install -m 0644 "$staging/"*.onnx "$staging/NOTICE.txt" "$staging/ONNX-Runtime-MIT.txt" "$output/models/"
 install -m 0644 node_modules/@ultralytics/yolo/LICENSE "$output/models/Ultralytics-AGPL-3.0.txt"
 install -m 0644 node_modules/@huggingface/transformers/LICENSE "$output/models/Transformers-js-Apache-2.0.txt"

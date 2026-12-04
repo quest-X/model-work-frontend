@@ -1,9 +1,10 @@
 import {FrameExtractorService} from '../../../services/FrameExtractorService';
 import {store} from '../../../index';
 import React from 'react';
+import {createPortal} from 'react-dom';
 import './InferenceResultsView.scss';
 import {DepthInferenceResults} from './DepthInferenceResults';
-import type {BrowserDepthDetails, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
+import type {BrowserDepthDetails} from '../../../logic/actions/BrowserTaskActions';
 import {connect, shallowEqual} from 'react-redux';
 import {AppState} from '../../../store';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
@@ -332,6 +333,29 @@ export const ResultImagePreview: React.FC<{
     const zh = language === Language.CHINESE;
     const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
     const [previewFailed, setPreviewFailed] = React.useState(false);
+    const closeButton = React.useRef<HTMLButtonElement>(null);
+    const onCloseRef = React.useRef(onClose);
+    onCloseRef.current = onClose;
+
+    React.useEffect(() => {
+        const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        closeButton.current?.focus();
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                onCloseRef.current();
+            } else if (event.key === 'Tab') {
+                event.preventDefault();
+                closeButton.current?.focus();
+            }
+        };
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown, true);
+            previousFocus?.focus();
+        };
+    }, []);
 
     React.useEffect(() => {
         const controller = new AbortController();
@@ -352,29 +376,33 @@ export const ResultImagePreview: React.FC<{
         };
     }, [result, image?.id, image?.fileData]);
 
-    return (
-        <div className="BrowserTaskResultPane" role="region"
-            aria-label={zh ? '图片预览' : 'Image preview'}>
-            <div className="BrowserTaskResultHeader">
-                <strong>{zh ? '图片预览' : 'Image preview'}</strong>
-                <button type="button" aria-label={zh ? '关闭图片预览' : 'Close image preview'}
-                    onClick={onClose}>×</button>
+    return createPortal(
+        <div className="InferenceImagePreviewBackdrop" onClick={event => {
+            if (event.target === event.currentTarget) onClose();
+        }}>
+            <div className="InferenceImagePreviewDialog" role="dialog" aria-modal="true"
+                aria-label={zh ? '图片预览' : 'Image preview'}>
+                <div className="InferenceImagePreviewHeader">
+                    <strong>{zh ? '图片预览' : 'Image preview'}</strong>
+                    <button ref={closeButton} type="button"
+                        aria-label={zh ? '关闭图片预览' : 'Close image preview'} onClick={onClose}>×</button>
+                </div>
+                <div className="InferenceImagePreviewImage">
+                    {previewUrl && <img src={previewUrl} alt={result.info?.name || result.class_name}/>}
+                    {!previewUrl && <p role={previewFailed ? 'alert' : 'status'}>
+                        {previewFailed ? (zh ? '图片加载失败' : 'Image could not be loaded')
+                            : (zh ? '正在加载图片…' : 'Loading image…')}
+                    </p>}
+                </div>
             </div>
-            <div className="BrowserTaskResultImage">
-                {previewUrl && <img src={previewUrl} alt={result.info?.name || result.class_name}/>}
-                {!previewUrl && <p role={previewFailed ? 'alert' : 'status'}>
-                    {previewFailed ? (zh ? '图片加载失败' : 'Image could not be loaded')
-                        : (zh ? '正在加载图片…' : 'Loading image…')}
-                </p>}
-            </div>
-        </div>
+        </div>, document.body
     );
 };
 
 interface OwnProps {
     previewImageId?: string;
-    classification?: Pick<BrowserTaskOutcome, 'title' | 'detail'>;
     depth?: BrowserDepthDetails;
+    depthPreview?: string;
     onPreviewResult?: (selection: InferencePreviewSelection) => void;
 }
 
@@ -390,7 +418,7 @@ interface IProps extends OwnProps {
     updateActiveLabelId: (activeLabelId: string | null) => void;
 }
 
-const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult, classification, depth}) => {
+const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult, depth, depthPreview}) => {
     const currentTexts = LanguageConfig[language];
     const zh = language === Language.CHINESE;
 
@@ -667,18 +695,10 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
     }, [activeImageData, displayResults, imageId]);
 
     const renderBrowserResults = () => <>
-        {classification && <section className="ResultsList"
-            aria-label={zh ? '图像分类结果' : 'Image classification result'}>
-            <div className="SectionTitle">{zh ? '图像分类' : 'Image classification'}</div>
-            <div className="ResultItem">
-                <div className="ResultLabel">{classification.title}</div>
-                <div>{classification.detail}</div>
-            </div>
-        </section>}
-        {depth && <DepthInferenceResults details={depth} language={language}/>}
+        {depth && <DepthInferenceResults details={depth} language={language} preview={depthPreview}/>}
     </>;
 
-    const renderEmptyResults = () => classification || depth ? null : (
+    const renderEmptyResults = () => depth ? null : (
         <div className="EmptyResults">
             <img src="/ico/brain.png" alt="AI" className="EmptyIcon"/>
             <div className="EmptyText">{currentTexts.aiInference.results.noResults}</div>

@@ -15,7 +15,6 @@ export const demoHistoryExamples = samples.slice(1).filter(sample => sample.id !
 const localizedNames: Record<string, [string, string]> = {
     'demo-semantics': ['街景 · 语义分割', 'Street scene · Semantic segmentation'],
     'demo-depth': ['街景 · 深度估计', 'Street scene · Depth estimation'],
-    'demo-classify': ['动物照片 · 图像分类', 'Animal photo · Image classification'],
     'demo-sam-prompt': ['宠物照片 · 点提示分割', 'Pet photo · Point prompt'],
     'demo-ocr': ['设备检查卡 · 文字识别', 'Inspection card · Text recognition'],
     'demo-image-collection': ['示例 · 图片集', 'Demo · Image collection'],

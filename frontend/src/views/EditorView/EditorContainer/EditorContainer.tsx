@@ -27,7 +27,7 @@ import {PopupWindowType} from '../../../data/enums/PopupWindowType';
 import {sortBy} from 'lodash';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsButton';
-import InferenceResultsView, {InferencePreviewSelection} from '../InferenceResultsView/InferenceResultsView';
+import InferenceResultsView, {InferencePreviewSelection, ResultImagePreview} from '../InferenceResultsView/InferenceResultsView';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
 import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
@@ -122,7 +122,7 @@ const EditorContainer: React.FC<IProps> = (
             queueItemId, imageId, frameIndex,
             outcomes: [...(visibleBrowserTaskOutcome(previous, queueItemId, frameIndex, imageId, false) || []), outcome],
         }));
-        if (outcome.depth || outcome.classification) {
+        if (outcome.depth) {
             setRightTabStatus(true);
             setShowBatchStatistics(false);
             setShowInferenceResults(true);
@@ -135,7 +135,6 @@ const EditorContainer: React.FC<IProps> = (
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
     const imageOutcomes = browserTaskOutcomes?.filter(outcome => outcome.preview || outcome.maskOverlay);
     const browserTaskOutcome = imageOutcomes?.[selectedBrowserResult];
-    const classification = browserTaskOutcomes?.find(outcome => outcome.classification);
 
     useEffect(() => {
         if (browserTaskPreview && !browserTaskOutcomes) {
@@ -444,7 +443,8 @@ const EditorContainer: React.FC<IProps> = (
     const rightSideBarRender = () => {
         if (showBatchStatistics) return <BatchStatisticsView/>;
         if (showInferenceResults) return <InferenceResultsView previewImageId={previewImageId}
-            onPreviewResult={setInferencePreview} classification={classification} depth={browserTaskOutcome?.depth}/>;
+            onPreviewResult={setInferencePreview}
+            depth={browserTaskOutcome?.depth} depthPreview={browserTaskOutcome?.preview}/>;
         return <LabelsToolkit/>;
     };
 
@@ -516,10 +516,11 @@ const EditorContainer: React.FC<IProps> = (
                         });
                         setSelectedBrowserResult(0);
                     }}
-                    inferencePreview={inferencePreview}
-                    onCloseInferencePreview={() => setInferencePreview(null)}
                 />
             </div>
+            {inferencePreview && <ResultImagePreview
+                result={inferencePreview.result} image={inferencePreview.image}
+                language={language} onClose={() => setInferencePreview(null)}/>}
             <SideNavigationBar
                 direction={Direction.RIGHT}
                 isOpen={rightTabStatus}

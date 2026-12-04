@@ -6,8 +6,6 @@ import {SegmentationAPIDetector} from '../../ai/SegmentationAPIDetector';
 import {submitNewNotification, deleteNotificationById, updateNotificationById} from '../../store/notifications/actionCreators';
 import {NotificationUtil} from '../../utils/NotificationUtil';
 import {INotification} from '../../store/notifications/types';
-import {NotificationsDataMap} from '../../data/info/NotificationsData';
-import {Notification} from '../../data/enums/Notification';
 import {ImageData, LabelRect} from '../../store/labels/types';
 import {EditorModel} from '../../staticModels/EditorModel';
 import {FrameExtractorService} from '../../services/FrameExtractorService';
@@ -17,6 +15,7 @@ import {LabelStatus} from '../../data/enums/LabelStatus';
 import {isDemoMode} from '../../demo/DemoMode';
 import {BROWSER_SAM_MODEL} from '../../demo/BrowserSam';
 import {LanguageConfig} from '../../data/LanguageConfig';
+import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
 // NOTE: AISegmentationActions is imported dynamically inside runAllPrompts to avoid
 // a circular import cycle: AISegmentationActions → EditorActions → RectRenderEngine
 // → SmartAnnotationActions → AISegmentationActions. The cycle would crash module init
@@ -136,7 +135,7 @@ export class SmartAnnotationActions {
      * and negative points. Bbox is sent as a separate prompt if present.
      */
     // eslint-disable-next-line complexity
-    public static async runAllPrompts(): Promise<void> {
+    public static async runAllPrompts(modelIndex?: number, modelCount?: number): Promise<void> {
         const imageData = LabelsSelector.getActiveImageData();
         if (!imageData) {
             this.notifyError('No active image');
@@ -150,7 +149,7 @@ export class SmartAnnotationActions {
 
         // Progress notification
         const lang = store.getState().general.language;
-        const progressNotification = this.createProgressNotification(points.length, !!bbox);
+        const progressNotification = this.createProgressNotification(points.length, !!bbox, modelIndex, modelCount);
 
         // 开始推理 → 开启闪烁动画；从这里开始的所有退出路径都由 finally 清理。
         const promptWindow = window as Window & {__openSightPromptInferring?: boolean};
@@ -166,10 +165,8 @@ export class SmartAnnotationActions {
             }
 
             // Step 2: SAM inference
-            const { ActiveModel, formatModelDisplay } = await import('../../ai/ActiveModel');
-            const model = isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation();
             const inferring = LanguageConfig[lang].aiInference.steps.inferring;
-            this.updateProgress(progressNotification, 2, model ? `${formatModelDisplay(model)} ${inferring}` : inferring);
+            this.updateProgress(progressNotification, 2, inferring);
             const results = await SegmentationAPIDetector.predictFromBlob(
                 blob,
                 imageData.fileData?.name || 'image.jpg',
@@ -193,6 +190,9 @@ export class SmartAnnotationActions {
             // Re-read again after clearing prompts
             const finalImageData = LabelsSelector.getActiveImageData();
             AISegmentationActions.applySingleResult(finalImageData || imageData, results, 'smart');
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                'completed', lang === 'zh' ? `生成 ${results.length} 个分割区域` : `Generated ${results.length} regions`
+            )));
         } catch (err) {
             console.error('[SmartAnnotation] inference failed:', err);
             this.notifyError((err as Error).message || 'Smart annotation failed');
@@ -228,16 +228,19 @@ export class SmartAnnotationActions {
         }};
     }
 
-    private static createProgressNotification(pointCount: number, hasBbox: boolean) {
-        const base = NotificationUtil.createInferenceProgressNotification();
+    private static createProgressNotification(pointCount: number, hasBbox: boolean,
+        modelIndex?: number, modelCount?: number) {
+        const model = isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation();
+        const base = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: model ? formatModelDisplay(model).replace(/^Meta\//, '') : undefined,
+            inferenceTask: 'segment', modelIndex, modelCount,
+        });
         const lang = store.getState().general.language;
         const promptDesc = lang === 'zh'
             ? `${pointCount} 个点${hasBbox ? ' + 框' : ''}`
             : `${pointCount} point(s)${hasBbox ? ' + bbox' : ''}`;
         return {
             ...base,
-            header: LanguageConfig[lang].aiInference.smartAnnotationInProgress,
-            i18nHeader: 'aiInference.smartAnnotationInProgress',
             stepDescription: lang === 'zh' ? `准备 ${promptDesc}` : `Preparing ${promptDesc}`,
             totalSteps: 3,
             currentStep: 1,
@@ -293,10 +296,6 @@ export class SmartAnnotationActions {
 
     private static notifyError(msg: string): void {
         console.error('[SmartAnnotation] error:', msg);
-        const base = NotificationsDataMap[Notification.MODEL_INFERENCE_ERROR];
-        store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
-            ...base,
-            description: msg || base.description,
-        })));
+        store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification('failed', msg)));
     }
 }

@@ -135,7 +135,7 @@ const QueueList: React.FC<IProps> = ({
     const visibleItems = useMemo(() => {
         const ids = new Set<string>();
         return items.filter(item => {
-            if (isDemoMode && item.id === 'demo-semantics') return false;
+            if (isDemoMode && (item.id === 'demo-semantics' || item.id === 'demo-classify')) return false;
             if (ids.has(item.id)) return false;
             ids.add(item.id);
             return true;

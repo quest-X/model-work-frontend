@@ -19,6 +19,14 @@ import {EditorModel} from "../../staticModels/EditorModel";
 import {TaskTracker} from "../../services/TaskTracker";
 import {TaskType} from "../../store/tasks/types";
 import {captureBrowserVideoFrames} from "./BrowserVideoFrameCapture";
+import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
+import {isDemoMode} from '../../demo/DemoMode';
+import {getBrowserDetector} from '../../demo/BrowserObjectDetector';
+
+const detectionProgressModel = (): string | undefined => {
+    const model = isDemoMode ? getBrowserDetector() : ActiveModel.getDetection();
+    return model ? formatModelDisplay(model) : undefined;
+};
 
 /**
  * 按视频分辨率压缩前端 in-flight 并发数。后端 YOLO 推理已是高效批处理,
@@ -112,7 +120,7 @@ export class AIDetectionActions {
      * 执行全图目标检测
      * @param imageData 当前图片数据
      */
-    public static detectObjects(imageData: ImageData): void {
+    public static detectObjects(imageData: ImageData, modelIndex?: number, modelCount?: number): void {
         // 检测功能独立运行，不受分割功能开关状态影响
 
         // 检查检测API是否可用
@@ -124,33 +132,32 @@ export class AIDetectionActions {
         }
 
         // 创建检测进度通知
-        const progressNotification = NotificationUtil.createInferenceProgressNotification();
+        const progressNotification = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: detectionProgressModel(), inferenceTask: 'detect', modelIndex, modelCount,
+        });
         store.dispatch(submitNewNotification(progressNotification));
 
         // 获取国际化文本
         const language = store.getState().general.language;
         const texts = LanguageConfig[language];
 
-        // 更新进度：步骤1 - 预处理 (立即执行，无延迟)
-        queueMicrotask(() => {
-            const step1Notification = NotificationUtil.updateInferenceProgress(
-                progressNotification,
-                1,
-                texts.aiInference.steps.preprocessing
-            );
-            store.dispatch(updateNotificationById(progressNotification.id, step1Notification));
-        });
+        // 更新进度：步骤1 - 预处理。必须先于步骤2入队，避免微任务让阶段倒退。
+        const step1Notification = NotificationUtil.updateInferenceProgress(
+            progressNotification,
+            1,
+            texts.aiInference.steps.preprocessing
+        );
+        store.dispatch(updateNotificationById(progressNotification.id, step1Notification));
 
         // 更新进度：步骤2 - 检测过程
         const step2Notification = NotificationUtil.updateInferenceProgress(
-            progressNotification,
+            step1Notification,
             2,
             texts.notifications.detectionInProgress
         );
-        store.dispatch(updateNotificationById(progressNotification.id, step2Notification));
-
         // 使用微任务调用检测API，避免阻塞UI
         queueMicrotask(() => {
+            store.dispatch(updateNotificationById(progressNotification.id, step2Notification));
             // 调用检测API
             DetectionAPIDetector.predict(
                 imageData,
@@ -191,13 +198,11 @@ export class AIDetectionActions {
                             // 显示成功通知（重新读语言 — 推理期间用户可能切换了）
                             const langNow = store.getState().general.language;
                             const textsNow = LanguageConfig[langNow];
-                            const successNotification = NotificationUtil.createSuccessNotification({
-                                header: textsNow.notifications.detectionCompleted,
-                                description: textsNow.notifications.detectionCompletedMessage
+                            const successNotification = NotificationUtil.createInferenceResultNotification(
+                                'completed', textsNow.notifications.detectionCompletedMessage
                                     .replace('{count}', String(results.length))
                                     .replace('{time}', totalTime)
-                            });
-                            successNotification.i18nHeader = 'notifications.detectionCompleted';
+                            );
                             successNotification.i18nDescription = 'notifications.detectionCompletedMessage';
                             successNotification.i18nParams = { count: String(results.length), time: totalTime };
                             store.dispatch(submitNewNotification(successNotification));
@@ -228,11 +233,9 @@ export class AIDetectionActions {
                     // 显示错误通知（重新读语言）
                     const langNow = store.getState().general.language;
                     const textsNow = LanguageConfig[langNow];
-                    const errorNotification = NotificationUtil.createErrorNotification({
-                        header: textsNow.notifications.detectionFailed,
-                        description: error.message || textsNow.notifications.detectionFailedMessage
-                    });
-                    errorNotification.i18nHeader = 'notifications.detectionFailed';
+                    const errorNotification = NotificationUtil.createInferenceResultNotification(
+                        'failed', error.message || textsNow.notifications.detectionFailedMessage
+                    );
                     store.dispatch(submitNewNotification(errorNotification));
 
                     // 重置检测状态
@@ -266,7 +269,8 @@ export class AIDetectionActions {
     private static async streamDetectViaSession(args: {
         sessionId: string;
         frameQueue: { frameIdx: number; imageData: ImageData }[];
-        notify: (step: number, stepDesc: string, detail: string, force?: boolean) => void;
+        notify: (step: number, stepDesc: string, detail: string, force?: boolean,
+            processedUnits?: number, totalUnits?: number) => void;
         t: () => typeof LanguageConfig[keyof typeof LanguageConfig];
         counters: { success: number; fail: number; objects: number };
     }): Promise<boolean> {
@@ -322,8 +326,8 @@ export class AIDetectionActions {
                                 boxes: counters.objects,
                             }}));
                             const pct = Math.round((done / totalFrames) * 100);
-                            notify(2, `${t().aiInference.steps.inferring} (${done}/${totalFrames})`,
-                                `${pct}% — ${t().video.frame} ${f.frame_idx}`);
+                            notify(2, t().aiInference.steps.inferring,
+                                `${pct}% — ${t().video.frame} ${f.frame_idx}`, false, done, totalFrames);
                         },
                         onDone: () => resolve(true),
                         onError: (err) => {
@@ -407,7 +411,8 @@ export class AIDetectionActions {
     }
 
     // eslint-disable-next-line complexity
-    public static async detectBatch(imagesToDetect: ImageData[], isBatch: boolean = true): Promise<void> {
+    public static async detectBatch(imagesToDetect: ImageData[], isBatch: boolean = true,
+        modelIndex?: number, modelCount?: number): Promise<void> {
         if (!await this.validateBatchRequest(imagesToDetect)) return;
         const replaceAI = DetectionAPIDetector.hasAnnotationTargets();
 
@@ -420,7 +425,10 @@ export class AIDetectionActions {
 
         console.log('[BatchDetect] Starting', { total });
 
-        const progressNotification = NotificationUtil.createInferenceProgressNotification();
+        const progressNotification = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: detectionProgressModel(), inferenceTask: 'detect', modelIndex, modelCount,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
+        });
         store.dispatch(submitNewNotification(progressNotification));
 
         // P1 Task Manager 行：可取消，onCancel 走现有 isCancelled() 路径。
@@ -449,7 +457,8 @@ export class AIDetectionActions {
         // 通知辅助（节流 150ms）— 更新 stepDescription + currentStep
         // 同步喂 Task Manager：解析 detail 里的 "{pct}% — ..." 提取 pct，没有就传 undefined。
         let lastNotifyTime = 0;
-        const notify = (step: number, stepDesc: string, detail: string, force = false) => {
+        const notify = (step: number, stepDesc: string, detail: string, force = false,
+            processedUnits?: number, totalUnits?: number) => {
             const now = Date.now();
             if (!force && now - lastNotifyTime < 150) return;
             lastNotifyTime = now;
@@ -457,7 +466,9 @@ export class AIDetectionActions {
                 ...progressNotification,
                 currentStep: step,
                 stepDescription: stepDesc,
-                description: detail
+                description: detail,
+                processedUnits,
+                totalUnits,
             }));
             const m = /^(\d+)%/.exec(detail);
             const pct = m ? parseInt(m[1], 10) : undefined;
@@ -508,8 +519,9 @@ export class AIDetectionActions {
                 }
                 processed += chunk.length;
                 const pct = Math.round((processed / imageQueue.length) * 100);
-                notify(2, `${t().aiInference.steps.inferring} (${processed}/${imageQueue.length})`,
-                    `${pct}% — ${chunk[chunk.length - 1]?.fileData?.name || `Image ${processed}`}`);
+                notify(2, t().aiInference.steps.inferring,
+                    `${pct}% — ${chunk[chunk.length - 1]?.fileData?.name || `Image ${processed}`}`,
+                    false, processed, imageQueue.length);
                 if (chunkStart + BATCH_SIZE < imageQueue.length) await this.yieldToUI();
             }
         };
@@ -664,7 +676,9 @@ export class AIDetectionActions {
                 console.log(`[Inference] concurrency=${concurrency} (videoSize=${videoSize?.width}x${videoSize?.height})`);
                 await this.withConcurrency(tasks, concurrency, (done, ttl) => {
                     const pct = Math.round(((offset + done) / overallTotal) * 100);
-                    notify(2, `${t().aiInference.steps.inferring} (${offset + done}/${overallTotal})`, `${pct}% — ${t().video.frame} ${batch[Math.min(done - 1, ttl - 1)].frameIdx}`);
+                    notify(2, t().aiInference.steps.inferring,
+                        `${pct}% — ${t().video.frame} ${batch[Math.min(done - 1, ttl - 1)].frameIdx}`,
+                        false, offset + done, overallTotal);
                 });
 
                 const inferElapsed = ((Date.now() - inferStartTime) / 1000).toFixed(1);
@@ -704,15 +718,15 @@ export class AIDetectionActions {
             console.log(`[BatchDetect] ${wasCancelled ? 'Cancelled' : 'Complete'}`, { totalTime: totalTime + 's', successCount, failCount, totalObjects });
 
             const doneTexts = t();
-            const completionNotification = allFailed
-                ? NotificationUtil.createErrorNotification(doneTexts.notifications.modelInferenceError)
-                : NotificationUtil.createSuccessNotification({
-                    header: wasCancelled ? '推理已停止' : doneTexts.notifications.batchDetectionCompleted,
-                    description: doneTexts.notifications.batchDetectionCompletedMessage
-                        .replace('{total}', String(successCount))
-                        .replace('{count}', String(totalObjects))
-                        .replace('{time}', totalTime)
-                });
+            const completionNotification = wasCancelled
+                ? NotificationUtil.createInferenceResultNotification('cancelled', doneTexts.taskManager.types.batchDetect)
+                : allFailed
+                ? NotificationUtil.createInferenceResultNotification('failed', doneTexts.notifications.modelInferenceError.description)
+                : NotificationUtil.createInferenceResultNotification('completed',
+                    store.getState().general.language === 'zh'
+                        ? `已处理 ${successCount} ${isVideo ? '帧' : '张'}，生成 ${totalObjects} 个检测框，耗时 ${totalTime} 秒`
+                        : `Processed ${successCount} ${isVideo ? 'frames' : 'images'}, generated ${totalObjects} boxes in ${totalTime}s`
+                );
             store.dispatch(submitNewNotification(completionNotification));
 
             if (!store.getState().general.enablePerClassColoration) {

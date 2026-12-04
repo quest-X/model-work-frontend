@@ -7,6 +7,7 @@ import {getBrowserDetector} from '../../../../demo/BrowserObjectDetector';
 import {CallModelPopup} from '../../../PopupView/CallModelPopup/CallModelPopup';
 import {recognizeCurrentImage} from '../../../../logic/actions/BrowserOcrActions';
 import {runBrowserTask} from '../../../../logic/actions/BrowserTaskActions';
+import {reportBrowserModelStage} from '../../../../demo/BrowserModelStage';
 import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/actionCreators';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
@@ -73,7 +74,7 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     expect(screen.getByText('Baidu')).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})).toHaveLength(2);
     expect(screen.getByRole('checkbox', {name: 'yolo26n-depth(深度估计)'})).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', {name: 'yolo26n-cls(图像分类)'})).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', {name: 'yolo26n-cls(图像分类)'})).not.toBeInTheDocument();
     expect(screen.queryByText(/yolo26n-sem/)).not.toBeInTheDocument();
     expect(screen.queryByText(/外部模型/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-pose(姿态估计)'}));
@@ -113,7 +114,8 @@ it('selects the same browser models from the inference system popup', async () =
         'Ultralytics', 'Meta', 'Baidu',
     ]);
     expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile(文字识别)'})).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(8);
+    expect(screen.getAllByRole('radio')).toHaveLength(7);
+    expect(screen.queryByRole('radio', {name: 'yolo26n-cls(图像分类)'})).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('radio', {name: 'SAM ViT-B(实例分割)'}));
     fireEvent.click(screen.getByText('进入'));
@@ -142,6 +144,9 @@ it('runs the selected OCR model on the current media through the inference butto
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: '推理 x1'})); });
     expect(recognizeCurrentImage).toHaveBeenCalledWith(expect.objectContaining({fileData: expect.any(File)}), expect.any(AbortSignal));
+    expect(store.getState().notifications.queue[0]).toMatchObject({
+        i18nHeader: 'aiInference.completed', description: '识别到 1 个文字区域',
+    });
     expect(store.getState().general.activePopupType).toBeNull();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/switch-model'))).toBe(true);
 });
@@ -165,6 +170,33 @@ it('sends browser inference results to the canvas instead of opening a dialog', 
     expect(runBrowserTask).toHaveBeenCalledWith(image, 'yolo26n-pose.onnx');
     expect(onOutcome.mock.calls).toEqual([[image.id, null], [image.id, outcome]]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('keeps the model selector text unchanged while inference is running', async () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'sample.png'));
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    let complete!: (outcome: {title: string; detail: string}) => void;
+    jest.mocked(runBrowserTask).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    const model = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(model).toHaveAttribute('title', 'yolo26n(目标检测)'));
+    fireEvent.click(model);
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})[0]);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-depth(深度估计)'}));
+    fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));
+    await waitFor(() => expect(runBrowserTask).toHaveBeenCalledWith(image, 'yolo26n-depth.onnx'));
+
+    act(() => reportBrowserModelStage('infer'));
+    expect(store.getState().notifications.queue[0]).toMatchObject({
+        i18nHeader: 'aiInference.inProgress', inferenceModel: 'yolo26n-depth',
+        inferenceTask: 'depth', currentStep: 2,
+    });
+    expect(model).toHaveAttribute('title', 'yolo26n-depth(深度估计)');
+    expect(model).toHaveTextContent('yolo26n-depth(深度估计)');
+    expect(screen.getByRole('button', {name: '推理中'})).toBeInTheDocument();
+
+    await act(async () => complete({title: 'ok', detail: 'ok'}));
 });
 
 it('runs selected task models and OCR in order', async () => {
@@ -210,9 +242,11 @@ it('opens the matching label view when switching between point, rectangle, polyg
         fireEvent.click(screen.getByAltText('tool-polygon'));
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
         expect(screen.queryByAltText('tool-all')).not.toBeInTheDocument();
-        const drawingTools = screen.getByAltText('toggle-ai-labels').closest('.DrawingToolsWrapper');
-        expect(drawingTools?.querySelectorAll('img')[0]).toHaveAttribute('alt', 'toggle-ai-labels');
-        expect(drawingTools?.querySelectorAll('img')[1]).toHaveAttribute('alt', 'smart-annotation');
+        const drawingTools = screen.getByAltText('cross-hair').closest('.DrawingToolsWrapper');
+        expect(Array.from(drawingTools?.querySelectorAll('img') ?? []).map(image => image.alt)).toEqual([
+            'cross-hair', 'smart-annotation', 'tool-rect', 'tool-polygon',
+        ]);
+        expect(screen.getByAltText('toggle-ai-labels').closest('.ButtonWrapper')).not.toBe(drawingTools);
     } finally {
         jest.useRealTimers();
     }

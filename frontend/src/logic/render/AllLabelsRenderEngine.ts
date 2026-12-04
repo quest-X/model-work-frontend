@@ -19,6 +19,8 @@ import {LabelStatus} from '../../data/enums/LabelStatus';
 import {DrawUtil} from '../../utils/DrawUtil';
 import {ImageData, LabelPoint} from '../../store/labels/types';
 import {PosePointRenderUtil} from './PosePointRenderUtil';
+import {updateActiveLabelId, updateImageDataById} from '../../store/labels/actionCreators';
+import {RectUtil} from '../../utils/RectUtil';
 
 /**
  * 全部标签渲染引擎
@@ -38,6 +40,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
 
     /** 鼠标是否处于按下状态（局部擦除拖拽用） */
     private eraserMouseDown: boolean = false;
+    private draggingPosePointId: string | null = null;
     /** 笔刷半径（canvas 像素） */
     private readonly BRUSH_RADIUS = 20;
 
@@ -59,26 +62,84 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     public update(data: EditorData): void {
         // 智能标注模式：事件路由到 rectEngine（保留 SAM prompt 劫持）
         if (GeneralSelector.getSmartAnnotationActiveStatus()) {
+            this.cancelPoseDrag();
             this.rectEngine.update(data);
             return;
         }
 
         // 目标跟踪模式：同样路由到 rectEngine，让它的 mouseUpHandler 劫持 bbox 打开 popup
         if (GeneralSelector.getTrackingMode()) {
+            this.cancelPoseDrag();
             this.rectEngine.update(data);
             return;
         }
 
         // 橡皮擦模式
         if (GeneralSelector.getEraserMode()) {
+            this.cancelPoseDrag();
             this.updateEraser(data);
             return;
         }
 
-        // 普通 ALL 视图：鼠标事件交给 ViewPortHelper 做拖拽平移（hand 工具）
+        // 姿态点优先于画布平移；空白处仍可拖动画布。
+        const event = data.event as MouseEvent | undefined;
+        if (event?.type === 'mousedown' && event.button === 0) {
+            const point = this.getPosePointUnderMouse(data);
+            if (point) {
+                this.draggingPosePointId = point.id;
+                store.dispatch(updateActiveLabelId(point.id));
+                EditorActions.setViewPortActionsDisabledStatus(true);
+                return;
+            }
+        }
+        if (this.draggingPosePointId) {
+            if (event?.type === 'mouseup') {
+                const image = LabelsSelector.getActiveImageData();
+                const pointId = this.draggingPosePointId;
+                this.draggingPosePointId = null;
+                EditorActions.setViewPortActionsDisabledStatus(false);
+                if (image && data.viewPortContentImageRect) {
+                    const snapped = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
+                    const position = RenderEngineUtil.transferPointFromViewPortContentToImage(snapped, data);
+                    store.dispatch(updateImageDataById(image.id, {
+                        ...image,
+                        labelPoints: image.labelPoints.map(point =>
+                            point.id === pointId ? {...point, point: position} : point),
+                    }));
+                }
+            }
+            return;
+        }
+
         if (EditorModel.viewPortHelper) {
             EditorModel.viewPortHelper.update(data);
         }
+    }
+
+    private cancelPoseDrag(): void {
+        if (!this.draggingPosePointId) return;
+        this.draggingPosePointId = null;
+        EditorActions.setViewPortActionsDisabledStatus(false);
+    }
+
+    private getPosePointUnderMouse(data: EditorData): LabelPoint | null {
+        if (!RenderEngineUtil.isMouseOverImage(data) || GeneralSelector.getImageDragModeStatus()) return null;
+        const image = LabelsSelector.getActiveImageData();
+        if (!image || store.getState().ai.imageAIStates.get(image.id)?.aiLabelsVisible === false) return null;
+        const mouse = data.mousePositionOnViewPortContent;
+        let closest: LabelPoint | null = null;
+        let closestDistance = 9;
+        image.labelPoints.forEach(point => {
+            if (!point.poseGroupId || point.keypointIndex === undefined || !point.isVisible ||
+                point.status !== LabelStatus.ACCEPTED) return;
+            const position = RenderEngineUtil.transferPointFromImageToViewPortContent(point.point, data);
+            const distance = Math.hypot(position.x - mouse.x, position.y - mouse.y);
+            if (distance <= closestDistance) {
+                closest = point;
+                closestDistance = distance;
+            }
+        });
+        return closest;
     }
 
     private updateEraser(data: EditorData): void {
@@ -191,7 +252,11 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             if (!point.poseGroupId || point.keypointIndex === undefined || !point.isVisible ||
                 point.status !== LabelStatus.ACCEPTED) return;
             if (!groups.has(point.poseGroupId)) groups.set(point.poseGroupId, new Map());
-            groups.get(point.poseGroupId)?.set(point.keypointIndex, point);
+            const preview = point.id === this.draggingPosePointId && data.viewPortContentImageRect
+                ? {...point, point: RenderEngineUtil.transferPointFromViewPortContentToImage(
+                    RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect), data)}
+                : point;
+            groups.get(point.poseGroupId)?.set(point.keypointIndex, preview);
         });
         groups.forEach(points => {
             COCO_SKELETON_EDGES.forEach(([from, to]) => {
@@ -219,18 +284,21 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             return;
         }
 
-        // 非智能标注 ALL 视图下光标设为 hand（GRAB）—— 表示可以拖拽平移画布
-        if (!isSmart && !isEraser
-            && !!this.canvas
-            && !!data.mousePositionOnViewPortContent
-            && RenderEngineUtil.isMouseOverCanvas(data)) {
-            const current = GeneralSelector.getCustomCursorStyle();
-            // 只在当前不是 GRAB/GRABBING 时 dispatch，防止循环
-            if (current !== CustomCursorStyle.GRAB && current !== CustomCursorStyle.GRABBING) {
-                store.dispatch(updateCustomCursorStyle(CustomCursorStyle.GRAB));
-            }
-            this.canvas.style.cursor = 'none';
+        // 悬停在姿态点上提示拖动；空白处提示画布平移。
+        if (!isSmart && !isEraser && this.canvas &&
+            data.mousePositionOnViewPortContent && RenderEngineUtil.isMouseOverCanvas(data)) {
+            this.updatePoseOrPanCursor(data);
         }
+    }
+
+    private updatePoseOrPanCursor(data: EditorData): void {
+        const current = GeneralSelector.getCustomCursorStyle();
+        const target = this.draggingPosePointId || this.getPosePointUnderMouse(data)
+            ? CustomCursorStyle.MOVE : CustomCursorStyle.GRAB;
+        if (current !== target && !(target === CustomCursorStyle.GRAB && current === CustomCursorStyle.GRABBING)) {
+            store.dispatch(updateCustomCursorStyle(target));
+        }
+        this.canvas.style.cursor = 'none';
     }
 
     public isInProgress(): boolean {

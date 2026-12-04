@@ -30,6 +30,8 @@ import {AIActions} from '../../../logic/actions/AIActions';
 import {VideoSelector} from '../../../store/selectors/VideoSelector';
 import {ImageActions} from '../../../logic/actions/ImageActions';
 import {RectLabelSelectOverlay} from './RectLabelSelectOverlay';
+import {PosePointLabelSelectOverlay} from './PosePointLabelSelectOverlay';
+import {GeneralSelector} from '../../../store/selectors/GeneralSelector';
 import {updatePreventCustomCursorStatus} from '../../../store/general/actionCreators';
 import {AIState} from '../../../store/ai/types';
 
@@ -442,6 +444,38 @@ export class Editor extends React.Component<IProps, IState> {
         this.props.updateActiveLabelId?.(rectId);
     };
 
+    private onPosePointLabelChange = (pointId: string, labelId: string) => {
+        const imageData = this.props.imageData;
+        if (!this.props.labelNames?.some(label => label.id === labelId)) return;
+        this.props.updateImageDataById(imageData.id, {
+            ...imageData,
+            labelPoints: imageData.labelPoints.map(point => point.id === pointId
+                ? {...point, labelId, suggestedLabel: null}
+                : point),
+        });
+        this.props.updateActiveLabelId?.(pointId);
+    };
+
+    private getPosePointLabelSelectOverlay = () => {
+        const viewType = this.props.activeLabelViewType ?? this.props.activeLabelType;
+        const visible = (viewType === LabelType.ALL || viewType === LabelType.POINT) &&
+            (this.props.imageAIStates?.get(this.props.imageData.id)?.aiLabelsVisible ?? true) &&
+            !GeneralSelector.getSmartAnnotationActiveStatus() &&
+            !GeneralSelector.getEraserMode() &&
+            !GeneralSelector.getTrackingMode() &&
+            !this.props.imageDragMode;
+        return <PosePointLabelSelectOverlay
+            canvas={EditorModel.canvas}
+            editorData={EditorActions.getEditorData()}
+            labelPoints={this.props.imageData.labelPoints || []}
+            labelNames={this.props.labelNames || []}
+            visible={visible}
+            onChange={this.onPosePointLabelChange}
+            onActivate={pointId => this.props.updateActiveLabelId?.(pointId)}
+            onInteractionChange={active => this.props.updatePreventCustomCursorStatus?.(active)}
+        />;
+    };
+
     private getRectLabelSelectOverlay = () => {
         const activeLabelViewType = this.props.activeLabelViewType ?? this.props.activeLabelType;
         const aiState = this.props.imageAIStates?.get(this.props.imageData.id);
@@ -499,6 +533,7 @@ export class Editor extends React.Component<IProps, IState> {
                                     }}
                                 />
                                 {this.getRectLabelSelectOverlay()}
+                                {this.getPosePointLabelSelectOverlay()}
                                 {this.getOptionsPanels()}
                             </div>
                         </Scrollbars>

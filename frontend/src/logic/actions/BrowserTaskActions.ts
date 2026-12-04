@@ -28,7 +28,7 @@ export type BrowserDepthDetails = {
 };
 
 export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; maskOverlay?: string;
-    depth?: BrowserDepthDetails; classification?: true};
+    depth?: BrowserDepthDetails};
 
 export function obbCorners(box: Results['obb'][number], scaleX = 1, scaleY = 1): [number, number][] {
     const cosine = Math.cos(box.angle), sine = Math.sin(box.angle);
@@ -215,12 +215,6 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         const imagePreview = await preview(prepared.blob, results);
         assertCurrentImage();
         return {title: '语义分割', detail: '语义掩码预览，暂不写入独立标签', preview: imagePreview};
-    }
-    if (results.task === 'classify') {
-        if (!results.probs) throw new Error('分类模型未返回概率');
-        const confidence = (results.probs.top1conf * 100).toFixed(1);
-        return {title: results.probs.name, classification: true,
-            detail: state.general.language === 'zh' ? `置信度 ${confidence}%` : `Confidence ${confidence}%`};
     }
     if (results.task === 'depth') return depthOutcome(prepared, results, modelName, assertCurrentImage);
     throw new Error(`Unsupported browser task: ${results.task}`);

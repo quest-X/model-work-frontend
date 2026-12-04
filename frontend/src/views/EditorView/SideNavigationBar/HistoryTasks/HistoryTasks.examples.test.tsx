@@ -16,7 +16,7 @@ it('shows saved tasks rather than sample shortcuts in community history', async 
     } as never]);
     render(<HistoryTasks language={Language.CHINESE} embedded/>);
     expect(await screen.findByText('saved task')).toBeInTheDocument();
-    expect(screen.getByText('1/2 张已标注')).toBeInTheDocument();
+    expect(screen.getByText('图像, 1/2 张已标注')).toBeInTheDocument();
     expect(screen.getByText(/2026.*13:59/)).toBeInTheDocument();
     expect(screen.queryByText('coco8')).not.toBeInTheDocument();
 });

@@ -26,6 +26,7 @@ it('shows uploads and built-in examples together and keeps their display names a
         sample,
         {id: 'demo-image-cat', name: 'renamed cat', type: QueueItemType.IMAGE, status: QueueItemStatus.PENDING, uploadedAt: 1},
         {id: 'demo-semantics', name: '旧语义分割示例', type: QueueItemType.FOLDER, status: QueueItemStatus.COMPLETED, uploadedAt: 1},
+        {id: 'demo-classify', name: '旧图像分类示例', type: QueueItemType.FOLDER, status: QueueItemStatus.COMPLETED, uploadedAt: 1},
     ]));
     render(<Provider store={store}><QueueList/></Provider>);
     await waitFor(() => expect(seedDemoExamples).toHaveBeenCalledWith({forCurrentQueue: true}));
@@ -33,6 +34,7 @@ it('shows uploads and built-in examples together and keeps their display names a
     expect(screen.queryByText('renamed project')).not.toBeInTheDocument();
     expect(screen.getByText('示例 · 猫')).toBeInTheDocument();
     expect(screen.queryByText('街景 · 语义分割')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧图像分类示例')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('示例 · 鸭子视频'));
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(sample, []);
     await act(async () => { fireEvent.click(screen.getByText('coco8')); });

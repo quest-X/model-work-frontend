@@ -112,6 +112,7 @@ describe('IndexedDBManager durability', () => {
             activeReadLastModified: null,
             pinnedReadLocation: null,
             dismissedForeignSnapshots: null,
+            historyEntryCache: new Map(),
         });
     });
 
@@ -782,6 +783,11 @@ describe('IndexedDBManager durability', () => {
         ]);
         expect(readProject).toHaveBeenCalledWith('workspace:task-a');
         expect(readProject).toHaveBeenCalledWith('workspace:task-c');
+        await IndexedDBManager.listAnnotatedProjects();
+        expect(readProject).toHaveBeenCalledTimes(2);
+        annotated.lastModified = 21;
+        await IndexedDBManager.listAnnotatedProjects();
+        expect(readProject).toHaveBeenCalledTimes(3);
     });
 
     it('keeps indexed queue details when an older payload cannot reconstruct them', async () => {

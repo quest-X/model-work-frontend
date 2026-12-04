@@ -7,7 +7,6 @@ import {get} from 'lodash';
 import {deleteNotificationById} from '../../store/notifications/actionCreators';
 import {INotification} from '../../store/notifications/types';
 import {NotificationType} from '../../data/enums/NotificationType';
-import {store} from '../../index';
 import {Language, LanguageConfig, LanguageTexts} from '../../data/LanguageConfig';
 
 /** Resolve a dot-path like "notifications.detectionCompleted" from LanguageTexts */
@@ -61,7 +60,7 @@ export const NotificationsView: React.FC<IProps> = (props) => {
                 setNotificationState(NotificationState.DISPLAY)
                 break
             case Animation.DISPLAY:
-                // 推理进度通知：保持显示，不自动消失（等推理完成或手动关闭）
+                // 推理进度通知保持显示，直到任务结束或取消。
                 if (notification?.isInferenceProgress) {
                     // 不做任何事，保持 DISPLAY 状态
                 } else {
@@ -77,6 +76,7 @@ export const NotificationsView: React.FC<IProps> = (props) => {
 
     const getNotificationWrapperClassName = () => {
         return classNames('notification-wrapper', {
+            'inference-wrapper': notification?.isInferenceProgress,
             'in': notificationState === NotificationState.IN,
             'display': notificationState === NotificationState.DISPLAY,
             'out': notificationState === NotificationState.OUT
@@ -93,6 +93,8 @@ export const NotificationsView: React.FC<IProps> = (props) => {
         })
     }
 
+    // The notification variants share one shell but have independent progress and result states.
+    // eslint-disable-next-line complexity
     const renderNotification = () => {
         // 防御：通知可能在动画期间被删除，queue 已空但 state 未回到 IDLE
         if (!notification) {
@@ -110,13 +112,25 @@ export const NotificationsView: React.FC<IProps> = (props) => {
         const description = notification.i18nDescription
             ? resolveI18n(texts, notification.i18nDescription, notification.i18nParams)
             : notification.description;
+        const hasUnitProgress = Number.isFinite(notification.processedUnits) &&
+            Number.isFinite(notification.totalUnits) && (notification.totalUnits ?? 0) > 0;
+        const unitProgress = hasUnitProgress
+            ? Math.min(1, Math.max(0, (notification.processedUnits ?? 0) / (notification.totalUnits ?? 1)))
+            : 0;
+        const modelName = notification.inferenceModel
+            ? `${notification.inferenceModel}${notification.inferenceTask
+                ? `(${texts.aiInference.taskTypes[notification.inferenceTask]})` : ''}`
+            : texts.aiInference.preparingModel;
+        const modelPosition = notification.modelIndex && notification.modelCount && notification.modelCount > 1
+            ? ` · ${texts.aiInference.modelProgress.replace('{current}', String(notification.modelIndex))
+                .replace('{total}', String(notification.modelCount))}` : '';
 
         return(
             notification && <div
                 className={getNotificationWrapperClassName()}
                 key={notification.id}
                 onAnimationEnd={onAnimationEnd}
-                onClick={onClose}
+                onClick={notification.isInferenceProgress ? undefined : onClose}
             >
                 <div className={getNotificationClassName()}>
                     <div className='header'>
@@ -126,32 +140,31 @@ export const NotificationsView: React.FC<IProps> = (props) => {
                         {notification.isInferenceProgress ? (
                             <div className='inference-progress'>
                                 <div className='step-info'>
-                                    <div className='step-text'>
-                                        {notification.stepDescription}
-                                    </div>
+                                    <div className='model-name'>{modelName}{modelPosition}</div>
                                     <div className='step-counter'>
-                                        {(() => {
-                                            const language = store.getState().general.language;
-                                            const progressTexts = LanguageConfig[language];
-                                            return progressTexts.aiInference.stepProgress
+                                        {(notification.currentStep ?? 0) > 0 && texts.aiInference.stepProgress
                                                 .replace('{current}', notification.currentStep?.toString() || '1')
-                                                .replace('{total}', notification.totalSteps?.toString() || '3');
-                                        })()}
+                                                .replace('{total}', notification.totalSteps?.toString() || '3')}
                                     </div>
                                 </div>
+                                <div className='step-description'>
+                                    {(notification.currentStep ?? 0) > 0
+                                        ? notification.stepDescription
+                                        : notification.stepDescription || texts.aiInference.processing}
+                                    {hasUnitProgress && ` · ${notification.processedUnits}/${notification.totalUnits} ${
+                                        texts.aiInference.units[notification.inferenceUnit ?? 'image']}`}
+                                </div>
                                 <div className='progress-bar'>
-                                    <div 
-                                        className='progress-fill'
-                                        style={{
-                                            width: `${(notification.currentStep / notification.totalSteps) * 100}%`
-                                        }}
+                                    <div
+                                        className={`progress-fill${hasUnitProgress ? '' : ' indeterminate'}`}
+                                        style={hasUnitProgress ? {width: `${unitProgress * 100}%`} : undefined}
                                     />
                                 </div>
                                 <div className='steps-list'>
                                     {(['preprocessing', 'inference', 'postprocessing'] as const).map((step, index) => (
                                         <div key={step} className={`step ${notification.currentStep > index + 1 ? 'completed' : notification.currentStep === index + 1 ? 'active' : 'pending'}`}>
                                             <span className='step-name'>
-                                                {index + 1}. {LanguageConfig[store.getState().general.language].aiInference.steps[step]}
+                                                {index + 1}. {texts.aiInference.steps[step]}
                                             </span>
                                             {notification.stepTimes?.stepDurations && notification.stepTimes.stepDurations.length > index && (
                                                 <span className='step-time'>
@@ -164,23 +177,15 @@ export const NotificationsView: React.FC<IProps> = (props) => {
                                 {notification.stepTimes?.totalObjects !== undefined && (
                                     <div className='summary-info'>
                                         <div className='summary-item'>
-                                            <span className='summary-label'>{(() => {
-                                                const language = store.getState().general.language;
-                                                const progressTexts = LanguageConfig[language];
-                                                return progressTexts.aiInference.totalTime;
-                                            })()}</span>
+                                            <span className='summary-label'>{texts.aiInference.totalTime}</span>
                                             <span className='summary-value'>
                                                 {(notification.stepTimes.stepDurations.reduce((sum, duration) => sum + duration, 0) / 1000).toFixed(2)}s
                                             </span>
                                         </div>
                                         <div className='summary-item'>
-                                            <span className='summary-label'>{(() => {
-                                                const language = store.getState().general.language;
-                                                const progressTexts = LanguageConfig[language];
-                                                return progressTexts.aiInference.detectedObjects;
-                                            })()}</span>
+                                            <span className='summary-label'>{texts.aiInference.detectedObjects}</span>
                                             <span className='summary-value'>
-                                                {notification.stepTimes.totalObjects} 个
+                                                {notification.stepTimes.totalObjects}
                                             </span>
                                         </div>
                                     </div>
