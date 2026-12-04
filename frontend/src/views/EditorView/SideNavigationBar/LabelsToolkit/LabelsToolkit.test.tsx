@@ -28,7 +28,11 @@ it('lists saved points and SAM prompts under point labels and leaves detection l
     const pointList = container.querySelector<HTMLElement>('.PointLabelsList');
     const rectList = container.querySelector<HTMLElement>('.RectLabelsList');
     if (!allList || !pointList || !rectList) throw new Error('Expected all, point, and detection lists');
-    fireEvent.click(screen.getByText('点标签'));
+    const headers = container.querySelectorAll('.LabelsToolkit .Header');
+    expect(Array.from(headers, header => header.textContent)).toEqual([
+        '查看全部', '圆点标签', '检测标签', '分割标签',
+    ]);
+    fireEvent.click(screen.getByText('圆点标签'));
     expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
     expect(store.getState().general.smartAnnotationActive).toBe(true);
     expect(within(pointList).getByText('关键点')).toBeInTheDocument();
