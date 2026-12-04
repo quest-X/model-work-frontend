@@ -13,7 +13,7 @@ import {ContextType} from "../../../../data/enums/ContextType";
 import {ImageActions} from "../../../../logic/actions/ImageActions";
 import {EventType} from "../../../../data/enums/EventType";
 import {LabelStatus} from "../../../../data/enums/LabelStatus";
-import {toggleImageSelection, selectImageRange, selectAllImages} from "../../../../store/labels/actionCreators";
+import {toggleImageSelection, selectImageRange, selectAllImages, updateImageData} from "../../../../store/labels/actionCreators";
 import {store} from "../../../../index";
 import {Language, LanguageConfig} from "../../../../data/LanguageConfig";
 
@@ -25,18 +25,60 @@ interface IProps {
     language: Language;
 }
 
+type SourceFilter = 'all' | 'manual' | 'model';
+type StatusFilter = 'all' | 'unannotated' | 'annotated';
+type TaskFilter = 'all' | 'detect' | 'segment' | 'pose' | 'depth' | 'ocr';
+
+// eslint-disable-next-line complexity
+export function matchesImageFilters(image: ImageData, source: SourceFilter, status: StatusFilter, task: TaskFilter): boolean {
+    const rects = (image.labelRects || []).filter(rect => !rect.isPrompt);
+    const polygons = image.labelPolygons || [];
+    const labels = [...rects, ...polygons, ...(image.labelPoints || []), ...(image.labelLines || [])];
+    const hasManualTags = (image.labelNameIds || []).length > 0;
+    const annotated = labels.length > 0 || hasManualTags;
+    if (status === 'annotated' && !annotated) return false;
+    if (status === 'unannotated' && annotated) return false;
+    if (source === 'manual' && !hasManualTags && !labels.some(label => !label.isCreatedByAI)) return false;
+    if (source === 'model' && !labels.some(label => label.isCreatedByAI)) return false;
+    if (task === 'detect') return rects.some(rect => rect.annotationSource !== 'PaddleOCR');
+    if (task === 'segment') return polygons.length > 0;
+    if (task === 'ocr') return rects.some(rect => rect.annotationSource === 'PaddleOCR');
+    if (task === 'pose' || task === 'depth') return false;
+    return true;
+}
+
 interface IState {
     size: ISize;
     isCtrlPressed: boolean;
     isShiftPressed: boolean;
     lastClickedIndex: number | null;
     isDragActive: boolean;
+    sourceFilter: SourceFilter;
+    statusFilter: StatusFilter;
+    taskFilter: TaskFilter;
 }
 
 export class ImagesList extends React.Component<IProps, IState> {
     private imagesListRef: HTMLDivElement;
     private selectionImages: ImageData[];
     private firstSelectedIndex = -1;
+    private filteredImages: ImageData[];
+    private filteredKey = '';
+    private filteredIndices: number[] = [];
+
+    private getFilteredIndices = (): number[] => {
+        const {sourceFilter, statusFilter, taskFilter} = this.state;
+        const key = `${sourceFilter}/${statusFilter}/${taskFilter}`;
+        if (this.filteredImages !== this.props.imagesData || this.filteredKey !== key) {
+            this.filteredImages = this.props.imagesData;
+            this.filteredKey = key;
+            this.filteredIndices = [];
+            this.props.imagesData.forEach((image, index) => {
+                if (matchesImageFilters(image, sourceFilter, statusFilter, taskFilter)) this.filteredIndices.push(index);
+            });
+        }
+        return this.filteredIndices;
+    };
 
     constructor(props: IProps) {
         super(props);
@@ -47,6 +89,9 @@ export class ImagesList extends React.Component<IProps, IState> {
             isShiftPressed: false,
             lastClickedIndex: null,
             isDragActive: false,
+            sourceFilter: 'all',
+            statusFilter: 'all',
+            taskFilter: 'all',
         }
     }
 
@@ -136,7 +181,7 @@ export class ImagesList extends React.Component<IProps, IState> {
 
     private handleKeyDown = (event: KeyboardEvent) => {
         // 输入框中不拦截快捷键
-        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
             return;
         }
 
@@ -174,8 +219,18 @@ export class ImagesList extends React.Component<IProps, IState> {
         const imageData = this.props.imagesData[index];
 
         if (this.state.isShiftPressed && this.state.lastClickedIndex !== null) {
-            store.dispatch(selectImageRange(this.state.lastClickedIndex, index));
-            this.notifySelectionChanged(this.state.lastClickedIndex, index);
+            const indices = this.getFilteredIndices();
+            if (indices.length === this.props.imagesData.length) {
+                store.dispatch(selectImageRange(this.state.lastClickedIndex, index));
+                this.notifySelectionChanged(this.state.lastClickedIndex, index);
+            } else {
+                const start = Math.min(this.state.lastClickedIndex, index);
+                const end = Math.max(this.state.lastClickedIndex, index);
+                const selected = new Set(indices.filter(item => item >= start && item <= end));
+                store.dispatch(updateImageData(this.props.imagesData.map((image, item) =>
+                    ({...image, isSelected: selected.has(item)}))));
+                this.notifySelectionChanged(-1, -1);
+            }
         } else if (this.state.isCtrlPressed) {
             store.dispatch(toggleImageSelection(imageData.id));
             this.setState({ lastClickedIndex: index });
@@ -189,6 +244,16 @@ export class ImagesList extends React.Component<IProps, IState> {
     };
 
     private handleSelectAll = () => {
+        const visible = this.getFilteredIndices();
+        if (visible.length !== this.props.imagesData.length) {
+            const selected = new Set(visible);
+            const allVisibleSelected = visible.every(index => this.props.imagesData[index].isSelected);
+            store.dispatch(updateImageData(this.props.imagesData.map((image, index) =>
+                selected.has(index) ? {...image, isSelected: !allVisibleSelected} : image)));
+            this.setState({lastClickedIndex: allVisibleSelected ? null : visible[visible.length - 1] ?? null});
+            this.notifySelectionChanged(-1, -1);
+            return;
+        }
         // Check if all images are currently selected
         const allSelected = this.props.imagesData.every(img => img.isSelected);
 
@@ -236,7 +301,8 @@ export class ImagesList extends React.Component<IProps, IState> {
         return this.firstSelectedIndex;
     };
 
-    private renderImagePreview = (index: number, isScrolling: boolean, isVisible: boolean, style: React.CSSProperties) => {
+    private renderImagePreview = (visibleIndex: number, isScrolling: boolean, isVisible: boolean, style: React.CSSProperties) => {
+        const index = this.getFilteredIndices()[visibleIndex];
         const imageData = this.props.imagesData[index];
 
         const aiState = this.props.imageAIStates?.get(imageData.id);
@@ -258,9 +324,12 @@ export class ImagesList extends React.Component<IProps, IState> {
         />
     };
 
+    // eslint-disable-next-line complexity
     public render() {
         const { size, isDragActive } = this.state;
         const texts = LanguageConfig[this.props.language];
+        const zh = this.props.language === Language.CHINESE;
+        const indices = this.getFilteredIndices();
         return(
             <div
                 className={classNames("ImagesList", { "drag-over": isDragActive })}
@@ -271,6 +340,29 @@ export class ImagesList extends React.Component<IProps, IState> {
                 onDragLeave={this.handleDragLeave}
                 onDrop={this.handleDrop}
             >
+                <div className='images-list-filters'>
+                    <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter}
+                        onChange={event => this.setState({sourceFilter: event.target.value as SourceFilter})}>
+                        <option value='all'>{zh ? '来源：全部' : 'Source: All'}</option>
+                        <option value='manual'>{zh ? '人工标注' : 'Manual'}</option>
+                        <option value='model'>{zh ? '模型标注' : 'Model'}</option>
+                    </select>
+                    <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter}
+                        onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
+                        <option value='all'>{zh ? '状态：全部' : 'Status: All'}</option>
+                        <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
+                        <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
+                    </select>
+                    <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter}
+                        onChange={event => this.setState({taskFilter: event.target.value as TaskFilter})}>
+                        <option value='all'>{zh ? '任务：全部' : 'Task: All'}</option>
+                        <option value='detect'>{zh ? '目标检测' : 'Object detection'}</option>
+                        <option value='segment'>{zh ? '目标分割' : 'Segmentation'}</option>
+                        <option value='pose'>{zh ? '姿态估计' : 'Pose estimation'}</option>
+                        <option value='depth'>{zh ? '深度估计' : 'Depth estimation'}</option>
+                        <option value='ocr'>{zh ? '文字识别' : 'Text recognition'}</option>
+                    </select>
+                </div>
                 {isDragActive && (
                     <div className="images-list-drop-overlay">
                         <img src="/ico/box-opened.png" alt="drop" draggable={false} />
@@ -283,10 +375,12 @@ export class ImagesList extends React.Component<IProps, IState> {
                         <p className="images-list-empty-hint">{texts.queueEmptyHint}</p>
                     </div>
                 )}
-                {!!size && <VirtualList
-                    size={size}
+                {this.props.imagesData.length > 0 && indices.length === 0 &&
+                    <div className='images-list-no-match' role='status'>{zh ? '没有符合筛选条件的图像' : 'No matching images'}</div>}
+                {!!size && indices.length > 0 && <VirtualList
+                    size={{width: size.width, height: Math.max(0, size.height - 42)}}
                     childSize={{width: 150, height: 150}}
-                    childCount={this.props.imagesData.length}
+                    childCount={indices.length}
                     childRender={this.renderImagePreview}
                     overScanHeight={200}
                 />}

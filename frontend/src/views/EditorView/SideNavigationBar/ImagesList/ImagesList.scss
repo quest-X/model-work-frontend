@@ -5,6 +5,31 @@
   position: relative;
   transition: background-color 0.15s ease;
 
+  .images-list-filters {
+    display: flex;
+    gap: 4px;
+    padding: 8px 5px;
+    height: 42px;
+    box-sizing: border-box;
+
+    select {
+      min-width: 0;
+      flex: 1;
+      color: #ddd;
+      background: #292929;
+      border: 1px solid #555;
+      border-radius: 3px;
+      font-size: 11px;
+    }
+  }
+
+  .images-list-no-match {
+    padding: 20px 8px;
+    color: #aaa;
+    font-size: 12px;
+    text-align: center;
+  }
+
   &.drag-over {
     background-color: rgba(0, 154, 255, 0.08);
     outline: 2px dashed rgba(0, 154, 255, 0.5);
