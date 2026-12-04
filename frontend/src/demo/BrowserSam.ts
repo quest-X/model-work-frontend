@@ -12,10 +12,10 @@ let runtimePromise: Promise<SamRuntime> | undefined;
 async function createRuntime() {
     const {SamModel, AutoProcessor, RawImage, env} = await import('@huggingface/transformers');
     if (env.backends.onnx.wasm) {
-        env.backends.onnx.wasm.wasmPaths = new URL('/models/sam-ort/', window.location.origin).href;
+        env.backends.onnx.wasm.wasmPaths = new URL('/models/sam-ort/', self.location.origin).href;
         env.backends.onnx.wasm.numThreads = 1;
     }
-    const options = {revision: REVISION, dtype: 'fp32' as const, device: 'wasm' as const};
+    const options = {revision: REVISION, dtype: 'q8' as const, device: 'wasm' as const};
     const [model, processor] = await Promise.all([
         SamModel.from_pretrained(MODEL_ID, options), AutoProcessor.from_pretrained(MODEL_ID, options),
     ]);

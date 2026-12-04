@@ -281,7 +281,7 @@ export class SegmentationAPIDetector {
     ): Promise<SegmentationResult[]> {
         if (isDemoMode) {
             if (!prompt) throw new Error('SAM 请先在目标上放置提示点');
-            const {predictWithBrowserSam} = await import('../demo/BrowserSam');
+            const {predictWithBrowserSam} = await import('../demo/BrowserSamClient');
             return predictWithBrowserSam(blob, {
                 points: prompt.points || (prompt.point ? [prompt.point] : undefined),
                 pointLabels: prompt.pointLabels || (prompt.point ? [prompt.pointLabel ?? 1] : undefined),

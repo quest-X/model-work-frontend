@@ -72,6 +72,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
     cacheDir: '.vite',
     optimizeDeps: {esbuildOptions: {target: demoTarget}},
     plugins: [react(), devRevisionPlugin],
+    worker: {format: 'es'},
     define: {
       __OPENSIGHT_HOST_SYSTEM__: JSON.stringify(
         process.env.VITE_OPENSIGHT_HOST_SYSTEM || '',
