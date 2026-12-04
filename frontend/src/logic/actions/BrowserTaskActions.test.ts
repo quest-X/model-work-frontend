@@ -7,6 +7,8 @@ import {updateActiveImageIndex, updateActiveLabelViewType, updateImageData} from
 import {toggleImageSegmentationLabelsVisibility} from '../../store/ai/actionCreators';
 import {LabelType} from '../../data/enums/LabelType';
 import {LabelUtil} from '../../utils/LabelUtil';
+import {EditorModel} from '../../staticModels/EditorModel';
+import {updateVideoMode} from '../../store/video/actionCreators';
 import {predictBrowserTask} from '../../demo/BrowserObjectDetector';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
@@ -61,6 +63,57 @@ it('keeps one Pose result per model and records all keypoint scores for the main
         expect(saved.labelPoints).toHaveLength(2);
         expect(saved.labelPoints.every(point => point.poseGroupId === saved.labelRects[1].poseGroupId)).toBe(true);
     } finally {
+        global.createImageBitmap = originalCreateImageBitmap;
+        jest.restoreAllMocks();
+    }
+});
+
+it('saves browser instance masks as editable polygons on a video frame, without detection rectangles', async () => {
+    const testStore = configureStore();
+    jest.mocked(store.dispatch).mockImplementation(testStore.dispatch);
+    jest.mocked(store.getState).mockImplementation(testStore.getState);
+    const manualRect = LabelUtil.createLabelRect('manual', {x: 0, y: 0, width: 1, height: 1});
+    const previousSegmentBox = {...LabelUtil.createLabelRect('cat', {x: 1, y: 1, width: 8, height: 9}),
+        isCreatedByAI: true, annotationModel: 'yolo26n-seg.onnx'};
+    const image = {...ImageDataUtil.createImageDataFromFileData(new File(['frame'], 'frame.jpg')),
+        id: 'segment-frame', labelRects: [manualRect, previousSegmentBox]};
+    testStore.dispatch(updateImageData([image]));
+    testStore.dispatch(updateActiveImageIndex(0));
+    testStore.dispatch(updateVideoMode(true));
+    testStore.dispatch(updateActiveLabelViewType(LabelType.RECT));
+    EditorModel.playbackImageData = image;
+    jest.spyOn(IndexedDBManager, 'getWorkspaceId').mockReturnValue('test-workspace');
+    jest.spyOn(SmartAnnotationActions, 'resolveImageBlob').mockResolvedValue(new Blob(['frame']));
+    jest.spyOn(EditorActions, 'fullRender').mockImplementation(() => undefined);
+    const originalCreateImageBitmap = global.createImageBitmap;
+    global.createImageBitmap = jest.fn().mockResolvedValue({width: 12, height: 12, close: jest.fn()});
+    const masks = new Uint8Array(12 * 12 * 4);
+    const paint = (x: number, y: number, color: [number, number, number]) => {
+        const offset = (y * 12 + x) * 4;
+        masks.set([...color, 128], offset);
+    };
+    for (let y = 2; y < 7; y++) for (let x = 6; x < 10; x++) paint(x, y, [0, 255, 0]);
+    for (let y = 2; y < 9; y++) for (let x = 2; x < 4; x++) paint(x, y, [255, 0, 0]);
+    for (let y = 7; y < 9; y++) for (let x = 2; x < 8; x++) paint(x, y, [255, 0, 0]);
+    jest.mocked(predictBrowserTask).mockResolvedValue({task: 'segment', width: 12, height: 12,
+        boxes: [
+            {x1: 1, y1: 1, x2: 9, y2: 10, cls: 0, name: 'cat', conf: .9, color: '#ff0000'},
+            {x1: 5, y1: 1, x2: 11, y2: 8, cls: 1, name: 'chair', conf: .8, color: '#00ff00'},
+        ], masks} as Results);
+
+    try {
+        const outcome = await runBrowserTask(image, 'yolo26n-seg.onnx');
+        const state = testStore.getState();
+        const saved = state.labels.imagesData[0];
+        expect(outcome.title).toBe('分割：2 个目标');
+        expect(state.labels.activeLabelViewType).toBe(LabelType.POLYGON);
+        expect(saved.labelRects).toEqual([manualRect]);
+        expect(saved.labelPolygons).toHaveLength(2);
+        expect(saved.labelPolygons[0].vertices.length).toBeGreaterThan(4);
+        expect(EditorModel.playbackImageData?.labelPolygons).toHaveLength(2);
+        expect(state.ai.imageSegmentationResults.get(image.id)?.every(result => !!result.mask)).toBe(true);
+    } finally {
+        EditorModel.playbackImageData = null;
         global.createImageBitmap = originalCreateImageBitmap;
         jest.restoreAllMocks();
     }

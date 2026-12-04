@@ -15,6 +15,10 @@ import {QueueItemStatus, QueueItemType} from '../../store/queue/types';
 import {ImageDataUtil} from '../../utils/ImageDataUtil';
 import {EditorModel} from '../../staticModels/EditorModel';
 import {FrameExtractorService} from '../FrameExtractorService';
+import {LocalStorageManager} from '../../utils/LocalStorageManager';
+import {LabelType} from '../../data/enums/LabelType';
+import {updateImageDragModeStatus, updateSmartAnnotationActiveStatus} from '../../store/general/actionCreators';
+import {updateActiveLabelType, updateActiveLabelViewType} from '../../store/labels/actionCreators';
 
 jest.mock('../../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../FrameExtractorService', () => ({FrameExtractorService: {openSession: jest.fn()}}));
@@ -63,6 +67,25 @@ afterEach(() => {
     jest.restoreAllMocks();
     ImageRepository.clearAllCache();
     UndoStack.clear();
+});
+
+it('restores project settings with the editable point cursor as the default tool', async () => {
+    const {testStore} = fixture();
+    testStore.dispatch(updateImageDragModeStatus(true));
+    testStore.dispatch(updateSmartAnnotationActiveStatus(true));
+    testStore.dispatch(updateActiveLabelType(LabelType.RECT));
+    testStore.dispatch(updateActiveLabelViewType(LabelType.RECT));
+    jest.spyOn(LocalStorageManager, 'getSettings').mockReturnValue({
+        language: testStore.getState().general.language, projectName: 'Recovered',
+        lastSaved: 1, zoom: 1, imageDragMode: true, smartAnnotationActive: true,
+        currentImageIndex: 0, activeLabelType: LabelType.RECT,
+    });
+
+    await expect(ProjectRestoreService.restoreSettings()).resolves.toBe(true);
+    expect(testStore.getState().general.imageDragMode).toBe(false);
+    expect(testStore.getState().general.smartAnnotationActive).toBe(false);
+    expect(testStore.getState().labels.activeLabelType).toBe(LabelType.ALL);
+    expect(testStore.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
 });
 
 it('keeps the old canvas until ready, then replaces project data and isolates undo without resetting app settings', async () => {

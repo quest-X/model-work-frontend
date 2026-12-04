@@ -4,6 +4,7 @@ import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {demoHistoryExamples, getDemoExampleThumbnail, loadDemoExample, openDemoExample, seedDemoExamples} from './DemoExamples';
 import {DEMO_MODEL_SELECTED} from './DemoInferenceCatalog';
+import {Action} from '../store/Actions';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
@@ -45,6 +46,25 @@ it('preserves an existing active task and loads history examples only on request
     await openDemoExample(coco8);
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(expect.objectContaining({name: 'coco8'}), []);
     expect(global.fetch).toHaveBeenCalledTimes(9);
+});
+
+it('restores a fixed example name before reopening a previously renamed queue item', async () => {
+    const sample = demoHistoryExamples.find(example => example.name === 'coco8-pose');
+    if (!sample) throw new Error('COCO8 pose example is missing');
+    const existing = {id: sample.id, name: 'mimi_4723_1', type: 'FOLDER', files: [],
+        status: 'COMPLETED', uploadedAt: 1};
+    jest.mocked(store.getState).mockReturnValue({
+        queue: {items: [existing], activeQueueItemId: 'other'}, labels: {imagesData: []},
+    } as never);
+
+    await openDemoExample(sample);
+
+    expect(store.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+        type: Action.UPDATE_QUEUE_ITEM,
+        payload: {itemId: sample.id, updates: {name: 'coco8-pose'}},
+    }));
+    expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(
+        expect.objectContaining({id: sample.id, name: 'coco8-pose'}), []);
 });
 
 it('reports an unavailable asset', async () => {

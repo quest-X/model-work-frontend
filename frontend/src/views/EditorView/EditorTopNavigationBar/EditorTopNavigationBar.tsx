@@ -1278,8 +1278,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 </details>
             </details>
             <div className='InferenceMenuStatus'>{language === 'zh'
-                ? '首次推理需下载模型；SAM 量化权重约 106 MB。选择 SAM 后请点选目标，再点推理。'
-                : 'Models download on first use; quantized SAM weights are about 106 MB. Select SAM, click the target, then run inference.'}</div>
+                ? '首次使用模型可能需要下载权重；选择模型后按提示操作，再点击推理。'
+                : 'Some models download weights on first use. Select a model, follow its prompts, then run inference.'}</div>
         </>
     ) : (
         <>
@@ -1527,19 +1527,17 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         <div className='ButtonWrapper' ref={groupRef}>
             {(() => {
                 const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
+                if (isDisabled) return null;
                 return getButtonWithTooltip(
                     'toggle-ai-labels',
-                    isDisabled
-                        ? (language === 'zh' ? '暂无标签' : 'No labels yet')
-                        : (anyVisible
-                            ? (language === 'zh' ? '隐藏标签' : 'Hide labels')
-                            : (language === 'zh' ? '显示标签' : 'Show labels')),
+                    anyVisible
+                        ? (language === 'zh' ? '隐藏标签' : 'Hide labels')
+                        : (language === 'zh' ? '显示标签' : 'Show labels'),
                     icon,
                     'toggle-ai-labels',
-                    !isDisabled && anyVisible,
+                    anyVisible,
                     undefined,
-                    isDisabled ? undefined : toggleAILabelsOnClick,
-                    isDisabled
+                    toggleAILabelsOnClick,
                 );
             })()}
             {annotationToolButtons}

@@ -46,20 +46,10 @@ export const TopNavigationBar: React.FC<IProps> = (props) => {
             ...props.projectData,
             name: value
         });
-    };
-
-    useEffect(() => {
-        const cleanName = props.projectData.name.trim();
-        if (!activeQueueItem || !cleanName) return;
-        if (activeQueueItem.name !== cleanName) {
-            props.updateQueueItemAction(activeQueueItem.id, {name: cleanName});
+        if (activeQueueItem && value.trim()) {
+            props.updateQueueItemAction(activeQueueItem.id, {name: value.trim()});
         }
-    }, [
-        props.projectData.name,
-        activeQueueItem?.id,
-        activeQueueItem?.name,
-        props.updateQueueItemAction,
-    ]);
+    };
 
     const showKeyboardShortcuts = () => props.updateActivePopupTypeAction(PopupWindowType.KEYBOARD_SHORTCUTS);
 

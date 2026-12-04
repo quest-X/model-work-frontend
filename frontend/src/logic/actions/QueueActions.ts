@@ -294,8 +294,6 @@ export class QueueActions {
         }
         QueueActions.setVideoRuntimeGlobals(sessionId, targetItem.extractedFrames);
         store.dispatch(updateVideoMode(true));
-        store.dispatch(updateProjectData({...store.getState().general.projectData,
-            name: videoData.fileData.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/\s+/g, '-').slice(0, 128)}));
         QueueActions.activateVideoData(videoData, store.getState().video);
         ImageRepository.setActiveFileId(targetItem.id);
         QueueActions.restoreVideoImages(targetItem, cachedData);
@@ -316,6 +314,15 @@ export class QueueActions {
         ImageRepository.setActiveFileId(targetItem.id);
         store.dispatch(updateImageData(imagesData));
         store.dispatch(updateActiveImageIndex(0));
+    }
+
+    private static updateProjectName(targetItem: QueueItem): void {
+        const sourceName = targetItem.type === QueueItemType.FOLDER
+            ? targetItem.name : targetItem.name.replace(/\.[^.]+$/, '');
+        const projectName = sourceName.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 128);
+        if (projectName) {
+            store.dispatch(updateProjectData({...store.getState().general.projectData, name: projectName}));
+        }
     }
 
     public static async switchToQueueItem(
@@ -374,6 +381,8 @@ export class QueueActions {
             } else {
                 QueueActions.switchToNonVideo(targetItem, cachedData || prepared.images);
             }
+
+            QueueActions.updateProjectName(targetItem);
 
             store.dispatch(updateQueueItem(targetItem.id, { status: QueueItemStatus.COMPLETED }));
             task.complete();

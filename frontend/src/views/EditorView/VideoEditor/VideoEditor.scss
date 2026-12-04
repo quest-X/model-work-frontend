@@ -82,6 +82,10 @@
                 width: calc((100% - 2px) / 2);
             }
 
+            > .BrowserTaskOriginalLabel {
+                width: calc((100% - 2px) / 2);
+            }
+
             > .BrowserTaskResultPane {
                 position: absolute;
                 top: 0;

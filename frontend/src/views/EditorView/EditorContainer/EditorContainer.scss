@@ -209,12 +209,16 @@
   .BrowserTaskOriginalLabel {
     position: absolute;
     z-index: 4;
-    top: 8px;
-    left: 8px;
-    padding: 5px 9px;
-    border: 1px solid #555;
-    border-radius: 3px;
-    background: #202020dd;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 41px;
+    padding: 4px 10px;
+    border-bottom: 1px solid #383838;
+    background: #171717;
     color: #eee;
     font-size: 12px;
     pointer-events: none;

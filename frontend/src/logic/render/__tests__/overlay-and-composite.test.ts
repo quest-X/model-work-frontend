@@ -16,6 +16,8 @@ import {OverlayRenderEngine} from '../OverlayRenderEngine';
 import {RectRenderEngine} from '../RectRenderEngine';
 import {PolygonRenderEngine} from '../PolygonRenderEngine';
 import {SmartAnnotationActions} from '../../actions/SmartAnnotationActions';
+import {updateCustomCursorStyle} from '../../../store/general/actionCreators';
+import {CustomCursorStyle} from '../../../data/enums/CustomCursorStyle';
 
 const data: EditorData = {
     viewPortContentSize: {width: 100, height: 100}, viewPortSize: {width: 100, height: 100},
@@ -187,7 +189,7 @@ it('drags an existing Pose joint in the all-label view without panning or creati
     expect(store.getState().labels.activeLabelId).toBe('joint');
     expect(EditorModel.viewPortActionsDisabled).toBe(false);
     engine.update(at('mousedown', 80, 80));
-    expect(pan).toHaveBeenCalledTimes(1);
+    expect(pan).not.toHaveBeenCalled();
 });
 
 
@@ -265,7 +267,7 @@ it('moves polygons by scaled displacement after restoring label drag mode', () =
     }
 });
 
-it('keeps ordinary ALL-view dragging routed to viewport panning', () => {
+it('keeps the default ALL view ready for label editing without panning on a left drag', () => {
     jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
@@ -279,12 +281,88 @@ it('keeps ordinary ALL-view dragging routed to viewport panning', () => {
     try {
         engine.update({...panning, event: new MouseEvent('mousedown', {screenX: 100, screenY: 100})});
         engine.update({...panning, event: new MouseEvent('mousemove', {screenX: 110, screenY: 105})});
-        expect(scroll).toHaveBeenCalledWith({x: 40, y: 55});
+        expect(scroll).not.toHaveBeenCalled();
         engine.update({...panning, event: new MouseEvent('mouseup')});
         engine.update({...panning, event: new MouseEvent('mousemove', {screenX: 120, screenY: 110})});
-        expect(scroll).toHaveBeenCalledTimes(1);
+        expect(scroll).not.toHaveBeenCalled();
     } finally {
         EditorModel.viewPortHelper = previousHelper;
         EditorModel.canvas = previousCanvas;
+    }
+});
+
+it('restores the point cursor and coordinates when hovering an empty image', () => {
+    const previous = store.getState().labels;
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    store.dispatch(updateCustomCursorStyle(CustomCursorStyle.GRAB));
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
+    jest.spyOn(PolygonRenderEngine.prototype, 'drawExistingLabelsAndActiveEdit').mockImplementation(() => undefined);
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    try {
+        engine.render({...data, mousePositionOnViewPortContent: {x: 50, y: 50}});
+        expect(store.getState().general.customCursorStyle).toBe(CustomCursorStyle.DEFAULT);
+    } finally {
+        store.dispatch(updateImageData(previous.imagesData));
+        store.dispatch(updateActiveImageIndex(previous.activeImageIndex));
+        store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
+    }
+});
+
+it('edits an existing rectangle from the default tool without creating another label', () => {
+    const rect = {
+        id: 'rect-1', labelId: null, isVisible: true, isCreatedByAI: false,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '',
+        rect: {x: 20, y: 20, width: 30, height: 30},
+    };
+    const previous = store.getState().labels;
+    store.dispatch(updateImageData([{...image, labelRects: [rect]}]));
+    store.dispatch(updateActiveImageIndex(0));
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0})});
+    try {
+        engine.update(at('mousedown', 20, 35));
+        engine.update(at('mousemove', 25, 35));
+        engine.update(at('mouseup', 25, 35));
+        expect(LabelsSelector.getActiveImageData().labelRects).toHaveLength(1);
+        expect(LabelsSelector.getActiveImageData().labelRects[0].rect.x).toBe(25);
+        expect(store.getState().labels.activeLabelId).toBe('rect-1');
+    } finally {
+        store.dispatch(updateImageData(previous.imagesData));
+        store.dispatch(updateActiveImageIndex(previous.activeImageIndex));
+        store.dispatch(updateActiveLabelId(previous.activeLabelId));
+        EditorModel.viewPortActionsDisabled = false;
+    }
+});
+
+it('edits a polygon vertex from the default tool without starting a new polygon', () => {
+    const polygon = {
+        id: 'poly-1', labelId: null, isVisible: true, isCreatedByAI: false,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '',
+        vertices: [{x: 20, y: 20}, {x: 60, y: 20}, {x: 20, y: 60}],
+    };
+    const previous = store.getState().labels;
+    store.dispatch(updateImageData([{...image, labelPolygons: [polygon]}]));
+    store.dispatch(updateActiveImageIndex(0));
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0})});
+    try {
+        engine.update(at('mousedown', 20, 20));
+        engine.update(at('mousemove', 25, 25));
+        engine.update(at('mouseup', 25, 25));
+        expect(LabelsSelector.getActiveImageData().labelPolygons).toHaveLength(1);
+        expect(LabelsSelector.getActiveImageData().labelPolygons[0].vertices[0]).toEqual({x: 25, y: 25});
+        expect(store.getState().labels.activeLabelId).toBe('poly-1');
+    } finally {
+        store.dispatch(updateImageData(previous.imagesData));
+        store.dispatch(updateActiveImageIndex(previous.activeImageIndex));
+        store.dispatch(updateActiveLabelId(previous.activeLabelId));
+        EditorModel.viewPortActionsDisabled = false;
     }
 });

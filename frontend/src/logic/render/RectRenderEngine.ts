@@ -716,7 +716,7 @@ export class RectRenderEngine extends BaseRenderEngine {
         
         // 获取当前图片的AI标签显示状态（优化版）
         const aiState = store.getState().ai.imageAIStates.get(imageData.id);
-        const aiLabelsVisible = aiState ? aiState.aiLabelsVisible : false;
+        const aiLabelsVisible = aiState?.aiLabelsVisible ?? true;
         
         for (const labelRect of labelRects) {
             const shouldShow = labelRect.isVisible && 
@@ -727,6 +727,15 @@ export class RectRenderEngine extends BaseRenderEngine {
             }
         }
         return null;
+    }
+
+    public getEditableRectUnderMouse(data: EditorData): {id: string; onEdge: boolean} | null {
+        const imageData = LabelsSelector.getActiveImageData();
+        if (!imageData || store.getState().ai.imageAIStates.get(imageData.id)?.aiLabelsVisible === false) return null;
+        const edge = this.getRectUnderMouse(data);
+        if (edge) return {id: edge.id, onEdge: true};
+        const inside = this.getRectUnderMouseForDrag(data);
+        return inside ? {id: inside.id, onEdge: false} : null;
     }
 
 
@@ -741,8 +750,8 @@ export class RectRenderEngine extends BaseRenderEngine {
         // 从后往前检查（最上层优先）
         // 获取当前图片的AI标签显示状态
         const imageAIStates = store.getState().ai.imageAIStates;
-        const currentImageAIState = imageAIStates.get(imageData.labelRects[0]?.id ? imageData.id : '');
-        const aiLabelsVisible = currentImageAIState ? currentImageAIState.aiLabelsVisible : false;
+        const currentImageAIState = imageAIStates.get(imageData.id);
+        const aiLabelsVisible = currentImageAIState?.aiLabelsVisible ?? true;
         
         for (let i = labelRects.length - 1; i >= 0; i--) {
             const labelRect = labelRects[i];

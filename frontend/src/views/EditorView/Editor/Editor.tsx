@@ -91,7 +91,7 @@ export class Editor extends React.Component<IProps, IState> {
         ImageLoadManager.addAndRun(this.loadImage(imageData));
         ViewPortActions.resizeCanvas(this.props.size);
 
-        // 视频模式下隐藏光标和坐标指示器
+        // 视频帧初次挂载时先隐藏未定位的光标；暂停后鼠标移动会显示十字点。
         if (VideoSelector.isVideoMode()) {
             if (EditorModel.cursor) EditorModel.cursor.style.display = 'none';
             if (EditorModel.mousePositionIndicator) EditorModel.mousePositionIndicator.style.display = 'none';
@@ -256,33 +256,30 @@ export class Editor extends React.Component<IProps, IState> {
     };
 
     private update = (event: MouseEvent) => {
-        // 视频模式下隐藏光标和坐标指示器
-        if (VideoSelector.isVideoMode()) {
+        // 播放时不处理标注；暂停后继续显示十字点并允许编辑当前帧。
+        if (VideoSelector.isVideoMode() && VideoSelector.isVideoPlaying()) {
             if (EditorModel.cursor) {
                 EditorModel.cursor.style.display = 'none';
             }
             if (EditorModel.mousePositionIndicator) {
                 EditorModel.mousePositionIndicator.style.display = 'none';
             }
-            if (VideoSelector.isVideoPlaying()) {
-                return;
-            }
+            return;
         }
 
-        const editorData: EditorData = EditorActions.getEditorData(event);
         EditorModel.mousePositionOnViewPortContent = CanvasUtil.getMousePositionOnCanvasFromEvent(
             event,
             EditorModel.canvas
         );
-        if (event.button === 2) editorData.mousePositionOnViewPortContent = EditorModel.mousePositionOnViewPortContent;
+        const editorData: EditorData = EditorActions.getEditorData(event);
         EditorModel.primaryRenderingEngine.update(editorData);
 
         EditorModel.supportRenderingEngine && EditorModel.supportRenderingEngine.update(editorData);
 
+        EditorActions.fullRender();
         if (EditorModel.cursor && EditorModel.mousePositionIndicator) {
             !this.props.activePopupType && EditorActions.updateMousePositionIndicator(event);
         }
-        EditorActions.fullRender();
     };
 
     private handleWheelEvent = (event: WheelEvent) => {

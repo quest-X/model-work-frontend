@@ -38,6 +38,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     private eraserStart: {x: number; y: number} | null = null;
     private eraserDragging: boolean = false;
     private draggingPosePointId: string | null = null;
+    private editingShape: 'rect' | 'polygon' | null = null;
     /** 笔刷半径（canvas 像素） */
     private readonly BRUSH_RADIUS = 20;
 
@@ -78,7 +79,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             return;
         }
 
-        // 姿态点优先于画布平移；空白处仍可拖动画布。
+        // 默认是选择和编辑模式。平移交给中键，空白处不创建标签也不拖动画布。
         const event = data.event as MouseEvent | undefined;
         if (event?.type === 'mousedown' && event.button === 0) {
             const point = this.getPosePointUnderMouse(data);
@@ -108,9 +109,33 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             return;
         }
 
-        if (EditorModel.viewPortHelper) {
-            EditorModel.viewPortHelper.update(data);
+        if (this.editingShape) {
+            const engine = this.editingShape === 'rect' ? this.rectEngine : this.polygonEngine;
+            engine.update(data);
+            if (event?.type === 'mouseup') this.editingShape = null;
+            return;
         }
+
+        this.updateSelection(data, event);
+    }
+
+    private updateSelection(data: EditorData, event?: MouseEvent): void {
+        if (event?.type !== 'mousedown' || event.button !== 0 || !RenderEngineUtil.isMouseOverImage(data)) return;
+        const rect = this.rectEngine.getEditableRectUnderMouse(data);
+        if (rect?.onEdge) {
+            store.dispatch(updateActiveLabelId(rect.id));
+            this.editingShape = 'rect';
+            this.rectEngine.update(data);
+            return;
+        }
+        const polygonId = this.polygonEngine.getPolygonIdUnderMouse(data);
+        if (polygonId && this.polygonEngine.isPolygonEdgeUnderMouse(data, polygonId)) {
+            store.dispatch(updateActiveLabelId(polygonId));
+            this.editingShape = 'polygon';
+            this.polygonEngine.update(data);
+            return;
+        }
+        store.dispatch(updateActiveLabelId(polygonId || rect?.id || null));
     }
 
     private cancelPoseDrag(): void {
@@ -233,9 +258,9 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             }
         }
 
-        // 只读绘制多边形（不 dispatch 任何 action），保证 SAM / 全图分割结果在 ALL 视图下可见
+        // 绘制多边形和当前顶点编辑预览，不触发光标状态更新。
         if (showPolygons && (EditorModel.playbackImageData || LabelsSelector.getActiveImageData())) {
-            this.polygonEngine.drawExistingLabels(data);
+            this.polygonEngine.drawExistingLabelsAndActiveEdit(data);
         }
 
         this.drawPoseForView(data, forceAll, viewType);
@@ -285,18 +310,20 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             return;
         }
 
-        // 悬停在姿态点上提示拖动；空白处提示画布平移。
+        // 可编辑的锚点提示移动，其余区域保持十字点光标和坐标。
         if (!isSmart && !isEraser && this.canvas &&
             data.mousePositionOnViewPortContent && RenderEngineUtil.isMouseOverCanvas(data)) {
-            this.updatePoseOrPanCursor(data);
+            this.updateEditCursor(data);
         }
     }
 
-    private updatePoseOrPanCursor(data: EditorData): void {
+    private updateEditCursor(data: EditorData): void {
         const current = GeneralSelector.getCustomCursorStyle();
-        const target = this.draggingPosePointId || this.getPosePointUnderMouse(data)
-            ? CustomCursorStyle.MOVE : CustomCursorStyle.GRAB;
-        if (current !== target && !(target === CustomCursorStyle.GRAB && current === CustomCursorStyle.GRABBING)) {
+        const target = this.draggingPosePointId || this.getPosePointUnderMouse(data) ||
+            this.rectEngine.getEditableRectUnderMouse(data)?.onEdge ||
+            this.polygonEngine.isPolygonEdgeUnderMouse(data)
+            ? CustomCursorStyle.MOVE : CustomCursorStyle.DEFAULT;
+        if (current !== target) {
             store.dispatch(updateCustomCursorStyle(target));
         }
         this.canvas.style.cursor = 'none';

@@ -378,11 +378,12 @@ const EditorContainer: React.FC<IProps> = (
                     </button>
                     <button type='button' aria-pressed={leftPanel === 'history'}
                         onClick={() => setLeftPanel('history')}>
-                        {zh ? '历史任务' : 'Task History'}
+                        {isDemoMode ? (zh ? '固定示例' : 'Built-in examples') : (zh ? '历史任务' : 'Task History')}
                     </button>
                 </div>
             </div>
-            {leftPanel === 'history' ? <HistoryTasks language={language} embedded/> : <QueueList/>}
+            {leftPanel === 'history' ? <HistoryTasks language={language} embedded
+                activeQueueItemId={activeQueueItemId} imagesData={imagesData}/> : <QueueList/>}
         </div>;
     };
 

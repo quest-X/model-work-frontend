@@ -14,6 +14,16 @@ interface ChangelogEntry {
 
 const CHANGELOG_DATA: ChangelogEntry[] = [
     {
+        version: '3.0.0',
+        date: '2026-12-04',
+        changes: [
+            { zh: '【实例分割】浏览器推理结果可保存为可编辑的多边形标签，并与视频帧同步', en: '[Instance segmentation] Saved browser inference masks as editable polygon labels, including on video frames' },
+            { zh: '【标注工具】统一点、矩形框和多边形的选中及显示行为，改进绘制反馈', en: '[Annotation tools] Aligned point, rectangle and polygon selection and visibility, with clearer drawing feedback' },
+            { zh: '【任务与示例】固定示例保留原名称，历史任务显示对应进度，切换任务时同步项目名称', en: '[Tasks and samples] Preserved fixed sample names, showed per-task progress in history, and synchronized project names when switching tasks' },
+            { zh: '【恢复】改进任务切换后的图片与视频恢复，保留已保存的标注状态', en: '[Recovery] Improved image and video restoration after task switches while preserving saved annotations' },
+        ],
+    },
+    {
         version: '2.9.9',
         date: '2026-12-04',
         changes: [

@@ -6,12 +6,13 @@ import {LabelStatus} from '../../data/enums/LabelStatus';
 import {LabelType} from '../../data/enums/LabelType';
 import {COCO_KEYPOINT_NAMES} from '../../data/Pose';
 import {ImageData, LabelName, LabelPoint, LabelRect} from '../../store/labels/types';
-import {updateActiveLabelViewType, updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
+import {updateActiveLabelType, updateActiveLabelViewType, updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
 import {addInferenceHistory, toggleImageAILabelsVisibility, toggleImageSegmentationLabelsVisibility, updateSegmentationResults} from '../../store/ai/actionCreators';
 import {EditorModel} from '../../staticModels/EditorModel';
 import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {LabelUtil} from '../../utils/LabelUtil';
 import {BROWSER_DEPTH_VISUALIZATION} from '../../demo/BrowserObjectDetector';
+import {browserInstancePolygons} from '../../demo/BrowserInstanceSegmentation';
 import {AISegmentationActions} from './AISegmentationActions';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
@@ -126,25 +127,25 @@ function saveBoxesAndPose(image: ImageData, results: Results, modelName: string,
     EditorActions.fullRender();
 }
 
+function removePreviousSegmentBoxes(image: ImageData, modelName: string): void {
+    const current = store.getState().labels.imagesData.find(item => item.id === image.id);
+    if (!current) return;
+    const labelRects = current.labelRects.filter(rect =>
+        !(rect.isCreatedByAI && rect.annotationModel === modelName));
+    if (labelRects.length === current.labelRects.length) return;
+    const updated = {...current, labelRects};
+    store.dispatch(updateImageDataById(image.id, updated));
+    if (store.getState().video.isVideoMode) {
+        EditorModel.latestImagesData = store.getState().labels.imagesData;
+        if (EditorModel.playbackImageData?.id === image.id) EditorModel.playbackImageData = updated;
+    }
+}
+
 async function preview(blob: Blob, results: Results): Promise<string> {
     const {annotate} = await import('@ultralytics/yolo');
     const canvas = document.createElement('canvas');
     await annotate(canvas, blob, results, {depthAlpha: BROWSER_DEPTH_VISUALIZATION.depthAlpha});
     return canvas.toDataURL('image/jpeg', .85);
-}
-
-function maskOverlay(results: Results): string | undefined {
-    if (!results.width || !results.height ||
-        results.masks.length !== results.width * results.height * 4) return undefined;
-    const canvas = document.createElement('canvas');
-    canvas.width = results.width;
-    canvas.height = results.height;
-    const context = canvas.getContext('2d');
-    if (!context) return undefined;
-    const pixels = context.createImageData(results.width, results.height);
-    pixels.data.set(results.masks);
-    context.putImageData(pixels, 0, 0);
-    return canvas.toDataURL('image/png');
 }
 
 async function depthOutcome(prepared: {blob: Blob; sourceWidth: number; sourceHeight: number},
@@ -206,10 +207,18 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         return {title: `Pose：${results.boxes.length} 人`, detail: '检测框、关键点和骨架已显示在主画布'};
     }
     if (results.task === 'segment') {
-        const overlay = maskOverlay(results);
-        saveBoxesAndPose(image, results, modelName, prepared.scaleX, prepared.scaleY);
-        return {title: `分割：${results.boxes.length} 个目标`, detail: '已保存检测框；彩色掩码叠加显示，暂不写入独立多边形',
-            maskOverlay: overlay};
+        removePreviousSegmentBoxes(image, modelName);
+        const polygons = browserInstancePolygons(results, prepared.scaleX, prepared.scaleY);
+        if (polygons.length > 0) {
+            store.dispatch(updateActiveLabelViewType(LabelType.POLYGON));
+            store.dispatch(updateActiveLabelType(LabelType.POLYGON));
+            if (store.getState().ai.imageAIStates.get(image.id)?.segmentationLabelsVisible === false) {
+                store.dispatch(toggleImageSegmentationLabelsVisibility(image.id));
+            }
+            AISegmentationActions.applySingleResult(image, polygons);
+        }
+        return {title: `分割：${polygons.length} 个目标`, detail: polygons.length
+            ? '已保存为可编辑的多边形标签' : '模型未返回可提取的实例轮廓'};
     }
     if (results.task === 'semantic') {
         const imagePreview = await preview(prepared.blob, results);

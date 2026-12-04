@@ -35,7 +35,6 @@ it.each([
         ['zoom-fit', '自适应画布'], ['cross-hair', '关闭十字线辅助'],
         ['smart-annotation', '绘制点'], ['tool-rect', '绘制矩形框'],
         ['tool-polygon', '绘制多边形'], ['eraser', '橡皮擦（单击整体擦除，拖动局部擦除）'],
-        ['toggle-ai-labels', '暂无标签'],
     ]},
     {language: Language.ENGLISH, labels: [
         ['zoom-in', 'zoom in'], ['zoom-out', 'zoom out'], ['zoom-max', 'Original Size'],
@@ -43,7 +42,6 @@ it.each([
         ['smart-annotation', 'Point-prompt segmentation (selects Meta/SAM ViT-B)'],
         ['tool-rect', 'Draw rectangles'], ['tool-polygon', 'Draw polygons'],
         ['eraser', 'Eraser (click to erase a shape, drag to erase vertices)'],
-        ['toggle-ai-labels', 'No labels yet'],
     ]},
 ])('shows toolbar descriptions in $language', async ({language, labels}) => {
     store.dispatch(updateLanguage(language));
@@ -56,6 +54,27 @@ it.each([
         const image = screen.getByAltText(icon);
         expect(image.parentElement?.parentElement).toHaveAttribute('aria-label', expected);
     }
+    expect(screen.queryByAltText('toggle-ai-labels')).not.toBeInTheDocument();
+});
+
+it('shows the visibility control only on frames with labels', async () => {
+    const empty = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'empty.png'));
+    const labeled = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'labeled.png'));
+    labeled.labelRects.push({
+        id: 'rect-1', labelId: null, isVisible: true,
+        rect: {x: 0, y: 0, width: 10, height: 10},
+        isCreatedByAI: false, status: LabelStatus.ACCEPTED, suggestedLabel: '',
+    });
+    store.dispatch(updateImageData([empty, labeled]));
+    store.dispatch(updateActiveImageIndex(0));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title'));
+    fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
+    expect(screen.queryByAltText('toggle-ai-labels')).not.toBeInTheDocument();
+    act(() => { store.dispatch(updateActiveImageIndex(1)); });
+    expect(screen.getByAltText('toggle-ai-labels')).toBeInTheDocument();
+    act(() => { store.dispatch(updateActiveImageIndex(0)); });
+    expect(screen.queryByAltText('toggle-ai-labels')).not.toBeInTheDocument();
 });
 
 it.each([
@@ -298,6 +317,8 @@ it('runs selected task models and OCR in order', async () => {
 
 it('opens the matching label view when switching between point, rectangle, polygon and all tools', async () => {
     store.dispatch(updateSmartAnnotationActiveStatus(false));
+    store.dispatch(updateImageData([ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'empty.png'))]));
+    store.dispatch(updateActiveImageIndex(0));
     const {container} = render(<Provider store={store}><EditorTopNavigationBar/></Provider>);
     await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'yolo26n(目标检测)'));
     fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
@@ -320,7 +341,7 @@ it('opens the matching label view when switching between point, rectangle, polyg
         expect(Array.from(drawingTools?.querySelectorAll('img') ?? []).map(image => image.alt)).toEqual([
             'cross-hair', 'smart-annotation', 'tool-rect', 'tool-polygon',
         ]);
-        expect(screen.getByAltText('toggle-ai-labels').closest('.ButtonWrapper')).not.toBe(drawingTools);
+        expect(screen.queryByAltText('toggle-ai-labels')).not.toBeInTheDocument();
     } finally {
         jest.useRealTimers();
     }

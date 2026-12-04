@@ -1,7 +1,7 @@
 import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
 import {AutoSaveService} from '../services/AutoSaveService';
-import {addQueueItem} from '../store/queue/actionCreators';
+import {addQueueItem, updateQueueItem} from '../store/queue/actionCreators';
 import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
 import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
@@ -58,9 +58,10 @@ export async function loadDemoExample(sample: typeof samples[number]): Promise<Q
 export async function openDemoExample(sample: typeof samples[number]): Promise<void> {
     const workspace = IndexedDBManager.getWorkspaceId();
     const existing = store.getState().queue.items.find(item => item.id === sample.id);
-    const item = existing || await loadDemoExample(sample);
+    const item = existing ? {...existing, name: sample.name} : await loadDemoExample(sample);
     if (workspace !== IndexedDBManager.getWorkspaceId()) return;
     if (!existing) store.dispatch(addQueueItem(item));
+    else if (existing.name !== sample.name) store.dispatch(updateQueueItem(item.id, {name: sample.name}));
     await QueueActions.switchToQueueItem(item, store.getState().labels.imagesData);
     const model = recommendedDemoModel(sample.id);
     if (model) window.dispatchEvent(new CustomEvent(DEMO_MODEL_SELECTED, {detail: model}));

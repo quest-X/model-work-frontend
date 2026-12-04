@@ -11,11 +11,15 @@ import {ContextManager} from '../../../../logic/hotkey/ContextManager';
 import {ContextType} from '../../../../data/enums/ContextType';
 import {isDemoMode} from '../../../../demo/DemoMode';
 import {demoHistoryExamples, getDemoExampleName, getDemoExampleThumbnail, openDemoExample} from '../../../../demo/DemoExamples';
+import {ImageRepository} from '../../../../logic/imageRepository/ImageRepository';
+import {ImageData} from '../../../../store/labels/types';
 import './HistoryTasks.scss';
 
 interface Props {
     language: Language;
     embedded?: boolean;
+    activeQueueItemId?: string | null;
+    imagesData?: ImageData[];
 }
 
 const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: string; zh: boolean}> =
@@ -38,18 +42,26 @@ const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: stri
         </span>;
     };
 
-const formatTaskProgress = (task: AnnotatedProjectHistoryEntry, zh: boolean): string => {
-    const type = zh ? (task.isVideoProject ? '视频' : '图像') : (task.isVideoProject ? 'Video' : 'Images');
-    const unit = zh ? (task.isVideoProject ? '帧已标注' : '张已标注')
-        : (task.isVideoProject ? 'frames annotated' : 'images annotated');
-    return `${type}, ${task.labelCount}/${task.imageCount} ${unit}`;
+const formatTaskProgress = (task: Pick<AnnotatedProjectHistoryEntry,
+    'isVideoProject' | 'labelCount' | 'imageCount'>, zh: boolean): string => {
+    const unit = zh ? (task.isVideoProject ? '帧' : '张') : (task.isVideoProject ? 'frames' : 'images');
+    return `${task.labelCount}/${task.imageCount} ${unit}, ${zh ? '已标注' : 'annotated'}`;
 };
 
+const formatTaskType = (isVideoProject: boolean, zh: boolean): string =>
+    zh ? (isVideoProject ? '视频' : '图像') : (isVideoProject ? 'Video' : 'Images');
+
+const countAnnotatedImages = (images: ImageData[]): number => images.filter(image =>
+    image.labelRects.length > 0 || image.labelPolygons.length > 0 ||
+    image.labelPoints.length > 0 || image.labelLines.length > 0
+).length;
+
 // eslint-disable-next-line complexity
-export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
+export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
+    activeQueueItemId = null, imagesData = []}) => {
     const zh = language === Language.CHINESE;
     const [tasks, setTasks] = useState<AnnotatedProjectHistoryEntry[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(!isDemoMode);
     const [error, setError] = useState<string | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [refresh, setRefresh] = useState(0);
@@ -71,6 +83,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
     }, [openingId]);
 
     useEffect(() => {
+        if (isDemoMode) return undefined;
         let active = true;
         let inFlight = false;
         const updateHistory = async () => {
@@ -215,7 +228,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
         {!loading && !displayedError && tasks.length === 0 && !isDemoMode &&
             <p className='HistoryTasks__state'>{zh ? '还没有已保存的标注任务' : 'No saved annotation tasks yet'}</p>}
         {!loading && (tasks.length > 0 || isDemoMode) && <div className='HistoryTasks__list'>
-            {tasks.map(task => {
+            {!isDemoMode && tasks.map(task => {
                 const name = task.projectName?.trim() || (zh ? '未命名任务' : 'Unnamed task');
                 const displayName = task.queueDisplay
                     ? getQueueDisplayName(task.queueDisplay, LanguageConfig[language]) : name;
@@ -235,7 +248,9 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                             <span className='HistoryTasks__detail'>
                                 {formatTaskProgress(task, zh)}
                             </span>
-                            <time className='HistoryTasks__time' dateTime={new Date(task.lastModified).toISOString()}>{time}</time>
+                            <span className='HistoryTasks__time'>
+                                <time dateTime={new Date(task.lastModified).toISOString()}>{time}</time>, {formatTaskType(task.isVideoProject, zh)}
+                            </span>
                         </span>
                     </button>
                     {!isDemoMode && <button className='HistoryTasks__delete' type='button'
@@ -246,10 +261,16 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                 </div>;
             })}
             {isDemoMode && <>
-                <div className='HistoryTasks__sectionTitle'>{zh ? '固定示例' : 'Built-in examples'}</div>
                 {demoHistoryExamples.map(sample => {
                     const name = getDemoExampleName(sample.id, zh) || sample.name;
                     const thumbnail = getDemoExampleThumbnail(sample.id);
+                    const annotations = activeQueueItemId === sample.id
+                        ? imagesData : ImageRepository.getFileCacheSnapshot(sample.id);
+                    const progress = formatTaskProgress({
+                        isVideoProject: sample.kind === 'video',
+                        imageCount: sample.kind === 'video' ? sample.metadata?.totalFrames || 0 : sample.files.length,
+                        labelCount: countAnnotatedImages(annotations || []),
+                    }, zh);
                     return <div className='HistoryTasks__row' key={sample.id}>
                         <button className='HistoryTasks__item' type='button'
                             disabled={openingId !== null || deletingId !== null}
@@ -261,7 +282,8 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                             </span>
                             <span className='HistoryTasks__copy'>
                                 <span className='HistoryTasks__name'>{name}</span>
-                                <span className='HistoryTasks__detail'>{zh ? '示例素材 · 点击载入当前队列' : 'Example · load into current queue'}</span>
+                                <span className='HistoryTasks__detail'>{progress}</span>
+                                <span className='HistoryTasks__time'>{formatTaskType(sample.kind === 'video', zh)}</span>
                             </span>
                         </button>
                     </div>;

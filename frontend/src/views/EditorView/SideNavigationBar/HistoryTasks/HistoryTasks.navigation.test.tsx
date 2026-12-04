@@ -34,7 +34,8 @@ it.each([Language.CHINESE, Language.ENGLISH])('includes the year in the history 
     expect(time).toHaveTextContent(/2026.*11:07/);
     expect(time).toHaveAttribute('datetime', lastModified.toISOString());
     expect(screen.getByText(language === Language.CHINESE
-        ? '图像, 1/1 张已标注' : 'Images, 1/1 images annotated')).toBeInTheDocument();
+        ? '1/1 张, 已标注' : '1/1 images, annotated')).toBeInTheDocument();
+    expect(time?.parentElement).toHaveTextContent(language === Language.CHINESE ? /, 图像$/ : /, Images$/);
 });
 
 it('opens history inside the mounted page and returns the writer to the selected task', async () => {
@@ -131,7 +132,8 @@ it('shows the same video title as the file queue', async () => {
     } as never]);
     render(<HistoryTasks language={Language.CHINESE}/>);
     expect(await screen.findByText('cat_7429360 (900 帧 @ 30fps)')).toBeInTheDocument();
-    expect(screen.getByText('视频, 880/900 帧已标注')).toBeInTheDocument();
+    expect(screen.getByText('880/900 帧, 已标注')).toBeInTheDocument();
+    expect(screen.getByText(/, 视频$/)).toBeInTheDocument();
 });
 
 it('refreshes history automatically without replacing the visible list or overlapping requests', async () => {
@@ -160,7 +162,7 @@ it('refreshes history automatically without replacing the visible list or overla
         expect(database.listAnnotatedProjects).toHaveBeenCalledTimes(2);
         await act(async () => { finish([{...task, projectName: 'after', labelCount: 2}]); });
         expect(screen.getByText('after')).toBeInTheDocument();
-        expect(screen.getByText('图像, 2/2 张已标注')).toBeInTheDocument();
+        expect(screen.getByText('2/2 张, 已标注')).toBeInTheDocument();
         expect(container.querySelector('.HistoryTasks__list')).toBe(list);
         expect(list.scrollTop).toBe(50);
         unmount();

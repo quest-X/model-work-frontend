@@ -213,13 +213,16 @@ describe('QueueActions video session ownership', () => {
     });
 
     it('allows an explicitly empty folder without treating it as a missing source', async () => {
-        const item = makeQueueItem({type: QueueItemType.FOLDER, file: undefined, files: []});
+        const item = makeQueueItem({name: 'coco8-pose', type: QueueItemType.FOLDER, file: undefined, files: []});
         useState(item, {isVideoMode: false, activeVideo: null, videos: [], activeVideoIndex: -1});
         jest.mocked(ImageRepository.getFileCacheSnapshot).mockReturnValue(null);
         jest.mocked(ImageRepository.restoreFileCache).mockReturnValue(null);
         await QueueActions.switchToQueueItem(item, []);
         expect(dispatched(Action.UPDATE_QUEUE_ITEM).at(-1)?.payload.updates?.status)
             .toBe(QueueItemStatus.COMPLETED);
+        expect(dispatched(Action.UPDATE_PROJECT_DATA).at(-1)).toMatchObject({
+            payload: {projectData: {name: 'coco8-pose'}},
+        });
     });
 
     it.each([QueueItemType.IMAGE, QueueItemType.FOLDER])('loads cached $type annotations without the original source', async type => {

@@ -20,6 +20,7 @@ import {
 import {
     updateActiveImageIndex,
     updateActiveLabelType,
+    updateActiveLabelViewType,
     updateImageData,
     updateLabelNames,
 } from '../store/labels/actionCreators';
@@ -109,10 +110,12 @@ export class ProjectRestoreService {
                 }));
             }
             store.dispatch(updateZoom(settings.zoom));
-            store.dispatch(updateImageDragModeStatus(settings.imageDragMode));
-            store.dispatch(updateSmartAnnotationActiveStatus(settings.smartAnnotationActive));
+            // 工具是临时交互状态；恢复项目内容时从可编辑的十字点工具开始。
+            store.dispatch(updateImageDragModeStatus(false));
+            store.dispatch(updateSmartAnnotationActiveStatus(false));
             store.dispatch(updateActiveImageIndex(settings.currentImageIndex));
-            store.dispatch(updateActiveLabelType(settings.activeLabelType as LabelType));
+            store.dispatch(updateActiveLabelType(LabelType.ALL));
+            store.dispatch(updateActiveLabelViewType(LabelType.ALL));
             return true;
         } catch (error) {
             console.error('恢复设置失败:', error);

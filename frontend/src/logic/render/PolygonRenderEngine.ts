@@ -243,6 +243,24 @@ export class PolygonRenderEngine extends BaseRenderEngine {
         this.drawOverlays(imageData, data);
     }
 
+    public drawExistingLabelsAndActiveEdit(data: EditorData): void {
+        this.drawExistingLabels(data);
+        if (this.isResizeInProgress()) this.drawActivelyResizeLabel(data);
+    }
+
+    public isPolygonEdgeUnderMouse(data: EditorData, polygonId?: string): boolean {
+        const imageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
+        if (!imageData || !data.mousePositionOnViewPortContent ||
+            store.getState().ai.imageAIStates.get(imageData.id)?.segmentationLabelsVisible === false) return false;
+        return imageData.labelPolygons.some(polygon =>
+            polygon.isVisible && (!polygonId || polygon.id === polygonId) &&
+            RenderEngineUtil.isMouseOverPolygon(
+                data.mousePositionOnViewPortContent,
+                RenderEngineUtil.transferPolygonFromImageToViewPortContent(polygon.vertices, data),
+                RenderEngineSettings.anchorHoverSize.width / 2,
+            ));
+    }
+
     /**
      * 渲染所有 labelPolygon.extra.overlays —— 通用自定义后处理图层。
      * 委托到 OverlayRenderEngine（同一套指令协议，所有视图共用）。
@@ -556,6 +574,7 @@ export class PolygonRenderEngine extends BaseRenderEngine {
     public getPolygonIdUnderMouse(data: EditorData): string | null {
         const imageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
         if (!imageData) return null;
+        if (store.getState().ai.imageAIStates.get(imageData.id)?.segmentationLabelsVisible === false) return null;
         const mouse = data.mousePositionOnViewPortContent;
         if (!mouse) return null;
 
