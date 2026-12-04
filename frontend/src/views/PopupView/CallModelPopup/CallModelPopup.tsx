@@ -200,6 +200,10 @@ export const CallModelPopup: React.FC<IProps> = ({
     const renderDemoContent = () => <div className='CallModelPopupContent CallModelPopupContent--demo'>
         {renderDemoModelGroup('detect', demoLabels.detection)}
         {renderDemoModelGroup('segment', demoLabels.segmentation)}
+        {renderDemoModelGroup('obb', demoLabels.obb)}
+        {renderDemoModelGroup('pose', demoLabels.pose)}
+        {renderDemoModelGroup('depth', demoLabels.depth)}
+        {renderDemoModelGroup('classify', demoLabels.classify)}
         {renderDemoModelGroup('ocr', demoLabels.ocr)}
     </div>;
 

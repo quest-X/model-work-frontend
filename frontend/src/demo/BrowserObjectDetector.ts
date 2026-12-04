@@ -1,8 +1,14 @@
-import type {YOLO} from '@ultralytics/yolo';
+import type {YOLO, Results} from '@ultralytics/yolo';
 import type {DetectionResult, InferenceParams} from '../ai/DetectionAPIDetector';
 
 export const BROWSER_DETECTION_MODEL = 'yolo26n.onnx';
 export const BROWSER_DETECTION_MODELS = ['yolo26n.onnx', 'yolo11n.onnx', 'yolov8n.onnx'] as const;
+export const BROWSER_TASK_MODELS = [
+    {name: 'yolo26n-seg.onnx', task: 'segment' as const},
+    {name: 'yolo26n-obb.onnx', task: 'obb' as const},
+    {name: 'yolo26n-pose.onnx', task: 'pose' as const},
+    {name: 'yolo26n-depth.onnx', task: 'depth' as const},
+];
 let selectedModel: string = BROWSER_DETECTION_MODEL;
 export const getBrowserDetector = (): string => selectedModel;
 
@@ -14,6 +20,9 @@ export const selectBrowserDetector = (name: string): void => {
 };
 
 const loadDetector = (name: string): Promise<YOLO> => {
+    const expectedTask = BROWSER_DETECTION_MODELS.some(model => model === name)
+        ? 'detect' : BROWSER_TASK_MODELS.find(model => model.name === name)?.task;
+    if (!expectedTask) return Promise.reject(new Error('Unsupported browser model'));
     if (!modelPromises.has(name)) {
         const promise = Promise.all([
             import('@ultralytics/yolo'),
@@ -24,7 +33,7 @@ const loadDetector = (name: string): Promise<YOLO> => {
                 ortBaseUrl: new URL('/models/ort/', window.location.origin),
                 device: 'cpu',
             });
-            if (model.task !== 'detect' || Object.keys(model.names).length === 0) {
+            if (model.task !== expectedTask || (expectedTask !== 'depth' && Object.keys(model.names).length === 0)) {
                 model.free();
                 throw new Error(`${name} 模型缺少检测任务或类别信息 / detection metadata is missing`);
             }
@@ -35,7 +44,12 @@ const loadDetector = (name: string): Promise<YOLO> => {
         });
         modelPromises.set(name, promise);
     }
-    return modelPromises.get(name)!;
+    return modelPromises.get(name) as Promise<YOLO>;
+};
+
+export const predictBrowserTask = async (blob: Blob, name: string): Promise<Results> => {
+    if (!BROWSER_TASK_MODELS.some(model => model.name === name)) throw new Error('Unsupported browser task model');
+    return (await loadDetector(name)).predict(blob);
 };
 
 export const browserDetectionClassNames = async (): Promise<string[]> => {

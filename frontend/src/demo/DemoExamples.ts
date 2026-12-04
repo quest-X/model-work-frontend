@@ -6,6 +6,7 @@ import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
 import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {isDemoMode} from './DemoMode';
+import {DEMO_MODEL_SELECTED, recommendedDemoModel} from './DemoInferenceCatalog';
 import samples from './UltralyticsSamples.json';
 
 const seededKey = 'opensight:ultralytics-examples:v1';
@@ -55,6 +56,8 @@ export async function openDemoExample(sample: typeof samples[number]): Promise<v
     if (workspace !== IndexedDBManager.getWorkspaceId()) return;
     if (!existing) store.dispatch(addQueueItem(item));
     await QueueActions.switchToQueueItem(item, store.getState().labels.imagesData);
+    const model = recommendedDemoModel(sample.id);
+    if (model) window.dispatchEvent(new CustomEvent(DEMO_MODEL_SELECTED, {detail: model}));
 }
 
 export const seedDemoExamples = async ({forCurrentQueue = false} = {}): Promise<void> => {

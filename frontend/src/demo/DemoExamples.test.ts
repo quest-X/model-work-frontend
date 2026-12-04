@@ -3,6 +3,7 @@ import {QueueActions} from '../logic/actions/QueueActions';
 import {IndexedDBManager} from '../utils/IndexedDBManager';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {demoHistoryExamples, getDemoExampleThumbnail, loadDemoExample, openDemoExample, seedDemoExamples} from './DemoExamples';
+import {DEMO_MODEL_SELECTED} from './DemoInferenceCatalog';
 
 jest.mock('../index', () => ({store: {getState: jest.fn(), dispatch: jest.fn()}}));
 jest.mock('../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
@@ -55,4 +56,17 @@ it('assigns different covers to overlapping COCO datasets', () => {
     expect(new Set(covers).size).toBe(ids.length);
     expect(covers[2]).toContain('000000000025.jpg');
     expect(covers[3]).toContain('000000000030.jpg');
+});
+
+it('selects the matching model when an example opens', async () => {
+    const selected = jest.fn();
+    window.addEventListener(DEMO_MODEL_SELECTED, selected);
+    try {
+        const dota = demoHistoryExamples.find(sample => sample.name === 'dota8');
+        if (!dota) throw new Error('DOTA8 example is missing');
+        await openDemoExample(dota);
+        expect(selected).toHaveBeenCalledWith(expect.objectContaining({detail: 'yolo26n-obb.onnx'}));
+    } finally {
+        window.removeEventListener(DEMO_MODEL_SELECTED, selected);
+    }
 });

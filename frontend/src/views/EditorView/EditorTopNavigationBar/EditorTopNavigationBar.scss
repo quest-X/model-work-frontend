@@ -182,6 +182,28 @@
   }
 }
 
+.BrowserTaskPreview {
+  position: fixed;
+  z-index: 10000;
+  top: 10vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(80vw, 900px);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #666;
+  border-radius: 6px;
+  background: #252525;
+  color: #eee;
+  box-shadow: 0 10px 36px #0009;
+
+  img { display: block; max-width: 100%; max-height: 65vh; margin: auto; }
+  p { margin: 8px 0 0; font-size: 12px; }
+  .BrowserTaskPreviewHeader { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  button { color: inherit; background: transparent; border: 0; font-size: 22px; cursor: pointer; }
+}
+
 .InferenceModelMenu {
     box-sizing: border-box;
     width: max-content;

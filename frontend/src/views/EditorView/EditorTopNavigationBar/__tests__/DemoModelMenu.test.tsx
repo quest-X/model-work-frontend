@@ -67,7 +67,10 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     expect(screen.getByText(/已选模型/)).toBeInTheDocument();
     expect(screen.getByText(/内置模型/)).toBeInTheDocument();
     expect(screen.getByText('Ultralytics 检测模型')).toBeInTheDocument();
-    expect(screen.getByText('Meta 分割模型')).toBeInTheDocument();
+    expect(screen.getByText('分割模型')).toBeInTheDocument();
+    expect(screen.getByText('旋转框检测')).toBeInTheDocument();
+    expect(screen.getByText('姿态估计')).toBeInTheDocument();
+    expect(screen.getByText('深度估计')).toBeInTheDocument();
     expect(screen.getByText('PaddleOCR 字符识别')).toBeInTheDocument();
     expect(screen.queryByText(/外部模型/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('ultralytics/yolo11n'));
@@ -90,10 +93,11 @@ it('selects the same browser models from the inference system popup', async () =
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
     await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
     expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
-        'Ultralytics 检测模型', 'Meta 分割模型', 'PaddleOCR 字符识别',
+        'Ultralytics 检测模型', '分割模型', '旋转框检测', '姿态估计', '深度估计',
+        '手写数字分类', 'PaddleOCR 字符识别',
     ]);
     expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile'})).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(5);
+    expect(screen.getAllByRole('radio')).toHaveLength(10);
 
     fireEvent.click(screen.getByRole('radio', {name: 'Meta/SAM ViT-B'}));
     fireEvent.click(screen.getByText('进入'));

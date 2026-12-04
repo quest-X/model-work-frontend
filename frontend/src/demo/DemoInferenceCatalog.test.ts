@@ -1,0 +1,21 @@
+import samples from './UltralyticsSamples.json';
+import {demoInferenceModels, recommendedDemoModel} from './DemoInferenceCatalog';
+
+it('assigns a real task model to every bundled dataset', () => {
+    expect(samples).toHaveLength(11);
+    for (const sample of samples) {
+        const recommended = recommendedDemoModel(sample.id);
+        expect(recommended).toBeDefined();
+        expect(demoInferenceModels.some(model => model.name === recommended)).toBe(true);
+    }
+    expect(recommendedDemoModel('demo-ultralytics-dota8')).toBe('yolo26n-obb.onnx');
+    expect(recommendedDemoModel('demo-ultralytics-coco8-pose')).toBe('yolo26n-pose.onnx');
+    expect(recommendedDemoModel('demo-ultralytics-coco8-seg')).toBe('yolo26n-seg.onnx');
+    expect(recommendedDemoModel('demo-ultralytics-mnist160')).toBe('mnist-8.onnx');
+    expect(recommendedDemoModel('user-imported-data')).toBeUndefined();
+});
+
+it('exposes each supported browser task in the catalog', () => {
+    expect(new Set(demoInferenceModels.map(model => model.task))).toEqual(
+        new Set(['detect', 'segment', 'obb', 'pose', 'depth', 'classify', 'ocr']));
+});

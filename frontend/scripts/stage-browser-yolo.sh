@@ -38,6 +38,18 @@ download https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.
 printf '%s  %s\n' 634279b40c07c6391472c51ad45b81ebc48706a9a1fe72dd3396322acd0c053b "$staging/yolo11n.onnx" | shasum -a 256 -c
 download https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.onnx "$staging/yolov8n.onnx"
 printf '%s  %s\n' b2bc52f40e8e1c532427d5bde3575a5d5b571b739fab2c6df443733ed1589cbd "$staging/yolov8n.onnx" | shasum -a 256 -c
+for model in \
+    yolo26n-seg.onnx:711e0ef837c677ae4006f65fe503a62a6b0529979f4828ed50b674a7482b7d2e \
+    yolo26n-obb.onnx:02f7c539600296d7389341280beb82da810b15dc09c54cf2bc70f7f610331b38 \
+    yolo26n-pose.onnx:93fc5e1d6b7690f33b4e1d60d6e9aec1cea14bdbc361bfae11778969be662078 \
+    yolo26n-depth.onnx:6583ec12521a7e75eacb209db63393158c7e0e772cda9fdad8c8c0fe74af2a1e; do
+    name=${model%%:*}
+    digest=${model#*:}
+    download "https://github.com/ultralytics/assets/releases/download/v8.4.0/$name" "$staging/$name"
+    printf '%s  %s\n' "$digest" "$staging/$name" | shasum -a 256 -c
+done
+download https://huggingface.co/onnxmodelzoo/mnist-8/resolve/a19f9a8c2333de1df9b03f10f5739f468b699a1a/mnist-8.onnx "$staging/mnist-8.onnx"
+printf '%s  %s\n' 2f06e72de813a8635c9bc0397ac447a601bdbfa7df4bebc278723b958831c9bf "$staging/mnist-8.onnx" | shasum -a 256 -c
 
 ort_archive="$staging/ort.tgz"
 download https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz "$ort_archive"
@@ -68,6 +80,7 @@ Export code: https://github.com/ultralytics/ultralytics/tree/v8.4.38
 Assets source: https://github.com/ultralytics/assets/tree/v8.4.0
 Additional detection models: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.onnx (SHA-256 634279b40c07c6391472c51ad45b81ebc48706a9a1fe72dd3396322acd0c053b)
 https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.onnx (SHA-256 b2bc52f40e8e1c532427d5bde3575a5d5b571b739fab2c6df443733ed1589cbd)
+Task models: yolo26n-seg/obb/pose/depth.onnx from the same v8.4.0 release; verified by SHA-256 during staging.
 License: AGPL-3.0, see Ultralytics-AGPL-3.0.txt
 License information: https://www.ultralytics.com/license
 
@@ -89,6 +102,11 @@ License: Apache-2.0, https://github.com/facebookresearch/segment-anything/blob/m
 Transformers.js 3.8.1: https://github.com/huggingface/transformers.js (Apache-2.0, see Transformers-js-Apache-2.0.txt)
 SAM runtime: ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4 (MIT)
 d3-contour 4.0.2: https://github.com/d3/d3-contour (ISC, see d3-contour-ISC.txt)
+
+ONNX Model Zoo MNIST-8 digit classifier
+Model: https://huggingface.co/onnxmodelzoo/mnist-8/tree/a19f9a8c2333de1df9b03f10f5739f468b699a1a
+SHA-256: 2f06e72de813a8635c9bc0397ac447a601bdbfa7df4bebc278723b958831c9bf
+License metadata: Apache-2.0; model card license section: MIT. See upstream model card for attribution and terms.
 
 PaddleOCR.js 0.4.2 and PaddleOCR PP-OCRv5 Mobile models
 Source: https://github.com/PaddlePaddle/PaddleOCR/tree/main/paddleocr-js
@@ -126,7 +144,7 @@ SOFTWARE.
 EOF
 
 mkdir -p "$output/models/ort"
-install -m 0644 "$staging/yolo26n.onnx" "$staging/yolo11n.onnx" "$staging/yolov8n.onnx" "$staging/NOTICE.txt" "$staging/ONNX-Runtime-MIT.txt" "$output/models/"
+install -m 0644 "$staging/"*.onnx "$staging/NOTICE.txt" "$staging/ONNX-Runtime-MIT.txt" "$output/models/"
 install -m 0644 node_modules/@ultralytics/yolo/LICENSE "$output/models/Ultralytics-AGPL-3.0.txt"
 install -m 0644 node_modules/@huggingface/transformers/LICENSE "$output/models/Transformers-js-Apache-2.0.txt"
 install -m 0644 node_modules/d3-contour/LICENSE "$output/models/d3-contour-ISC.txt"

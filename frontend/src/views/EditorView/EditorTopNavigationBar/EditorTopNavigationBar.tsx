@@ -40,7 +40,8 @@ import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
 import { isDemoMode } from '../../../demo/DemoMode';
 import {selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
 import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
-import {BROWSER_OCR_MODEL, DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {runBrowserTask, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
 
@@ -368,6 +369,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const [selectedModelNames, setSelectedModelNames] = useState<string[]>([]);
     const [useModelMultiSelect, setUseModelMultiSelect] = useState(false);
     const [runningModelLabel, setRunningModelLabel] = useState('');
+    const [browserTaskOutcome, setBrowserTaskOutcome] = useState<BrowserTaskOutcome | null>(null);
+    const [browserTaskRunning, setBrowserTaskRunning] = useState(false);
     const [retainedInferenceChoices, setRetainedInferenceChoices] = useState<InferenceChoice[]>([]);
     const multiInferenceCancelledRef = useRef(false);
     const pendingModelSwitchesRef = useRef<Map<string, Promise<boolean>>>(new Map());
@@ -451,7 +454,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             initializedRef.current = true;
             if (modelName === BROWSER_SAM_MODEL) {
                 ActiveModel.setSegmentation(modelName);
-            } else if (modelName !== BROWSER_OCR_MODEL) {
+            } else if (demoInferenceModels.find(entry => entry.name === modelName)?.task === 'detect') {
                 selectBrowserDetector(modelName);
             }
             setActiveModelName(modelName);
@@ -722,7 +725,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         entry => effectiveSelectedModelNames.includes(entry.name)
     ), [modelDropdownEntries, effectiveSelectedModelNames]);
     const isBrowserOcrSelected = isDemoMode && activeModelEntry?.task === 'ocr';
-    const isBrowserSamSelected = isDemoMode && activeModelEntry?.task === 'segment';
+    const isBrowserSamSelected = isDemoMode && activeModelName === BROWSER_SAM_MODEL;
+    const isBrowserTaskSelected = isDemoMode && !!activeModelEntry &&
+        (['obb', 'pose', 'depth', 'classify'].includes(activeModelEntry.task) ||
+            (activeModelEntry.task === 'segment' && !isBrowserSamSelected));
 
     // 当前选中项的显示文本
 
@@ -894,6 +900,31 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
     }, [language, updateFullImageInferenceStatus]);
 
+    const runSelectedBrowserTask = useCallback(async (activeImageData: ImageData) => {
+        setBrowserTaskRunning(true);
+        updateFullImageInferenceStatus(true);
+        setBrowserTaskOutcome(null);
+        const note = NotificationUtil.createInferenceProgressNotification();
+        store.dispatch(submitNewNotification(note));
+        try {
+            const outcome = await runBrowserTask(activeImageData, activeModelName);
+            setBrowserTaskOutcome(outcome);
+            store.dispatch(submitNewNotification(NotificationUtil.createSuccessNotification({
+                header: outcome.title, description: outcome.detail,
+            })));
+        } catch (error) {
+            store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
+                header: language === 'zh' ? '模型推理失败' : 'Model inference failed',
+                description: error instanceof Error ? error.message : String(error),
+            })));
+        } finally {
+            setBrowserTaskRunning(false);
+            updateFullImageInferenceStatus(false);
+            store.dispatch(deleteNotificationById(note.id));
+        }
+    }, [activeModelName, language, updateFullImageInferenceStatus]);
+
+    // eslint-disable-next-line complexity
     const runInference = useCallback(async () => {
         setShowInferenceMenu(false);
         if (isFullImageInferenceInProgress) {
@@ -919,6 +950,10 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
         if (isBrowserOcrSelected) {
             await runBrowserOcr(activeImageData);
+            return;
+        }
+        if (isBrowserTaskSelected) {
+            await runSelectedBrowserTask(activeImageData);
             return;
         }
 
@@ -969,6 +1004,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         isSegModel,
         isBrowserOcrSelected,
         runBrowserOcr,
+        isBrowserTaskSelected,
+        runSelectedBrowserTask,
         isBrowserSamSelected,
         updateActivePopupTypeAction,
         smartAnnotationActive,
@@ -1068,7 +1105,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     }, [selectDemoModel]);
 
     const toggleModel = (name: string) => {
-        if (isDemoMode && (name === BROWSER_SAM_MODEL || name === BROWSER_OCR_MODEL)) {
+        if (isDemoMode && demoInferenceModels.some(model => model.name === name && model.task !== 'detect')) {
             if (effectiveSelectedModelNames.includes(name)) {
                 setUseModelMultiSelect(true);
                 setSelectedModelNames([]);
@@ -1078,7 +1115,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             selectDemoModel(name);
             return;
         }
-        if (isBrowserSamSelected || isBrowserOcrSelected) {
+        if (isBrowserSamSelected || isBrowserOcrSelected || isBrowserTaskSelected) {
             selectDemoModel(name);
             return;
         }
@@ -1191,13 +1228,17 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 <details open><summary>{demoLabels.segmentation}</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'segment').map(renderModelRow)}
                 </details>
+                {(['obb', 'pose', 'depth', 'classify'] as const).map(task =>
+                    <details key={task} open><summary>{demoLabels[task]}</summary>
+                        {modelDropdownEntries.filter(entry => entry.task === task).map(renderModelRow)}
+                    </details>)}
                 <details open><summary>{demoLabels.ocr}</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'ocr').map(renderModelRow)}
                 </details>
             </details>
             <div className='InferenceMenuStatus'>{language === 'zh'
-                ? '首次推理需下载模型；SAM 约 376 MB。选择 SAM 后请点选目标，再点推理。'
-                : 'Models download on first use; SAM is about 376 MB. Select SAM, click the target, then run inference.'}</div>
+                ? '首次推理需下载模型；SAM 量化权重约 106 MB。选择 SAM 后请点选目标，再点推理。'
+                : 'Models download on first use; quantized SAM weights are about 106 MB. Select SAM, click the target, then run inference.'}</div>
         </>
     ) : (
         <>
@@ -1236,8 +1277,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const renderInferenceButton = () => (
         <button
             data-action='run-inference'
-            disabled={inferenceDisabled}
+            disabled={inferenceDisabled || browserTaskRunning}
             onClick={() => {
+                if (browserTaskRunning) return;
                 if (isFullImageInferenceInProgress) {
                     multiInferenceCancelledRef.current = true;
                     ocrRequest.current?.abort();
@@ -1247,7 +1289,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 }
             }}
             style={{
-                background: isFullImageInferenceInProgress ? '#c62828' : '#333',
+                background: isFullImageInferenceInProgress && !browserTaskRunning ? '#c62828' : '#333',
                 color: inferenceDisabled
                     ? '#666'
                     : isFullImageInferenceInProgress ? '#fff' : '#ccc',
@@ -1257,14 +1299,14 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 lineHeight: '16px',
                 padding: '0 10px',
                 fontSize: 11,
-                cursor: inferenceDisabled
+                cursor: inferenceDisabled || browserTaskRunning
                     ? 'not-allowed'
                     : 'pointer',
                 whiteSpace: 'nowrap',
                 boxSizing: 'border-box',
             }}
         >
-            {isFullImageInferenceInProgress
+            {browserTaskRunning ? (language === 'zh' ? '推理中' : 'Running') : isFullImageInferenceInProgress
                 ? (language === 'zh' ? '停止' : 'Stop')
                 : (() => {
                     const label = trackingMode
@@ -1531,6 +1573,15 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     return (
         <div className={getClassName()} ref={toolbarRef}>
             {renderToolbarContent()}
+            {browserTaskOutcome?.preview && <div className='BrowserTaskPreview' role='dialog'
+                aria-label={browserTaskOutcome.title}>
+                <div className='BrowserTaskPreviewHeader'>
+                    <strong>{browserTaskOutcome.title}</strong>
+                    <button type='button' onClick={() => setBrowserTaskOutcome(null)} aria-label='关闭预览'>×</button>
+                </div>
+                <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
+                <p>{browserTaskOutcome.detail}</p>
+            </div>}
         </div>
     );
 });

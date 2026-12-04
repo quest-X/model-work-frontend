@@ -33,6 +33,10 @@ export type LabelPoint = Annotation & {
     isCreatedByAI: boolean;
     status: LabelStatus;
     suggestedLabel: string;
+    confidence?: number;
+    poseGroupId?: string;
+    keypointIndex?: number;
+    annotationModel?: string;
 }
 
 export type LabelPolygon = Annotation & {
