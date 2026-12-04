@@ -2,6 +2,8 @@ import {FrameExtractorService} from '../../../services/FrameExtractorService';
 import {store} from '../../../index';
 import React from 'react';
 import './InferenceResultsView.scss';
+import {DepthInferenceResults} from './DepthInferenceResults';
+import type {BrowserDepthDetails, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
 import {connect, shallowEqual} from 'react-redux';
 import {AppState} from '../../../store';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
@@ -371,10 +373,12 @@ export const ResultImagePreview: React.FC<{
 
 interface OwnProps {
     previewImageId?: string;
+    classification?: Pick<BrowserTaskOutcome, 'title' | 'detail'>;
+    depth?: BrowserDepthDetails;
     onPreviewResult?: (selection: InferencePreviewSelection) => void;
 }
 
-interface IProps {
+interface IProps extends OwnProps {
     previewFrameNumber?: number;
     language: Language;
     suggestedLabelList: string[];
@@ -384,10 +388,9 @@ interface IProps {
     isVideoMode: boolean;
     updateSegmentationResults: (results: SegmentationResult[], imageId?: string) => void;
     updateActiveLabelId: (activeLabelId: string | null) => void;
-    onPreviewResult?: (selection: InferencePreviewSelection) => void;
 }
 
-const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult}) => {
+const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult, classification, depth}) => {
     const currentTexts = LanguageConfig[language];
     const zh = language === Language.CHINESE;
 
@@ -663,6 +666,25 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
         return () => controller.abort();
     }, [activeImageData, displayResults, imageId]);
 
+    const renderBrowserResults = () => <>
+        {classification && <section className="ResultsList"
+            aria-label={zh ? '图像分类结果' : 'Image classification result'}>
+            <div className="SectionTitle">{zh ? '图像分类' : 'Image classification'}</div>
+            <div className="ResultItem">
+                <div className="ResultLabel">{classification.title}</div>
+                <div>{classification.detail}</div>
+            </div>
+        </section>}
+        {depth && <DepthInferenceResults details={depth} language={language}/>}
+    </>;
+
+    const renderEmptyResults = () => classification || depth ? null : (
+        <div className="EmptyResults">
+            <img src="/ico/brain.png" alt="AI" className="EmptyIcon"/>
+            <div className="EmptyText">{currentTexts.aiInference.results.noResults}</div>
+        </div>
+    );
+
     return (
         <div className="InferenceResultsView" data-preview-frame={previewFrameNumber}>
             <div className="Header">
@@ -682,6 +704,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                 </div>
             )}
             <div className="Content">
+                {renderBrowserResults()}
                 {displayResults.length > 0 ? (
                     <div className="SegmentationResultsList">
                         {displayResults.map((result, index) => {
@@ -756,12 +779,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                             <div key={index} className="ResultItem"><div className="ResultLabel">{label}</div></div>
                         ))}
                     </div>
-                ) : (
-                    <div className="EmptyResults">
-                        <img src="/ico/brain.png" alt="AI" className="EmptyIcon"/>
-                        <div className="EmptyText">{currentTexts.aiInference.results.noResults}</div>
-                    </div>
-                )}
+                ) : renderEmptyResults()}
             </div>
         </div>
     );

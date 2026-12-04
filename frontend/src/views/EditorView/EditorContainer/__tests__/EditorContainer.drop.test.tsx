@@ -9,14 +9,26 @@ import {QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
 import EditorContainer from '../EditorContainer';
 import {createDroppedMediaQueueItems, openNewQueueBatch} from '../EditorFileImport';
 
-jest.mock('../../SideNavigationBar/SideNavigationBar', () => ({SideNavigationBar: () => null}));
+jest.mock('../../SideNavigationBar/SideNavigationBar', () => ({
+    SideNavigationBar: ({direction, renderContent}: {direction: string; renderContent: () => React.ReactNode}) =>
+        direction === 'RIGHT' ? <aside>{renderContent()}</aside> : null,
+}));
+jest.mock('../../SideNavigationBar/LabelsToolkit/LabelsToolkit', () => ({
+    __esModule: true, default: () => <div>label sidebar</div>,
+}));
 jest.mock('../../EditorTopNavigationBar/EditorTopNavigationBar', () => ({
     __esModule: true,
     default: ({onBrowserTaskOutcome}: {onBrowserTaskOutcome: (id: string, outcome: unknown) => void}) =>
-        <button type='button' onClick={() => onBrowserTaskOutcome('first-image',
-            {title: 'inline result', detail: 'processed frame', preview: 'data:image/png;base64,preview'})}>
-            show result
-        </button>,
+        <>
+            <button type='button' onClick={() => onBrowserTaskOutcome('first-image',
+                {title: 'inline result', detail: 'processed frame', preview: 'data:image/png;base64,preview'})}>
+                show result
+            </button>
+            <button type='button' onClick={() => onBrowserTaskOutcome('first-image',
+                {title: 'English_springer', detail: '置信度 72.4%', classification: true})}>
+                classify image
+            </button>
+        </>,
 }));
 jest.mock('../EditorViewportContent', () => ({EditorViewportContent: ({imageData, browserTaskOutcome}:
     {imageData?: unknown; browserTaskOutcome?: {title: string}}) =>
@@ -60,4 +72,20 @@ it('clears the inline result when the active frame changes', async () => {
     expect(screen.getByText(/inline result/)).toBeInTheDocument();
     store.dispatch(updateActiveImageIndex(1));
     await waitFor(() => expect(screen.queryByText(/inline result/)).not.toBeInTheDocument());
+});
+
+it('opens the inference sidebar for classification and keeps the canvas unsplit', () => {
+    const image = {...ImageDataUtil.createImageDataFromFileData(new File(['image'], 'dog.webp')),
+        id: 'first-image'};
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    render(<Provider store={store}><EditorContainer/></Provider>);
+
+    expect(screen.getByText('label sidebar')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'classify image'}));
+    const result = screen.getByRole('region', {name: '图像分类结果'});
+    expect(result).toHaveTextContent('English_springer');
+    expect(result).toHaveTextContent('置信度 72.4%');
+    expect(screen.getByText('occupied canvas')).toBeInTheDocument();
+    expect(screen.queryByText('label sidebar')).not.toBeInTheDocument();
 });

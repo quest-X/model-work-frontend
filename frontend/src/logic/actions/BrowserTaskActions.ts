@@ -27,7 +27,7 @@ export type BrowserDepthDetails = {
     visualization: typeof BROWSER_DEPTH_VISUALIZATION;
 };
 
-export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; depth?: BrowserDepthDetails};
+export type BrowserTaskOutcome = {title: string; detail: string; preview?: string; depth?: BrowserDepthDetails; classification?: true};
 
 export function obbCorners(box: Results['obb'][number], scaleX = 1, scaleY = 1): [number, number][] {
     const cosine = Math.cos(box.angle), sine = Math.sin(box.angle);
@@ -204,7 +204,9 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
     }
     if (results.task === 'classify') {
         if (!results.probs) throw new Error('分类模型未返回概率');
-        return {title: results.probs.name, detail: `置信度 ${(results.probs.top1conf * 100).toFixed(1)}%`};
+        const confidence = (results.probs.top1conf * 100).toFixed(1);
+        return {title: results.probs.name, classification: true,
+            detail: state.general.language === 'zh' ? `置信度 ${confidence}%` : `Confidence ${confidence}%`};
     }
     if (results.task === 'depth') return depthOutcome(prepared, results, modelName, assertCurrentImage);
     throw new Error(`Unsupported browser task: ${results.task}`);

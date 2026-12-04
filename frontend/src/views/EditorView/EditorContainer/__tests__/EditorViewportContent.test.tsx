@@ -49,8 +49,10 @@ it('places the original and inference result side by side without a dialog', () 
     view.rerender(<EditorViewportContent {...props} isVideoMode={true}/>);
     expect(screen.getByText('video viewport')).toBeInTheDocument();
     expect(screen.getByLabelText('处理结果')).toBeInTheDocument();
-    view.rerender(<EditorViewportContent {...props} browserTaskOutcome={null}/>);
+    view.rerender(<EditorViewportContent {...props}
+        browserTaskOutcome={{classification: true, title: 'English_springer', detail: '置信度 72.4%'}}/>);
     expect(screen.queryByLabelText('处理结果')).not.toBeInTheDocument();
+    expect(screen.queryByText('原图')).not.toBeInTheDocument();
 });
 
 it('shows a result crop in the same side column and closes that column', () => {

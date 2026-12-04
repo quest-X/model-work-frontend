@@ -38,7 +38,7 @@ function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutco
     if (inferencePreview) return <ResultImagePreview
         result={inferencePreview.result} image={inferencePreview.image}
         language={language} onClose={onCloseInferencePreview}/>;
-    if (!browserTaskOutcome) return null;
+    if (!browserTaskOutcome?.preview) return null;
     return <div className='BrowserTaskResultPane'
         aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
         <div className='BrowserTaskResultHeader'>
@@ -52,9 +52,9 @@ function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutco
             <button type='button' onClick={onCloseBrowserTaskOutcome}
                 aria-label={language === Language.CHINESE ? '关闭处理结果' : 'Close result'}>×</button>
         </div>
-        {browserTaskOutcome.preview && <div className='BrowserTaskResultImage'>
+        <div className='BrowserTaskResultImage'>
             <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
-        </div>}
+        </div>
         <p>{browserTaskOutcome.detail}</p>
     </div>;
 }
@@ -62,7 +62,7 @@ function renderResultPane({language, browserTaskOutcome, onCloseBrowserTaskOutco
 export const EditorViewportContent: React.FC<Props> = (props) => {
     const {language, isVideoMode, imageData, totalImageCount, size,
         videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, inferencePreview} = props;
-    const hasResult = Boolean(inferencePreview || browserTaskOutcome);
+    const hasResult = Boolean(inferencePreview || browserTaskOutcome?.preview);
     React.useLayoutEffect(() => {
         if (!EditorModel.editor || !EditorModel.canvas) return;
         ViewPortActions.updateViewPortSize();

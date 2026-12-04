@@ -45,6 +45,12 @@
     align-items: center;
     align-content: flex-start;
 
+    > .DepthInferenceResults {
+      height: auto;
+      flex: none;
+      overflow: visible;
+    }
+
     .ResultsList {
       align-self: stretch;
       padding: 10px;
