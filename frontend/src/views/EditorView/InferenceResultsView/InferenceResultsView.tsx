@@ -1,6 +1,7 @@
 import {FrameExtractorService} from '../../../services/FrameExtractorService';
 import {store} from '../../../index';
 import React from 'react';
+import {Dialog, DialogContent, DialogTitle, IconButton} from '@mui/material';
 import './InferenceResultsView.scss';
 import {connect, shallowEqual} from 'react-redux';
 import {AppState} from '../../../store';
@@ -135,7 +136,7 @@ async function resolveThumbnailSource(
     });
 }
 
-function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promise<Blob | null> {
+function cropThumbnail(source: CanvasImageSource, result: DisplayResult, preview = false): Promise<Blob | null> {
     return new Promise(resolve => {
         try {
             const canvas = document.createElement('canvas');
@@ -145,8 +146,6 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promis
                 return;
             }
 
-            canvas.width = THUMBNAIL_SIZE;
-            canvas.height = THUMBNAIL_SIZE;
             const {x1, y1, x2, y2} = result.bbox;
             const width = x2 - x1;
             const height = y2 - y1;
@@ -155,6 +154,10 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promis
                 return;
             }
 
+            const scale = preview ? Math.min(1, 2048 / Math.max(width, height)) : 0;
+            canvas.width = preview ? Math.max(1, Math.round(width * scale)) : THUMBNAIL_SIZE;
+            canvas.height = preview ? Math.max(1, Math.round(height * scale)) : THUMBNAIL_SIZE;
+
             const maskPolygon: [number, number][] | undefined =
                 Array.isArray(result.mask) ? result.mask
                 : result.mask?.mask_data ? result.mask.mask_data
@@ -162,11 +165,11 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promis
 
             if (maskPolygon && maskPolygon.length > 2) {
                 context.fillStyle = '#000';
-                context.fillRect(0, 0, THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+                context.fillRect(0, 0, canvas.width, canvas.height);
                 context.save();
                 context.beginPath();
-                const scaleX = THUMBNAIL_SIZE / width;
-                const scaleY = THUMBNAIL_SIZE / height;
+                const scaleX = canvas.width / width;
+                const scaleY = canvas.height / height;
                 maskPolygon.forEach(([maskX, maskY], index) => {
                     const canvasX = (maskX - x1) * scaleX;
                     const canvasY = (maskY - y1) * scaleY;
@@ -183,8 +186,8 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promis
                     height,
                     0,
                     0,
-                    THUMBNAIL_SIZE,
-                    THUMBNAIL_SIZE
+                    canvas.width,
+                    canvas.height
                 );
                 context.restore();
             } else {
@@ -196,8 +199,8 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult): Promis
                     height,
                     0,
                     0,
-                    THUMBNAIL_SIZE,
-                    THUMBNAIL_SIZE
+                    canvas.width,
+                    canvas.height
                 );
             }
 
@@ -223,6 +226,54 @@ function renderThumbnail(
     return <div className="NoThumbnail"><span>📷</span></div>;
 }
 
+const ResultImagePreview: React.FC<{
+    result: DisplayResult | null;
+    image: ImageData | null;
+    language: Language;
+    onClose: () => void;
+}> = ({result, image, language, onClose}) => {
+    const zh = language === Language.CHINESE;
+    const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+    const [previewFailed, setPreviewFailed] = React.useState(false);
+
+    React.useEffect(() => {
+        if (!result || !image) return undefined;
+        const controller = new AbortController();
+        let objectUrl: string | null = null;
+        setPreviewUrl(null);
+        setPreviewFailed(false);
+        void (async () => {
+            const source = await resolveThumbnailSource(image, controller.signal);
+            const blob = source && await cropThumbnail(source, result, true);
+            if (controller.signal.aborted) return;
+            if (!blob) { setPreviewFailed(true); return; }
+            objectUrl = URL.createObjectURL(blob);
+            setPreviewUrl(objectUrl);
+        })().catch(() => { if (!controller.signal.aborted) setPreviewFailed(true); });
+        return () => {
+            controller.abort();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [result, image?.id, image?.fileData]);
+
+    return (
+        <Dialog open={Boolean(result)} onClose={() => onClose()}
+                aria-label={zh ? '图片预览' : 'Image preview'} maxWidth="lg">
+                <DialogTitle>{zh ? '图片预览' : 'Image preview'}</DialogTitle>
+                <IconButton aria-label={zh ? '关闭' : 'Close'} onClick={onClose}
+                    style={{position: 'absolute', right: 12, top: 8}}>×</IconButton>
+                <DialogContent>
+                    {previewUrl && <img src={previewUrl} alt={result?.info?.name || result?.class_name}
+                        style={{display: 'block', maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain'}}/>}
+                    {!previewUrl && <p role={previewFailed ? 'alert' : 'status'}>
+                        {previewFailed ? (zh ? '图片加载失败' : 'Image could not be loaded')
+                            : (zh ? '正在加载图片…' : 'Loading image…')}
+                    </p>}
+                </DialogContent>
+        </Dialog>
+    );
+};
+
 interface OwnProps { previewImageId?: string; }
 
 interface IProps {
@@ -242,6 +293,8 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
     const zh = language === Language.CHINESE;
 
     const [activeTab, setActiveTab] = React.useState<'all' | 'detect' | 'segment'>('all');
+    const [previewResult, setPreviewResult] = React.useState<DisplayResult | null>(null);
+    React.useEffect(() => { setPreviewResult(null); }, [activeImageData?.id]);
 
     /** 返回与 result 最匹配的标注对象的 ID（labelPolygon 或 labelRect），找不到返回 null */
     const findBestMatchingLabelId = (result: DisplayResult): string | null => {
@@ -512,6 +565,8 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
 
     return (
         <div className="InferenceResultsView" data-preview-frame={previewFrameNumber}>
+            <ResultImagePreview result={previewResult} image={activeImageData} language={language}
+                onClose={() => setPreviewResult(null)}/>
             <div className="Header">
                 <div className="HeaderText">{currentTexts.aiInference.results.title}{previewFrameNumber ? ` · ${zh ? "帧" : "Frame"} ${previewFrameNumber}` : ""}</div>
             </div>
@@ -556,14 +611,17 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                                 </div>
                                 <div className="ResultContent">
                                     <div className="ThumbnailContainer">
-                                        <div className="Thumbnail">
+                                        <button type="button" className="Thumbnail"
+                                            disabled={!thumbnailUrl}
+                                            aria-label={zh ? '查看图片' : 'View image'}
+                                            onClick={event => { event.stopPropagation(); setPreviewResult(displayResult); }}>
                                             {renderThumbnail(
                                                 thumbnailUrl,
                                                 !!activeImageData?.fileData,
                                                 thumbnailFailed,
                                                 `${result.info?.name || result.class_name} thumbnail`
                                             )}
-                                        </div>
+                                        </button>
                                     </div>
                                     <div className="ResultDetails">
                                         <div className="DetailRow">

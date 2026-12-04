@@ -202,3 +202,16 @@ it('crops native video results from the requested frame even when playback is on
     unmount();
     expect(signal.aborted).toBe(true);
 });
+
+it('opens the clicked result crop in a dialog and closes it without selecting the result', async () => {
+    const rect = {...LabelUtil.createLabelRect('person', {x: 30, y: 0, width: 10, height: 10}),
+        id: 'preview-rect', isCreatedByAI: true, confidence: 0.9};
+    testStore.dispatch(updateImageData([{...image(), labelRects: [rect]}]));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    fireEvent.click(await screen.findByRole('button', {name: 'View image'}));
+    expect(screen.getByRole('dialog', {name: 'Image preview'})).toBeInTheDocument();
+    expect(testStore.getState().labels.activeLabelId).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Close'}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});

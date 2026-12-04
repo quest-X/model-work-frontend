@@ -186,6 +186,12 @@
               border: 1px solid rgba(255, 255, 255, 0.2);
               background-color: rgba(0, 0, 0, 0.3);
               position: relative;
+              padding: 0;
+              cursor: zoom-in;
+
+              &:disabled {
+                cursor: default;
+              }
 
               .ThumbnailImage {
                 width: 100%;
