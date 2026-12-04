@@ -10,9 +10,9 @@ import {labelsReducer} from '../../../store/labels/reducer';
 import {aiReducer} from '../../../store/ai/reducer';
 import {generalReducer} from '../../../store/general/reducer';
 import {videoReducer} from '../../../store/video/reducer';
-import {updateImageData, updateActiveImageIndex} from '../../../store/labels/actionCreators';
+import {updateImageData, updateActiveImageIndex, updateActiveLabelType} from '../../../store/labels/actionCreators';
 import {updateFullImageInferenceStatus} from '../../../store/ai/actionCreators';
-import {updateSmartAnnotationActiveStatus} from '../../../store/general/actionCreators';
+import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../store/general/actionCreators';
 import {addVideoData, updateVideoMode} from '../../../store/video/actionCreators';
 import {LabelStatus} from '../../../data/enums/LabelStatus';
 import {LanguageConfig} from '../../../data/LanguageConfig';
@@ -85,6 +85,33 @@ afterEach(() => {
     AIDetectionActions.flushPendingImageUpdates();
     jest.restoreAllMocks();
     global.createImageBitmap = originalCreateImageBitmap;
+});
+
+it.each(['eraser', 'smart annotation'])('shows single-image detection boxes with %s active after a polygon tool restore', async mode => {
+    const [image] = makeImages(1);
+    useImages([image]);
+    testStore.dispatch(updateActiveImageIndex(0));
+    testStore.dispatch(updateActiveLabelType(LabelType.POLYGON));
+    testStore.dispatch(updateEraserMode(mode === 'eraser'));
+    testStore.dispatch(updateSmartAnnotationActiveStatus(mode === 'smart annotation'));
+    jest.spyOn(DetectionAPIDetector, 'predict').mockImplementation(async (_image, onSuccess) => {
+        onSuccess([detection]);
+    });
+    const completed = new Promise<void>(resolve => {
+        window.addEventListener('singleInferenceComplete', () => resolve(), {once: true});
+    });
+
+    AIDetectionActions.detectObjects(image);
+    await completed;
+
+    const {general, labels} = testStore.getState();
+    expect(labels.imagesData[0].labelRects[0]).toMatchObject({
+        isVisible: true, rect: {x: 1, y: 2, width: 10, height: 20},
+    });
+    expect(labels.activeLabelViewType).toBe(LabelType.RECT);
+    expect(labels.activeLabelType).toBe(LabelType.ALL);
+    expect(general.eraserMode).toBe(mode === 'eraser');
+    expect(general.smartAnnotationActive).toBe(mode === 'smart annotation');
 });
 
 it('detects chunks of eight, skips prior AI results and keeps manual labels on a partial batch failure', async () => {

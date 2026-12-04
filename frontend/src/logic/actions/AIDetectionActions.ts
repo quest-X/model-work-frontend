@@ -734,8 +734,11 @@ export class AIDetectionActions {
 
     private static showDetectionLabels(): void {
         store.dispatch(updateActiveLabelViewType(LabelType.RECT));
-        if (!store.getState().general.smartAnnotationActive && !store.getState().general.eraserMode) {
-            store.dispatch(updateActiveLabelType(LabelType.RECT));
+        const {general, labels} = store.getState();
+        // Smart annotation and erasing route their input through the all-labels renderer.
+        const tool = general.smartAnnotationActive || general.eraserMode ? LabelType.ALL : LabelType.RECT;
+        if (labels.activeLabelType !== tool) {
+            store.dispatch(updateActiveLabelType(tool));
         }
     }
 
@@ -934,8 +937,6 @@ export class AIDetectionActions {
         // 单次 dispatch 更新全部图像数据
         if (modified) {
             store.dispatch(updateImageData(currentImagesData));
-            // 批量推理出检测框后自动切到检测标签页（view + tool 同步）
-            // 橡皮擦激活时不强制切换工具，避免中断用户的擦除操作
             this.showDetectionLabels();
             // 同步缓存到 EditorModel，供播放时 handleVideoTimeUpdate 立即读取
             // （避免 imagesDataRef 在 React 重渲染前读到旧数据导致 rects=0）
