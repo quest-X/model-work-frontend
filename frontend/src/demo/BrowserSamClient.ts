@@ -1,3 +1,4 @@
+import {reportBrowserModelStage} from './BrowserModelStage';
 import type {SegmentationResult} from '../ai/SegmentationAPIDetector';
 
 type Prompt = {points?: [number, number][]; pointLabels?: number[]; bbox?: [number, number, number, number]};
@@ -13,6 +14,10 @@ export function predictWithBrowserSam(blob: Blob, prompt: Prompt): Promise<Segme
         worker.onmessage = ({data}: MessageEvent) => {
             const request = pending.get(data.id);
             if (!request) return;
+            if (data.stage) {
+                reportBrowserModelStage(data.stage);
+                return;
+            }
             pending.delete(data.id);
             if (data.error) request.reject(new Error(data.error));
             else request.resolve(data.results);

@@ -1,3 +1,4 @@
+import {reportBrowserModelStage} from './BrowserModelStage';
 import type {PaddleOCR} from '@paddleocr/paddleocr-js';
 
 type BrowserOcr = Awaited<ReturnType<typeof PaddleOCR.create>>;
@@ -30,12 +31,16 @@ async function loadOcr(): Promise<BrowserOcr> {
 }
 
 export async function recognizeBrowserText(image: Blob, signal: AbortSignal): Promise<OCRRegion[]> {
-    model ??= loadOcr().catch(error => {
-        model = undefined;
-        throw error;
-    });
+    if (!model) {
+        reportBrowserModelStage('prepare');
+        model = loadOcr().catch(error => {
+            model = undefined;
+            throw error;
+        });
+    }
     const ocr = await model;
     if (signal.aborted) throw new DOMException('OCR cancelled', 'AbortError');
+    reportBrowserModelStage('infer');
     const [result] = await ocr.predict(image);
     return result.items.map(({text, score, poly}) => {
         const x = poly.map(point => point[0]);

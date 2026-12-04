@@ -1,6 +1,8 @@
 import {contours} from 'd3-contour';
 import type {SegmentationResult} from '../ai/SegmentationAPIDetector';
 
+import type {BrowserModelStage} from './BrowserModelStage';
+
 export const BROWSER_SAM_MODEL = 'sam_vit_b.onnx';
 const MODEL_ID = 'onnx-community/sam-vit-base-ONNX';
 const REVISION = '0a968b695af3aa98829b5daadc574daf7231c778';
@@ -9,13 +11,19 @@ type Prompt = {points?: [number, number][]; pointLabels?: number[]; bbox?: [numb
 type SamRuntime = Awaited<ReturnType<typeof createRuntime>>;
 let runtimePromise: Promise<SamRuntime> | undefined;
 
-async function createRuntime() {
+async function createRuntime(onStage?: (stage: BrowserModelStage) => void) {
     const {SamModel, AutoProcessor, RawImage, env} = await import('@huggingface/transformers');
     if (env.backends.onnx.wasm) {
         env.backends.onnx.wasm.wasmPaths = new URL('/models/sam-ort/', self.location.origin).href;
         env.backends.onnx.wasm.numThreads = 1;
     }
-    const options = {revision: REVISION, dtype: 'q8' as const, device: 'wasm' as const};
+    onStage?.('download');
+    const options = {revision: REVISION, dtype: 'q8' as const, device: 'wasm' as const,
+        progress_callback: ({status}: {status: string}) => {
+            if (status === 'progress') onStage?.('download');
+            if (status === 'done') onStage?.('load');
+        },
+    };
     const [model, processor] = await Promise.all([
         SamModel.from_pretrained(MODEL_ID, options), AutoProcessor.from_pretrained(MODEL_ID, options),
     ]);
@@ -35,15 +43,18 @@ export function maskToPolygon(mask: Uint8Array, width: number, height: number): 
         .map(([x, y]) => [Math.max(0, Math.min(width, x)), Math.max(0, Math.min(height, y))]);
 }
 
-export async function predictWithBrowserSam(blob: Blob, prompt: Prompt): Promise<SegmentationResult[]> {
+export async function predictWithBrowserSam(
+    blob: Blob, prompt: Prompt, onStage?: (stage: BrowserModelStage) => void,
+): Promise<SegmentationResult[]> {
     if (!prompt.points?.length || prompt.bbox) throw new Error('此 SAM 模型支持点提示，请在目标上点击放置提示点。');
-    if (!runtimePromise) runtimePromise = createRuntime().catch(error => {runtimePromise = undefined; throw error;});
+    if (!runtimePromise) runtimePromise = createRuntime(onStage).catch(error => {runtimePromise = undefined; throw error;});
     const {model, processor, RawImage} = await runtimePromise;
     const image = await RawImage.read(blob);
     const inputs = await processor(image, {
         input_points: [prompt.points],
         input_labels: [prompt.pointLabels || prompt.points.map(() => 1)],
     });
+    onStage?.('infer');
     const output = await model(inputs);
     const samProcessor = processor as typeof processor & {
         post_process_masks: (masks: unknown, sizes: unknown, reshaped: unknown) => Promise<Array<{data: Uint8Array}>>;

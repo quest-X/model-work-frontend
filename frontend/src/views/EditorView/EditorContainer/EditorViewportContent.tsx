@@ -23,14 +23,18 @@ interface Props {
     isDragActive: boolean;
     openFileDialog: () => void;
     browserTaskOutcome?: BrowserTaskOutcome | null;
+    browserTaskOutcomes?: BrowserTaskOutcome[] | null;
+    selectedBrowserResult?: number;
+    onSelectBrowserResult?: (index: number) => void;
     onCloseBrowserTaskOutcome?: () => void;
 }
 
 export const EditorViewportContent: React.FC<Props> = ({
     language, isVideoMode, imageData, totalImageCount, size,
     videoProcessing, isDragActive, openFileDialog, browserTaskOutcome, onCloseBrowserTaskOutcome,
+    browserTaskOutcomes, selectedBrowserResult, onSelectBrowserResult,
 }) => {
-    const hasResult = Boolean(browserTaskOutcome?.preview);
+    const hasResult = Boolean(browserTaskOutcome);
     React.useLayoutEffect(() => {
         if (!EditorModel.editor || !EditorModel.canvas) return;
         ViewPortActions.updateViewPortSize();
@@ -41,13 +45,19 @@ export const EditorViewportContent: React.FC<Props> = ({
     const resultPane = hasResult ? <div className='BrowserTaskResultPane'
         aria-label={language === Language.CHINESE ? '处理结果' : 'Processed result'}>
         <div className='BrowserTaskResultHeader'>
-            <strong>{browserTaskOutcome.title}</strong>
+            {browserTaskOutcomes?.length > 1 ? <select
+                aria-label={language === Language.CHINESE ? '选择处理结果' : 'Select result'}
+                value={selectedBrowserResult} onChange={event => onSelectBrowserResult(Number(event.target.value))}
+            >
+                {browserTaskOutcomes.map((outcome, index) =>
+                    <option key={index} value={index}>{outcome.title}</option>)}
+            </select> : <strong>{browserTaskOutcome.title}</strong>}
             <button type='button' onClick={onCloseBrowserTaskOutcome}
                 aria-label={language === Language.CHINESE ? '关闭处理结果' : 'Close result'}>×</button>
         </div>
-        <div className='BrowserTaskResultImage'>
+        {browserTaskOutcome.preview && <div className='BrowserTaskResultImage'>
             <img src={browserTaskOutcome.preview} alt={browserTaskOutcome.title}/>
-        </div>
+        </div>}
         <p>{browserTaskOutcome.detail}</p>
     </div> : null;
     if (isVideoMode) return <VideoEditor editorSize={size} resultPane={resultPane} key='video-editor'/>;

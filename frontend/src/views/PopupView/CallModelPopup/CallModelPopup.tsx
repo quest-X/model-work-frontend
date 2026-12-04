@@ -11,7 +11,7 @@ import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import {AIModel} from '../../../store/aimodels/types';
 import {getDefaultCoreServiceBase, resolveEngineBaseUrl} from '../../../utils/DefaultBackendUrl';
 import {isDemoMode} from '../../../demo/DemoMode';
-import {DEMO_MODEL_SELECTED, demoInferenceLabels, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
+import {DEMO_MODEL_SELECTED, demoInferenceModels} from '../../../demo/DemoInferenceCatalog';
 
 export interface YOLOModelFamily {
     id: string;
@@ -181,13 +181,12 @@ export const CallModelPopup: React.FC<IProps> = ({
     const hasCoreEngine = coreEngines.length > 0;
 
     const zhTexts = language === Language.CHINESE;
-    const demoLabels = demoInferenceLabels(zhTexts);
 
-    const renderDemoModelGroup = (task: typeof demoInferenceModels[number]['task'], title: string) =>
+    const renderDemoModelGroup = (prefix: string, title: string) =>
         <section className='ModelSection' aria-label={title}>
             <h2 className='SectionHeader'>{title}</h2>
             <div className='Options'>
-                {demoInferenceModels.filter(model => model.task === task).map(model =>
+                {demoInferenceModels.filter(model => model.displayName.startsWith(prefix)).map(model =>
                     <label className='OptionsItem' key={model.name}>
                         <input type='radio' name='demo-inference-model' checked={selectedId === model.name}
                             onChange={() => setSelectedId(model.name)}/>
@@ -198,13 +197,9 @@ export const CallModelPopup: React.FC<IProps> = ({
         </section>;
 
     const renderDemoContent = () => <div className='CallModelPopupContent CallModelPopupContent--demo'>
-        {renderDemoModelGroup('detect', demoLabels.detection)}
-        {renderDemoModelGroup('segment', demoLabels.segmentation)}
-        {renderDemoModelGroup('obb', demoLabels.obb)}
-        {renderDemoModelGroup('pose', demoLabels.pose)}
-        {renderDemoModelGroup('depth', demoLabels.depth)}
-        {renderDemoModelGroup('classify', demoLabels.classify)}
-        {renderDemoModelGroup('ocr', demoLabels.ocr)}
+        {renderDemoModelGroup('ultralytics/', 'Ultralytics')}
+        {renderDemoModelGroup('Meta/', 'Meta')}
+        {renderDemoModelGroup('PP-OCR', 'Baidu')}
     </div>;
 
     // Existing model-family rendering intentionally keeps all platform branches together.

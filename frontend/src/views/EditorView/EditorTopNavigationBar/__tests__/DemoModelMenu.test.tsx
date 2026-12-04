@@ -68,21 +68,16 @@ it('offers selected and built-in model groups and switches YOLO and SAM', async 
     fireEvent.click(screen.getByTitle('ultralytics/yolo26n'));
     expect(screen.getByText(/已选模型/)).toBeInTheDocument();
     expect(screen.getByText(/内置模型/)).toBeInTheDocument();
-    expect(screen.getByText('Ultralytics 检测模型')).toBeInTheDocument();
-    expect(screen.getByText('分割模型')).toBeInTheDocument();
-    expect(screen.getByText('旋转框检测')).toBeInTheDocument();
-    expect(screen.getByText('姿态估计')).toBeInTheDocument();
-    expect(screen.getByText('深度估计')).toBeInTheDocument();
-    expect(screen.getByText('PaddleOCR 字符识别')).toBeInTheDocument();
+    expect(screen.getByText('Ultralytics')).toBeInTheDocument();
+    expect(screen.getByText('Meta')).toBeInTheDocument();
+    expect(screen.getByText('Baidu')).toBeInTheDocument();
     expect(screen.queryByText(/外部模型/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('ultralytics/yolo11n'));
-    expect(getBrowserDetector()).toBe('yolo11n.onnx');
-    expect(screen.getByText(/已选模型 \(2\)/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Meta/SAM ViT-B'));
-    expect(store.getState().general.smartAnnotationActive).toBe(true);
-    expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
-    expect(store.getState().general.eraserMode).toBe(false);
-    expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-pose'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'Meta/SAM ViT-B'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    expect(screen.getByText(/已选模型 \(4\)/)).toBeInTheDocument();
+    expect(getBrowserDetector()).toBe('yolo26n.onnx');
+
 });
 
 it('selects the same browser models from the inference system popup', async () => {
@@ -95,21 +90,20 @@ it('selects the same browser models from the inference system popup', async () =
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
     await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
     expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
-        'Ultralytics 检测模型', '分割模型', '旋转框检测', '姿态估计', '深度估计',
-        '手写数字分类', 'PaddleOCR 字符识别',
+        'Ultralytics', 'Meta', 'Baidu',
     ]);
     expect(screen.getByRole('radio', {name: 'PP-OCRv5 Mobile'})).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(10);
+    expect(screen.getAllByRole('radio')).toHaveLength(9);
 
     fireEvent.click(screen.getByRole('radio', {name: 'Meta/SAM ViT-B'}));
     fireEvent.click(screen.getByText('进入'));
     expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
     expect(store.getState().general.smartAnnotationActive).toBe(true);
 
-    fireEvent.click(screen.getByRole('radio', {name: 'ultralytics/yolov8n'}));
+    fireEvent.click(screen.getByRole('radio', {name: 'ultralytics/yolo26n'}));
     fireEvent.click(screen.getByText('进入'));
-    expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolov8n');
-    expect(getBrowserDetector()).toBe('yolov8n.onnx');
+    expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n');
+    expect(getBrowserDetector()).toBe('yolo26n.onnx');
     expect(store.getState().general.smartAnnotationActive).toBe(false);
     expect(updatePopup).not.toHaveBeenCalled();
     expect(jest.mocked(fetch).mock.calls.every(([input]) => !String(input).includes('/load-model'))).toBe(true);
@@ -122,6 +116,7 @@ it('runs the selected OCR model on the current media through the inference butto
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
     await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
     fireEvent.click(toolbarModel);
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
     fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
     expect(toolbarModel).toHaveAttribute('title', 'PP-OCRv5 Mobile');
     expect(screen.getByText(/已选模型 \(1\)/)).toBeInTheDocument();
@@ -144,11 +139,35 @@ it('sends browser inference results to the canvas instead of opening a dialog', 
     const toolbarModel = container.querySelector('[data-action="select-inference-model"]');
     await waitFor(() => expect(toolbarModel).toHaveAttribute('title', 'ultralytics/yolo26n'));
     fireEvent.click(toolbarModel);
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
     fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-pose'}));
     await act(async () => {fireEvent.click(screen.getByRole('button', {name: '推理 x1'}));});
     expect(runBrowserTask).toHaveBeenCalledWith(image, 'yolo26n-pose.onnx');
     expect(onOutcome.mock.calls).toEqual([[image.id, null], [image.id, outcome]]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('runs selected task models and OCR in order', async () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'sample.png'));
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    jest.mocked(runBrowserTask).mockClear().mockResolvedValue({title: 'ok', detail: 'ok'});
+    jest.mocked(recognizeCurrentImage).mockClear();
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    const model = container.querySelector('[data-action="select-inference-model"]');
+    await waitFor(() => expect(model).toHaveAttribute('title', 'ultralytics/yolo26n'));
+    fireEvent.click(model);
+    fireEvent.click(screen.getAllByRole('checkbox', {name: 'ultralytics/yolo26n'})[0]);
+    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-sem'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'ultralytics/yolo26n-cls'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'PP-OCRv5 Mobile'}));
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: /推理/}));});
+    expect(jest.mocked(runBrowserTask).mock.calls.map(call => call[1])).toEqual([
+        'yolo26n-sem.onnx', 'yolo26n-cls.onnx',
+    ]);
+    expect(recognizeCurrentImage).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(runBrowserTask).mock.invocationCallOrder[1]).toBeLessThan(
+        jest.mocked(recognizeCurrentImage).mock.invocationCallOrder[0]);
 });
 
 it('opens the matching label view when switching between point, rectangle, polygon and all tools', async () => {

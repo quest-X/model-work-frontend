@@ -9,7 +9,6 @@ import {addInferenceHistory, toggleImageAILabelsVisibility, updateSegmentationRe
 import {EditorModel} from '../../staticModels/EditorModel';
 import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {LabelUtil} from '../../utils/LabelUtil';
-import {BROWSER_MNIST_MODEL} from '../../demo/DemoInferenceCatalog';
 import {AISegmentationActions} from './AISegmentationActions';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
@@ -107,18 +106,6 @@ async function preview(blob: Blob, results: Results): Promise<string> {
     return canvas.toDataURL('image/jpeg', .85);
 }
 
-async function digitPreview(blob: Blob): Promise<string> {
-    const image = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 280;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Cannot render MNIST image');
-    context.imageSmoothingEnabled = false;
-    context.drawImage(image, 0, 0, 280, 280);
-    image.close();
-    return canvas.toDataURL('image/png');
-}
-
 export async function runBrowserTask(image: ImageData, modelName: string): Promise<BrowserTaskOutcome> {
     const state = store.getState();
     if (state.video.isVideoMode && state.video.activeVideo?.isPlaying) throw new Error('请先暂停视频再推理');
@@ -136,15 +123,6 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
             throw new Error('图片或工作任务已变更，请重新推理');
         }
     };
-
-    if (modelName === BROWSER_MNIST_MODEL) {
-        const {classifyDigit} = await import('../../demo/BrowserMnist');
-        const result = await classifyDigit(source);
-        const imagePreview = await digitPreview(source);
-        assertCurrentImage();
-        return {title: `MNIST: ${result.digit}`, detail: `置信度 ${(result.confidence * 100).toFixed(1)}%`,
-            preview: imagePreview};
-    }
 
     const prepared = await prepareImage(source);
     const {predictBrowserTask} = await import('../../demo/BrowserObjectDetector');
@@ -176,6 +154,15 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         saveBoxesAndPose(image, results, modelName, prepared.scaleX, prepared.scaleY);
         return {title: `分割：${results.boxes.length} 个目标`, detail: '已保存检测框；彩色掩码为预览，暂不写入独立多边形',
             preview: imagePreview};
+    }
+    if (results.task === 'semantic') {
+        const imagePreview = await preview(prepared.blob, results);
+        assertCurrentImage();
+        return {title: '语义分割', detail: '语义掩码预览，暂不写入独立标签', preview: imagePreview};
+    }
+    if (results.task === 'classify') {
+        if (!results.probs) throw new Error('分类模型未返回概率');
+        return {title: results.probs.name, detail: `置信度 ${(results.probs.top1conf * 100).toFixed(1)}%`};
     }
     if (results.task === 'depth') {
         const range = results.depth_range;

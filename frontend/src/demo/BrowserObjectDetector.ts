@@ -1,13 +1,17 @@
 import type {YOLO, Results} from '@ultralytics/yolo';
 import type {DetectionResult, InferenceParams} from '../ai/DetectionAPIDetector';
 
+import {reportBrowserModelStage} from './BrowserModelStage';
+
 export const BROWSER_DETECTION_MODEL = 'yolo26n.onnx';
-export const BROWSER_DETECTION_MODELS = ['yolo26n.onnx', 'yolo11n.onnx', 'yolov8n.onnx'] as const;
+export const BROWSER_DETECTION_MODELS = ['yolo26n.onnx'] as const;
 export const BROWSER_TASK_MODELS = [
     {name: 'yolo26n-seg.onnx', task: 'segment' as const},
-    {name: 'yolo26n-obb.onnx', task: 'obb' as const},
-    {name: 'yolo26n-pose.onnx', task: 'pose' as const},
+    {name: 'yolo26n-sem.onnx', task: 'semantic' as const},
     {name: 'yolo26n-depth.onnx', task: 'depth' as const},
+    {name: 'yolo26n-cls.onnx', task: 'classify' as const},
+    {name: 'yolo26n-pose.onnx', task: 'pose' as const},
+    {name: 'yolo26n-obb.onnx', task: 'obb' as const},
 ];
 let selectedModel: string = BROWSER_DETECTION_MODEL;
 export const getBrowserDetector = (): string => selectedModel;
@@ -24,11 +28,18 @@ const loadDetector = (name: string): Promise<YOLO> => {
         ? 'detect' : BROWSER_TASK_MODELS.find(model => model.name === name)?.task;
     if (!expectedTask) return Promise.reject(new Error('Unsupported browser model'));
     if (!modelPromises.has(name)) {
+        reportBrowserModelStage('download');
+        const modelBytes = fetch(`/models/${name}`).then(response => {
+            if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+            return response.arrayBuffer();
+        });
         const promise = Promise.all([
             import('@ultralytics/yolo'),
             import('@ultralytics/yolo/pkg/ultralytics_inference_web_bg.wasm?url'),
-        ]).then(async ([{YOLO}, {default: wasmUrl}]) => {
-            const model = await YOLO.load(`/models/${name}`, {
+            modelBytes,
+        ]).then(async ([{YOLO}, {default: wasmUrl}, bytes]) => {
+            reportBrowserModelStage('load');
+            const model = await YOLO.load(bytes, {
                 wasmUrl,
                 ortBaseUrl: new URL('/models/ort/', window.location.origin),
                 device: 'cpu',
@@ -49,7 +60,9 @@ const loadDetector = (name: string): Promise<YOLO> => {
 
 export const predictBrowserTask = async (blob: Blob, name: string): Promise<Results> => {
     if (!BROWSER_TASK_MODELS.some(model => model.name === name)) throw new Error('Unsupported browser task model');
-    return (await loadDetector(name)).predict(blob);
+    const model = await loadDetector(name);
+    reportBrowserModelStage('infer');
+    return model.predict(blob);
 };
 
 export const browserDetectionClassNames = async (): Promise<string[]> => {
@@ -68,6 +81,7 @@ export const predictInBrowser = async (
         .filter(Boolean)
         .map(Number)
         .filter(id => Number.isSafeInteger(id) && id >= 0);
+    reportBrowserModelStage('infer');
     const {boxes} = await model.predict(blob, {conf, iou, classes: classIds.length ? classIds : undefined});
     const limit = Number.isFinite(max_det) ? Math.max(0, max_det) : undefined;
     return boxes.slice(0, limit).map(box => ({

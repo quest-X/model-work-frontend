@@ -50,14 +50,14 @@ import {SidePanelOpenState, useAutoCollapseSidePanels} from './useAutoCollapseSi
 
 type LeftPanel = 'images' | 'queue' | 'history';
 type BrowserTaskPreview = {queueItemId: string | null; imageId: string;
-    frameIndex: number; outcome: BrowserTaskOutcome};
+    frameIndex: number; outcomes: BrowserTaskOutcome[]};
 
 const visibleBrowserTaskOutcome = (
     preview: BrowserTaskPreview | null, queueItemId: string | null, frameIndex: number,
     imageId: string | undefined, isPlaying: boolean,
-): BrowserTaskOutcome | null => preview && preview.queueItemId === queueItemId &&
+): BrowserTaskOutcome[] | null => preview && preview.queueItemId === queueItemId &&
     preview.frameIndex === frameIndex && preview.imageId === imageId && !isPlaying
-    ? preview.outcome : null;
+    ? preview.outcomes : null;
 
 interface IProps {
     windowSize: ISize;
@@ -104,26 +104,35 @@ const EditorContainer: React.FC<IProps> = (
     const [isWindowDragActive, setIsWindowDragActive] = useState(false);
     const [videoProcessing, setVideoProcessing] = useState<VideoImportProgress | null>(null);
     const [browserTaskPreview, setBrowserTaskPreview] = useState<BrowserTaskPreview | null>(null);
+    const [selectedBrowserResult, setSelectedBrowserResult] = useState(0);
     const importInProgress = useRef(false);
 
     const handleBrowserTaskOutcome = useCallback((imageId: string, outcome: BrowserTaskOutcome | null) => {
-        if (!outcome?.preview) {
+        const state = store.getState();
+        const frameIndex = state.labels.activeImageIndex;
+        if (state.labels.imagesData[frameIndex]?.id !== imageId) return;
+        if (!outcome) {
             setBrowserTaskPreview(null);
+            setSelectedBrowserResult(0);
             return;
         }
-        const state = store.getState();
-        if (state.labels.imagesData[state.labels.activeImageIndex]?.id !== imageId) return;
-        setBrowserTaskPreview({queueItemId: state.queue.activeQueueItemId,
-            imageId, frameIndex: state.labels.activeImageIndex, outcome});
+        const queueItemId = state.queue.activeQueueItemId;
+        setBrowserTaskPreview(previous => ({
+            queueItemId, imageId, frameIndex,
+            outcomes: [...(visibleBrowserTaskOutcome(previous, queueItemId, frameIndex, imageId, false) || []), outcome],
+        }));
     }, []);
 
     const currentImageId = imagesData[activeImageIndex]?.id;
-    const browserTaskOutcome = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
+    const browserTaskOutcomes = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
 
     useEffect(() => {
-        if (browserTaskPreview && !browserTaskOutcome) setBrowserTaskPreview(null);
-    }, [browserTaskPreview, browserTaskOutcome]);
+        if (browserTaskPreview && !browserTaskOutcomes) {
+            setBrowserTaskPreview(null);
+            setSelectedBrowserResult(0);
+        }
+    }, [browserTaskPreview, browserTaskOutcomes]);
 
     // Task Manager 浮动面板开关 + 固定状态 + 按钮 ref
     const [taskPanelOpen, setTaskPanelOpen] = useState(false);
@@ -485,8 +494,11 @@ const EditorContainer: React.FC<IProps> = (
                     videoProcessing={videoProcessing}
                     isDragActive={isDragActive}
                     openFileDialog={openFileDialog}
-                    browserTaskOutcome={browserTaskOutcome}
-                    onCloseBrowserTaskOutcome={() => setBrowserTaskPreview(null)}
+                    browserTaskOutcome={browserTaskOutcomes?.[selectedBrowserResult]}
+                    browserTaskOutcomes={browserTaskOutcomes}
+                    selectedBrowserResult={selectedBrowserResult}
+                    onSelectBrowserResult={setSelectedBrowserResult}
+                    onCloseBrowserTaskOutcome={() => {setBrowserTaskPreview(null); setSelectedBrowserResult(0);}}
                 />
             </div>
             <SideNavigationBar
