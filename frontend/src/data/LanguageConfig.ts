@@ -455,6 +455,7 @@ export interface LanguageTexts {
     // AI Inference Notifications
     aiInference: {
         inProgress: string;
+        smartAnnotationInProgress: string;
         completed: string;
         failed: string;
         steps: {
@@ -965,6 +966,7 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         // AI Inference Notifications
         aiInference: {
             inProgress: 'AI推理中',
+            smartAnnotationInProgress: '智能标注中',
             completed: '推理完成',
             failed: '推理失败',
             steps: {
@@ -1471,6 +1473,7 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         // AI Inference Notifications
         aiInference: {
             inProgress: 'AI Inference',
+            smartAnnotationInProgress: 'Smart Annotation',
             completed: 'Inference Completed',
             failed: 'Inference Failed',
             steps: {

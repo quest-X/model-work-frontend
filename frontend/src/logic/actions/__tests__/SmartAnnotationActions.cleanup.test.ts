@@ -5,6 +5,9 @@ import {ImageDataUtil} from '../../../utils/ImageDataUtil';
 import {LabelUtil} from '../../../utils/LabelUtil';
 import {updateImageData, updateActiveImageIndex} from '../../../store/labels/actionCreators';
 import {updateVideoMode} from '../../../store/video/actionCreators';
+import {updateLanguage} from '../../../store/general/actionCreators';
+import {Language} from '../../../data/LanguageConfig';
+import {ActiveModel} from '../../../ai/ActiveModel';
 import {Action} from '../../../store/Actions';
 import {NotificationType} from '../../../data/enums/NotificationType';
 import {EditorModel} from '../../../staticModels/EditorModel';
@@ -15,7 +18,6 @@ import {SmartAnnotationActions} from '../SmartAnnotationActions';
 jest.mock('../../../demo/DemoMode', () => ({...jest.requireActual('../../../demo/DemoMode'), isDemoMode: false}));
 jest.mock('../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
 jest.mock('../AISegmentationActions', () => ({AISegmentationActions: {applySingleResult: jest.fn()}}));
-jest.mock('../../../ai/ActiveModel', () => ({ActiveModel: {getSegmentation: () => 'sam2'}, formatModelDisplay: () => 'SAM2'}));
 
 const promptWindow = window as Window & {__openSightPromptInferring?: boolean};
 let testStore: ReturnType<typeof configureStore>;
@@ -39,6 +41,7 @@ beforeEach(() => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     promptWindow.__openSightPromptInferring = false;
     EditorModel.videoSessionId = null;
+    ActiveModel.setSegmentation('');
 });
 
 afterEach(() => {
@@ -86,6 +89,31 @@ it('holds the flag during inference, preserves all progress steps and clears onl
     expect(actions.flatMap(action => action.type === Action.UPDATE_NOTIFICATION_BY_ID
         ? [action.payload.notification.currentStep] : [])).toEqual([1, 2, 3]);
     expect(actions.filter(action => action.type === Action.DELETE_NOTIFICATION_BY_ID)).toHaveLength(1);
+});
+
+it.each([
+    [true, Language.CHINESE, 'Meta/SAM ViT-B 推理中'],
+    [true, Language.ENGLISH, 'Meta/SAM ViT-B Inferring'],
+    [false, Language.CHINESE, '推理中'],
+    [false, Language.ENGLISH, 'Inferring'],
+])('reports the actual model when available (demo=%s, %s)', async (isDemoMode, language, stepDescription) => {
+    const demo = jest.requireMock<{isDemoMode: boolean}>('../../../demo/DemoMode');
+    demo.isDemoMode = isDemoMode;
+    try {
+        usePromptImage();
+        testStore.dispatch(updateLanguage(language));
+        jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockResolvedValue([]);
+
+        await SmartAnnotationActions.runAllPrompts();
+
+        const updates = jest.mocked(store.dispatch).mock.calls.flatMap(([action]) =>
+            action.type === Action.UPDATE_NOTIFICATION_BY_ID ? [action.payload.notification] : []);
+        expect(updates[1]).toMatchObject({
+            currentStep: 2, stepDescription, i18nHeader: 'aiInference.smartAnnotationInProgress',
+        });
+    } finally {
+        demo.isDemoMode = false;
+    }
 });
 
 it('releases the flag and progress notification after a thrown request while retaining retry prompts', async () => {

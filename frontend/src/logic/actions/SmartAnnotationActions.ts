@@ -15,6 +15,8 @@ import {updateImageDataById} from '../../store/labels/actionCreators';
 import {v4 as uuidv4} from 'uuid';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {isDemoMode} from '../../demo/DemoMode';
+import {BROWSER_SAM_MODEL} from '../../demo/BrowserSam';
+import {LanguageConfig} from '../../data/LanguageConfig';
 // NOTE: AISegmentationActions is imported dynamically inside runAllPrompts to avoid
 // a circular import cycle: AISegmentationActions → EditorActions → RectRenderEngine
 // → SmartAnnotationActions → AISegmentationActions. The cycle would crash module init
@@ -165,8 +167,9 @@ export class SmartAnnotationActions {
 
             // Step 2: SAM inference
             const { ActiveModel, formatModelDisplay } = await import('../../ai/ActiveModel');
-            const modelDisplay = formatModelDisplay(ActiveModel.getSegmentation());
-            this.updateProgress(progressNotification, 2, lang === 'zh' ? `${modelDisplay} 推理中` : `${modelDisplay} inferring`);
+            const model = isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation();
+            const inferring = LanguageConfig[lang].aiInference.steps.inferring;
+            this.updateProgress(progressNotification, 2, model ? `${formatModelDisplay(model)} ${inferring}` : inferring);
             const results = await SegmentationAPIDetector.predictFromBlob(
                 blob,
                 imageData.fileData?.name || 'image.jpg',
@@ -233,7 +236,8 @@ export class SmartAnnotationActions {
             : `${pointCount} point(s)${hasBbox ? ' + bbox' : ''}`;
         return {
             ...base,
-            header: lang === 'zh' ? '智能标注（SAM prompt）' : 'Smart Annotation (SAM prompt)',
+            header: LanguageConfig[lang].aiInference.smartAnnotationInProgress,
+            i18nHeader: 'aiInference.smartAnnotationInProgress',
             stepDescription: lang === 'zh' ? `准备 ${promptDesc}` : `Preparing ${promptDesc}`,
             totalSteps: 3,
             currentStep: 1,
