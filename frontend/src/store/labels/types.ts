@@ -3,6 +3,7 @@ import {Action} from '../Actions';
 import {LabelType} from '../../data/enums/LabelType';
 import {IPoint} from '../../interfaces/IPoint';
 import {LabelStatus} from '../../data/enums/LabelStatus';
+import type {PoseKeypoint} from '../../data/Pose';
 import {ILine} from '../../interfaces/ILine';
 
 export type Annotation = {
@@ -22,6 +23,9 @@ export type LabelRect = Annotation & {
     status: LabelStatus;
     suggestedLabel: string;
     confidence?: number; // AI 检测置信度 (0-1)
+    poseGroupId?: string;
+    poseKeypoints?: PoseKeypoint[];
+    poseTrackId?: number;
     /** SAM prompt 标记：isPrompt=true 时为临时 prompt（推理后自动清除） */
     isPrompt?: boolean;
     /** 点 prompt 类型 */

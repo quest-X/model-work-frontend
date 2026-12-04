@@ -14,10 +14,14 @@ import {EditorActions} from '../../../logic/actions/EditorActions';
 import {EditorModel} from '../../../staticModels/EditorModel';
 import {inferenceThumbnailCache} from '../../../utils/InferenceThumbnailCache';
 import {VideoThumbnailService} from '../../../services/VideoThumbnailService';
+import {COCO_KEYPOINT_NAMES, COCO_KEYPOINT_NAMES_ZH, PoseKeypoint} from '../../../data/Pose';
 
 type DisplayResult = SegmentationResult & {
     _labelRectId?: string;
     _labelPolygonId?: string;
+    poseKeypoints?: PoseKeypoint[];
+    poseClassId?: number;
+    poseTrackId?: number;
 };
 
 const THUMBNAIL_SIZE = 60;
@@ -81,6 +85,24 @@ function obbMeasurements(result: DisplayResult) {
     };
 }
 
+const PoseResultMetadata: React.FC<{result: DisplayResult; zh: boolean}> = ({result, zh}) => {
+    if (!result.poseKeypoints) return null;
+    return <>
+        <div className="DetailRow">
+            <span className="DetailLabel">{zh ? '类别 ID' : 'Class ID'}:</span>
+            <span className="DetailValue">{result.poseClassId ?? result.class_id}</span>
+        </div>
+        {result.poseTrackId !== undefined && <div className="DetailRow">
+            <span className="DetailLabel">{zh ? '跟踪 ID' : 'Track ID'}:</span>
+            <span className="DetailValue">{result.poseTrackId}</span>
+        </div>}
+        <div className="DetailRow">
+            <span className="DetailLabel">{zh ? '模型' : 'Model'}:</span>
+            <span className="DetailValue" title={result.modelName}>{result.modelName}</span>
+        </div>
+    </>;
+};
+
 const ResultGeometryDetails: React.FC<{
     result: DisplayResult; index: number; zh: boolean;
     labels: {objectId: string; coordinates: string; size: string; area: string};
@@ -105,6 +127,7 @@ const ResultGeometryDetails: React.FC<{
                 <span className="DetailValue" title={result.obb?.modelName}>{result.obb?.modelName}</span>
             </div>
         </>}
+        <PoseResultMetadata result={result} zh={zh}/>
         <div className="DetailRow">
             <span className="DetailLabel">{obb ? (zh ? '外接框' : 'Bounds') : labels.coordinates}:</span>
             <span className="DetailValue">({Math.round(result.bbox.x1)},{Math.round(result.bbox.y1)},{Math.round(result.bbox.x2)},{Math.round(result.bbox.y2)})</span>
@@ -533,6 +556,9 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                 info: { id: idx, name, confidence, modelSource: rect.annotationSource, modelName: rect.annotationModel },
                 bbox: { x1: rect.rect.x, y1: rect.rect.y, x2: rect.rect.x + rect.rect.width, y2: rect.rect.y + rect.rect.height, width: rect.rect.width, height: rect.rect.height },
                 mask: null,
+                poseKeypoints: rect.poseKeypoints,
+                poseClassId: rect.sourceClassId,
+                poseTrackId: rect.poseTrackId,
                 _labelRectId: rect.id,
             };
         });
@@ -705,6 +731,20 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                                 {obb && <div className="OBBCorners">
                                     <span>{zh ? '四角坐标' : 'Corners'}:</span> {obb.corners}
                                 </div>}
+                                {displayResult.poseKeypoints && <details className="PoseKeypointDetails"
+                                    onClick={event => event.stopPropagation()}>
+                                    <summary>{zh ? '推理关键点' : 'Predicted keypoints'}：
+                                        {displayResult.poseKeypoints.filter(point => point.confidence >= .25).length}
+                                        /{displayResult.poseKeypoints.length}
+                                    </summary>
+                                    {displayResult.poseKeypoints.map(point => <div className="PoseKeypointRow" key={point.index}>
+                                        <span>{(zh ? COCO_KEYPOINT_NAMES_ZH : COCO_KEYPOINT_NAMES)[point.index] || `#${point.index}`}</span>
+                                        <span>({point.x.toFixed(1)}, {point.y.toFixed(1)})</span>
+                                        <span>{(point.confidence * 100).toFixed(1)}%</span>
+                                    </div>)}
+                                    <small>{zh ? '原始推理值；低于 25% 的点不在画布绘制' :
+                                        'Original predictions; points below 25% are not drawn'}</small>
+                                </details>}
                             </div>
                             );
                         })}

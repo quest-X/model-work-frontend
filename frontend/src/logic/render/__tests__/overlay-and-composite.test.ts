@@ -91,6 +91,33 @@ it('preserves label filtering, smart-mode drawing and drag-only fine erasing', (
     expect(erase).toHaveBeenCalledTimes(2);
 });
 
+it('draws grouped Pose joints and skeleton on the main canvas without joining different people', () => {
+    const point = (id: string, group: string, keypointIndex: number, x: number) => ({
+        id, labelId: null, isVisible: true, isCreatedByAI: true,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '',
+        point: {x, y: 20}, poseGroupId: group, keypointIndex,
+    });
+    EditorModel.playbackImageData = {...image, id: 'pose-overlay', labelPoints: [
+        point('shoulder', 'first', 5, 10), point('elbow', 'first', 7, 20),
+        point('wrist', 'first', 9, 30), point('other-shoulder', 'second', 5, 40),
+    ]};
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
+    jest.spyOn(RenderEngineUtil, 'transferPointFromImageToViewPortContent').mockImplementation(value => value);
+    const line = jest.spyOn(DrawUtil, 'drawLine').mockImplementation(() => undefined);
+    const circle = jest.spyOn(DrawUtil, 'drawCircleWithFill').mockImplementation(() => undefined);
+    const canvas = document.createElement('canvas');
+
+    new AllLabelsRenderEngine(canvas).render(data);
+
+    expect(line).toHaveBeenCalledTimes(2);
+    expect(line).toHaveBeenCalledWith(canvas, {x: 10, y: 20}, {x: 20, y: 20}, '#00e691', 2);
+    expect(circle).toHaveBeenCalledTimes(4);
+});
+
 
 it('adds right-click negative prompts and preserves left-click and drag behavior', () => {
     jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);

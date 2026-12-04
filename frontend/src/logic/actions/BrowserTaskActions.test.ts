@@ -6,6 +6,7 @@ import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {updateActiveImageIndex, updateActiveLabelViewType, updateImageData} from '../../store/labels/actionCreators';
 import {toggleImageSegmentationLabelsVisibility} from '../../store/ai/actionCreators';
 import {LabelType} from '../../data/enums/LabelType';
+import {LabelUtil} from '../../utils/LabelUtil';
 import {predictBrowserTask} from '../../demo/BrowserObjectDetector';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
@@ -24,6 +25,43 @@ it('converts OBB center, size, and radians into a four-point polygon', () => {
         expect(x).toBeCloseTo([22, 22, 18, 18][index]);
         expect(y).toBeCloseTo([54, 66, 66, 54][index]);
     });
+});
+
+it('keeps one Pose result per model and records all keypoint scores for the main canvas', async () => {
+    const testStore = configureStore();
+    jest.mocked(store.dispatch).mockImplementation(testStore.dispatch);
+    jest.mocked(store.getState).mockImplementation(testStore.getState);
+    const image = {...ImageDataUtil.createImageDataFromFileData(new File(['image'], 'pose.jpg')),
+        id: 'pose-image', labelRects: [LabelUtil.createLabelRect('manual', {x: 1, y: 1, width: 2, height: 2})]};
+    testStore.dispatch(updateImageData([image]));
+    testStore.dispatch(updateActiveImageIndex(0));
+    testStore.dispatch(updateActiveLabelViewType(LabelType.RECT));
+    jest.spyOn(IndexedDBManager, 'getWorkspaceId').mockReturnValue('test-workspace');
+    jest.spyOn(SmartAnnotationActions, 'resolveImageBlob').mockResolvedValue(new Blob(['image']));
+    jest.spyOn(EditorActions, 'fullRender').mockImplementation(() => undefined);
+    const originalCreateImageBitmap = global.createImageBitmap;
+    global.createImageBitmap = jest.fn().mockResolvedValue({width: 100, height: 100, close: jest.fn()});
+    jest.mocked(predictBrowserTask).mockResolvedValue({task: 'pose', boxes: [{
+        x1: 10, y1: 10, x2: 60, y2: 80, cls: 0, name: 'person', conf: .925,
+    }], keypoints: [{points: [[20, 20, .9], [30, 20, .1], [40, 30, .8]]}]} as Results);
+
+    try {
+        const first = await runBrowserTask(image, 'yolo26n-pose.onnx');
+        await runBrowserTask(image, 'yolo26n-pose.onnx');
+        const state = testStore.getState();
+        const saved = state.labels.imagesData[0];
+        expect(first.preview).toBeUndefined();
+        expect(state.labels.activeLabelViewType).toBe(LabelType.ALL);
+        expect(saved.labelRects).toHaveLength(2);
+        expect(saved.labelRects[0].isCreatedByAI).toBe(false);
+        expect(saved.labelRects[1].poseKeypoints).toHaveLength(3);
+        expect(saved.labelRects[1].poseKeypoints?.[1].confidence).toBe(.1);
+        expect(saved.labelPoints).toHaveLength(2);
+        expect(saved.labelPoints.every(point => point.poseGroupId === saved.labelRects[1].poseGroupId)).toBe(true);
+    } finally {
+        global.createImageBitmap = originalCreateImageBitmap;
+        jest.restoreAllMocks();
+    }
 });
 
 it('shows OBB polygons on the main canvas without creating a comparison preview', async () => {

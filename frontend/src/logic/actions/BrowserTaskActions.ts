@@ -4,6 +4,7 @@ import {store} from '../../index';
 import {DetectionAPIDetector, DetectionResult} from '../../ai/DetectionAPIDetector';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {LabelType} from '../../data/enums/LabelType';
+import {COCO_KEYPOINT_NAMES} from '../../data/Pose';
 import {ImageData, LabelName, LabelPoint, LabelRect} from '../../store/labels/types';
 import {updateActiveLabelViewType, updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
 import {addInferenceHistory, toggleImageAILabelsVisibility, toggleImageSegmentationLabelsVisibility, updateSegmentationResults} from '../../store/ai/actionCreators';
@@ -13,10 +14,6 @@ import {LabelUtil} from '../../utils/LabelUtil';
 import {AISegmentationActions} from './AISegmentationActions';
 import {EditorActions} from './EditorActions';
 import {SmartAnnotationActions} from './SmartAnnotationActions';
-
-const keypointNames = ['nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear', 'left_shoulder',
-    'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist', 'right_wrist', 'left_hip',
-    'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle'];
 
 export type BrowserTaskOutcome = {title: string; detail: string; preview?: string};
 
@@ -68,26 +65,39 @@ function saveBoxesAndPose(image: ImageData, results: Results, modelName: string,
         bbox: [box.x1 * sx, box.y1 * sy, box.x2 * sx, box.y2 * sy],
         info: {id: box.cls, name: box.name, confidence: box.conf, modelSource: 'browser', modelName},
     }));
-    const rects: LabelRect[] = detectionResults.map(result => {
+    const poseGroupIds = results.keypoints.map(() => uuidv4());
+    const rects: LabelRect[] = detectionResults.map((result, index) => {
         const [x1, y1, x2, y2] = result.bbox;
         return {id: uuidv4(), labelId: labelFor(result.info.name),
             rect: {x: x1, y: y1, width: x2 - x1, height: y2 - y1},
             isCreatedByAI: true, isVisible: true, status: LabelStatus.ACCEPTED,
             suggestedLabel: null, confidence: result.info.confidence,
-            annotationSource: 'Ultralytics', annotationModel: modelName};
+            annotationSource: 'Ultralytics', annotationModel: modelName,
+            sourceClassId: results.boxes[index].cls,
+            poseGroupId: results.task === 'pose' ? poseGroupIds[index] : undefined,
+            poseTrackId: results.task === 'pose' ? results.boxes[index].id : undefined,
+            poseKeypoints: results.task === 'pose' ? results.keypoints[index]?.points.map(([x, y, confidence], keypointIndex) => ({
+                index: keypointIndex, x: x * sx, y: y * sy, confidence,
+            })) : undefined};
     });
-    const points: LabelPoint[] = results.keypoints.flatMap(person => {
-        const poseGroupId = uuidv4();
+    const points: LabelPoint[] = results.keypoints.flatMap((person, personIndex) => {
+        const poseGroupId = poseGroupIds[personIndex];
         return person.points.flatMap(([x, y, confidence], index) => confidence >= .25 ? [{
-            id: uuidv4(), labelId: labelFor(keypointNames[index] || `keypoint_${index}`),
+            id: uuidv4(), labelId: labelFor(COCO_KEYPOINT_NAMES[index] || `keypoint_${index}`),
             point: {x: x * sx, y: y * sy}, isCreatedByAI: true, isVisible: true,
             status: LabelStatus.ACCEPTED, suggestedLabel: null, confidence,
             poseGroupId, keypointIndex: index, annotationModel: modelName,
         }] : []);
     });
     if (labels.length !== state.labels.labels.length) store.dispatch(updateLabelNames(labels));
-    const updated = {...current, labelRects: [...current.labelRects, ...rects],
-        labelPoints: [...current.labelPoints, ...points]};
+    const previousRects = results.task === 'pose'
+        ? current.labelRects.filter(rect => !(rect.isCreatedByAI && rect.annotationModel === modelName))
+        : current.labelRects;
+    const previousPoints = results.task === 'pose'
+        ? current.labelPoints.filter(point => !(point.isCreatedByAI && point.annotationModel === modelName))
+        : current.labelPoints;
+    const updated = {...current, labelRects: [...previousRects, ...rects],
+        labelPoints: [...previousPoints, ...points]};
     store.dispatch(updateImageDataById(current.id, updated));
     if (state.video.isVideoMode) {
         EditorModel.latestImagesData = store.getState().labels.imagesData;
@@ -146,11 +156,9 @@ export async function runBrowserTask(image: ImageData, modelName: string): Promi
         return {title: `OBB：${results.obb.length} 个目标`, detail: '旋转框已显示在主画布并保存为四点多边形'};
     }
     if (results.task === 'pose') {
-        const imagePreview = await preview(prepared.blob, results);
-        assertCurrentImage();
+        store.dispatch(updateActiveLabelViewType(LabelType.ALL));
         saveBoxesAndPose(image, results, modelName, prepared.scaleX, prepared.scaleY);
-        return {title: `Pose：${results.boxes.length} 人`, detail: '检测框和关键点已保存为标签；骨架连线见预览',
-            preview: imagePreview};
+        return {title: `Pose：${results.boxes.length} 人`, detail: '检测框、关键点和骨架已显示在主画布'};
     }
     if (results.task === 'segment') {
         const imagePreview = await preview(prepared.blob, results);

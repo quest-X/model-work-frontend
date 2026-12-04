@@ -129,6 +129,25 @@ it('shows OBB geometry and numbers two targets of the same class separately', ()
     expect(screen.getByText('800 px²')).toBeInTheDocument();
 });
 
+it('shows the stored Pose keypoint coordinates and confidence, including low scores', () => {
+    const rect = {...LabelUtil.createLabelRect('person', {x: 10, y: 10, width: 50, height: 70}),
+        isCreatedByAI: true, confidence: .925, annotationModel: 'yolo26n-pose.onnx',
+        sourceClassId: 0, poseKeypoints: [
+            {index: 0, x: 20, y: 20, confidence: .9},
+            {index: 1, x: 30, y: 20, confidence: .1},
+            {index: 2, x: 40, y: 30, confidence: .8},
+        ]};
+    testStore.dispatch(updateImageData([{...image(), labelRects: [rect]}]));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    expect(screen.getByText(/Predicted keypoints.*2\/3/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Predicted keypoints.*2\/3/));
+    expect(screen.getByText('left_eye')).toBeInTheDocument();
+    expect(screen.getByText('(30.0, 20.0)')).toBeInTheDocument();
+    expect(screen.getByText('10.0%')).toBeInTheDocument();
+    expect(screen.getByText('yolo26n-pose.onnx')).toBeInTheDocument();
+});
+
 it('deletes the exact fallback polygon when two annotations have the same class and center', () => {
     const active = {...image(), labelPolygons: [polygon('first'), polygon('second')]};
     const cached = [result('removed-class')];

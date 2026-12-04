@@ -14,6 +14,10 @@ import {CustomCursorStyle} from '../../data/enums/CustomCursorStyle';
 import {RenderEngineUtil} from '../../utils/RenderEngineUtil';
 import {LabelActions} from '../actions/LabelActions';
 import {EditorActions} from '../actions/EditorActions';
+import {COCO_SKELETON_EDGES} from '../../data/Pose';
+import {LabelStatus} from '../../data/enums/LabelStatus';
+import {DrawUtil} from '../../utils/DrawUtil';
+import {ImageData, LabelPoint} from '../../store/labels/types';
 
 /**
  * 全部标签渲染引擎
@@ -169,6 +173,37 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             this.polygonEngine.drawExistingLabels(data);
         }
 
+        this.drawPoseForView(data, forceAll, viewType);
+
+    }
+
+    private drawPoseForView(data: EditorData, forceAll: boolean, viewType: LabelType): void {
+        if (!forceAll && viewType !== LabelType.ALL && viewType !== LabelType.POINT) return;
+        const image = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
+        if (image) this.drawPose(image, data);
+    }
+
+    private drawPose(image: ImageData, data: EditorData): void {
+        if (store.getState().ai.imageAIStates.get(image.id)?.aiLabelsVisible === false) return;
+        const groups = new Map<string, Map<number, LabelPoint>>();
+        image.labelPoints.forEach(point => {
+            if (!point.poseGroupId || point.keypointIndex === undefined || !point.isVisible ||
+                point.status !== LabelStatus.ACCEPTED) return;
+            if (!groups.has(point.poseGroupId)) groups.set(point.poseGroupId, new Map());
+            groups.get(point.poseGroupId)?.set(point.keypointIndex, point);
+        });
+        groups.forEach(points => {
+            COCO_SKELETON_EDGES.forEach(([from, to]) => {
+                const first = points.get(from), second = points.get(to);
+                if (!first || !second) return;
+                DrawUtil.drawLine(this.canvas,
+                    RenderEngineUtil.transferPointFromImageToViewPortContent(first.point, data),
+                    RenderEngineUtil.transferPointFromImageToViewPortContent(second.point, data),
+                    '#00e691', 2);
+            });
+            points.forEach(point => DrawUtil.drawCircleWithFill(this.canvas,
+                RenderEngineUtil.transferPointFromImageToViewPortContent(point.point, data), 3.5, '#00e691'));
+        });
     }
 
     private updateAllCursor(data: EditorData, isSmart: boolean, isEraser: boolean, isFineMod: boolean): void {

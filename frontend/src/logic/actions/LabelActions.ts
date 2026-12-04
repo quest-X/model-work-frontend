@@ -6,6 +6,7 @@ import {updateImageData, updateImageDataById} from '../../store/labels/actionCre
 import {LabelType} from '../../data/enums/LabelType';
 import {LabelUtil} from '../../utils/LabelUtil';
 import {removeSegmentationResultsByClassNames} from '../../store/ai/actionCreators';
+import {EditorModel} from '../../staticModels/EditorModel';
 
 export class LabelActions {
     public static deleteActiveLabel() {
@@ -49,13 +50,21 @@ export class LabelActions {
 
     public static deleteRectLabelById(imageId: string, labelRectId: string) {
         const imageData: ImageData = LabelsSelector.getImageDataById(imageId);
+        const poseGroupId = imageData.labelRects.find(rect => rect.id === labelRectId)?.poseGroupId;
         const newImageData = {
             ...imageData,
             labelRects: filter(imageData.labelRects, (currentLabel: LabelRect) => {
                 return currentLabel.id !== labelRectId;
-            })
+            }),
+            labelPoints: poseGroupId
+                ? imageData.labelPoints.filter(point => point.poseGroupId !== poseGroupId)
+                : imageData.labelPoints,
         };
         store.dispatch(updateImageDataById(imageData.id, newImageData));
+        if (EditorModel.playbackImageData?.id === imageId) {
+            EditorModel.playbackImageData = newImageData;
+            EditorModel.latestImagesData = store.getState().labels.imagesData;
+        }
     }
 
     public static deletePointLabelById(imageId: string, labelPointId: string) {

@@ -72,4 +72,24 @@ describe('LabelActions label deletion cascade', () => {
             ].forEach(annotation => expect(annotation.labelId).toBe(retainedLabel.id));
         });
     });
+
+    it('deletes a Pose rectangle together with only its own keypoints', () => {
+        const first = {...LabelUtil.createLabelRect(null, {x: 1, y: 1, width: 10, height: 10}),
+            poseGroupId: 'first'};
+        const second = {...LabelUtil.createLabelRect(null, {x: 20, y: 20, width: 10, height: 10}),
+            poseGroupId: 'second'};
+        const firstPoint = {...LabelUtil.createLabelPoint(null, {x: 3, y: 3}), poseGroupId: 'first'};
+        const secondPoint = {...LabelUtil.createLabelPoint(null, {x: 23, y: 23}), poseGroupId: 'second'};
+        const manualPoint = LabelUtil.createLabelPoint(null, {x: 50, y: 50});
+        store.dispatch(updateImageData([{
+            ...imageData('pose-image', 'deleted', 'retained'),
+            labelRects: [first, second], labelPoints: [firstPoint, secondPoint, manualPoint],
+        }]));
+
+        LabelActions.deleteRectLabelById('pose-image', first.id);
+
+        const saved = store.getState().labels.imagesData[0];
+        expect(saved.labelRects.map(rect => rect.id)).toEqual([second.id]);
+        expect(saved.labelPoints.map(point => point.id)).toEqual([secondPoint.id, manualPoint.id]);
+    });
 });
