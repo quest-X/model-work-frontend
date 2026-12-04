@@ -1,3 +1,8 @@
+import {captureBrowserVideoFrames} from '../BrowserVideoFrameCapture';
+jest.mock('../BrowserVideoFrameCapture', () => {
+    const actual = jest.requireActual('../BrowserVideoFrameCapture');
+    return {...actual, captureBrowserVideoFrames: jest.fn(actual.captureBrowserVideoFrames)};
+});
 import {combineReducers, createStore} from 'redux';
 import axios from 'axios';
 import {store} from '../../../index';
@@ -453,4 +458,27 @@ it('keeps only cats on scoped reruns and preserves manual work', async () => {
     } finally {
         sessionStorage.removeItem('opensight.annotation.targetClasses');
     }
+});
+
+it('detects each browser frame batch before capturing the next and stops between batches', async () => {
+    const images = makeImages(6);
+    useVideo(images);
+    EditorModel.videoElement = document.createElement('video');
+    const events: string[] = [];
+    const capture = captureBrowserVideoFrames as jest.MockedFunction<typeof captureBrowserVideoFrames>;
+    capture.mockImplementation(async (_video, indices) => {
+            events.push(`capture:${indices.join(',')}`);
+            return indices.map(index => images[index].fileData);
+        });
+    jest.spyOn(DetectionAPIDetector, 'predictFromBlob').mockImplementation(async (_blob, name) => {
+        events.push(`infer:${name}`);
+        if (name === 'frame_3.jpg') testStore.dispatch(updateFullImageInferenceStatus(false));
+        return [detection];
+    });
+    await AIDetectionActions.detectBatch(images);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(events[0]).toBe('capture:0,1,2,3');
+    expect(events).toHaveLength(5);
+    expect(task.cancel).toHaveBeenCalled();
+    capture.mockImplementation(jest.requireActual('../BrowserVideoFrameCapture').captureBrowserVideoFrames);
 });

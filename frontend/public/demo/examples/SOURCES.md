@@ -10,3 +10,7 @@ The four photos below are dedicated to the public domain under [CC0 1.0](https:/
 | `cyclist.webp` | [Competing cyclist](https://commons.wikimedia.org/wiki/File:Competing_cyclist.jpg) | Wilfredor |
 
 The goose image already belongs to the bundled `goose_raw` demo subset at `../images/000001.webp`.
+
+## Video
+
+`ducks.mp4` is a five-second excerpt (from 00:04), resized and re-encoded without audio from [Ducks.ogv](https://commons.wikimedia.org/wiki/File:Ducks.ogv) by Tvabutzku1234, dedicated under CC0 1.0. `ducks.png` is a frame from the excerpt.

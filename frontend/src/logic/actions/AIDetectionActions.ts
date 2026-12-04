@@ -375,7 +375,7 @@ export class AIDetectionActions {
     }
 
     /**
-     * Batch detection -- sequential two-phase architecture (no race conditions)
+     * Batch detection with bounded video frame capture
      *
      * Video mode (both fast_ffmpeg_mode and raw_browser_mode):
      *   Phase 1: Sequential capture
@@ -406,6 +406,7 @@ export class AIDetectionActions {
         }
     }
 
+    // eslint-disable-next-line complexity
     public static async detectBatch(imagesToDetect: ImageData[], isBatch: boolean = true): Promise<void> {
         if (!await this.validateBatchRequest(imagesToDetect)) return;
         const replaceAI = DetectionAPIDetector.hasAnnotationTargets();
@@ -561,111 +562,116 @@ export class AIDetectionActions {
                     pending = frameQueue.filter(q => !doneIds.has(q.imageData.id));
                 }
             }
-            const pendingTotal = pending.length;
+            const allPending = pending;
+            const overallTotal = allPending.length;
+            for (let offset = 0; offset < overallTotal && !this.isCancelled(); offset += 4) {
+                const batch = allPending.slice(offset, offset + 4);
+                const pendingTotal = batch.length;
 
-            const capturePendingFrames = async (): Promise<Array<Blob | null>> => {
-                let capturedBlobs: Array<Blob | null> = [];
+                const capturePendingFrames = async (): Promise<Array<Blob | null>> => {
+                    let capturedBlobs: Array<Blob | null> = [];
 
-                const captureSessionFrames = async () => {
-                    // === fast_ffmpeg_mode (on-demand): 按真实帧索引逐帧取帧 ===
-                    // 注意：必须用 pending[i].frameIdx（视频中的真实位置），
-                    // 而不是循环变量 i（pending 的下标）——跳帧推理时两者不同！
-                    console.log('[Capture] fast_ffmpeg_mode (on-demand): fetching frames from backend', { pendingTotal, sessionId });
-                    capturedBlobs = new Array(pendingTotal).fill(null);
-                    for (let i = 0; i < pendingTotal; i++) {
-                        if (this.isCancelled()) { console.log('[Capture] 用户取消,中止按需取帧'); break; }
-                        const { frameIdx } = pending[i];
-                        const pct = Math.round((i / pendingTotal) * 33);
-                        notify(1,
-                            `${t().aiInference.steps.captureFrame} (${i + 1}/${pendingTotal})`,
-                            `${pct}% — frame ${frameIdx}`
-                        );
-                        try {
-                            const [frame] = await FrameExtractorService.fetchFrameRange(sessionId, frameIdx, 1);
-                            capturedBlobs[i] = frame as Blob;
-                        } catch (err) {
-                            console.warn(`[Capture] 按需获取帧 ${frameIdx} 失败:`, err);
+                    const captureSessionFrames = async () => {
+                        // === fast_ffmpeg_mode (on-demand): 按真实帧索引逐帧取帧 ===
+                        // 注意：必须用 batch[i].frameIdx（视频中的真实位置），
+                        // 而不是循环变量 i（pending 的下标）——跳帧推理时两者不同！
+                        console.log('[Capture] fast_ffmpeg_mode (on-demand): fetching frames from backend', { pendingTotal, sessionId });
+                        capturedBlobs = new Array(pendingTotal).fill(null);
+                        for (let i = 0; i < pendingTotal; i++) {
+                            if (this.isCancelled()) { console.log('[Capture] 用户取消,中止按需取帧'); break; }
+                            const { frameIdx } = batch[i];
+                            const pct = Math.round((i / pendingTotal) * 33);
+                            notify(1,
+                                `${t().aiInference.steps.captureFrame} (${i + 1}/${pendingTotal})`,
+                                `${pct}% — frame ${frameIdx}`
+                            );
+                            try {
+                                const [frame] = await FrameExtractorService.fetchFrameRange(sessionId, frameIdx, 1);
+                                capturedBlobs[i] = frame as Blob;
+                            } catch (err) {
+                                console.warn(`[Capture] 按需获取帧 ${frameIdx} 失败:`, err);
+                            }
+                            if (i % 10 === 0 && i > 0) await this.yieldToUI();
                         }
-                        if (i % 10 === 0 && i > 0) await this.yieldToUI();
-                    }
-                };
+                    };
 
-                const captureBrowserFrames = async () => {
-                    capturedBlobs = await captureBrowserVideoFrames(
-                        EditorModel.videoElement,
-                        pending.map(({frameIdx}) => frameIdx),
-                        fps,
-                        () => this.isCancelled(),
-                        (index, frameIdx) => {
-                            const pct = Math.round((index / pendingTotal) * 33);
-                            notify(1, `${t().aiInference.steps.captureFrame} (${index + 1}/${pendingTotal})`,
-                                `${pct}% — ${t().video.frame} ${frameIdx}`);
-                        },
-                    );
-                };
-
-                if (pendingTotal === 0) {
-                    // 流式路径已清空队列 — 跳过取帧与推理
-                } else if (preFrames) {
-                    // === fast_ffmpeg_mode (full-load): use pre-extracted JPEG Files directly as Blobs ===
-                    console.log('[Capture] fast_ffmpeg_mode (full-load): using pre-extracted frames', { pendingTotal });
-                    notify(1, `Using pre-extracted frames (${pendingTotal})`, 'Skipping capture phase...', true);
-                    capturedBlobs = pending.map(({ frameIdx }) =>
-                        frameIdx < preFrames.length ? (preFrames[frameIdx] as Blob) : null
-                    );
-                } else if (sessionId) {
-                    await captureSessionFrames();
-                } else {
-                    await captureBrowserFrames();
-                }
-                return capturedBlobs;
-            };
-            const capturedBlobs = await capturePendingFrames();
-
-            // === 流式推理：4路并发，每张完成立即写入 ===
-            const inferStartTime = Date.now();
-            console.log('[Inference] Streaming start', { pendingTotal, concurrency: 4 });
-
-            // 批量推理前统一设置标签视图（避免对每帧 dispatch 一次）
-            this.showDetectionLabels();
-
-            const tasks = capturedBlobs.map((blob, i) => {
-                return async (): Promise<DetectionResult[] | null> => {
-                    if (!blob) {
-                        failCount++;
-                        store.dispatch(addInferenceHistory(pending[i].imageData.id, 0, false, 'detection'));
-                        return null;
-                    }
-                    try {
-                        const results = await DetectionAPIDetector.predictFromBlob(
-                            blob, `frame_${pending[i].frameIdx}.jpg`
+                    const captureBrowserFrames = async () => {
+                        capturedBlobs = await captureBrowserVideoFrames(
+                            EditorModel.videoElement,
+                            batch.map(({frameIdx}) => frameIdx),
+                            fps,
+                            () => this.isCancelled(),
+                            (index, frameIdx) => {
+                                const pct = Math.round(((offset + index) / overallTotal) * 100);
+                                notify(1, `${t().aiInference.steps.captureFrame} (${offset + index + 1}/${overallTotal})`,
+                                    `${pct}% — ${t().video.frame} ${frameIdx}`);
+                            },
                         );
-                        // 立即写入 Redux
-                        this.applySingleResult(pending[i].imageData, results, pending[i].frameIdx);
-                        totalObjects += results.length;
-                        successCount++;
-                        return results;
-                    } catch (err) {
-                        console.error(`[Inference] Frame ${pending[i].frameIdx} FAILED:`, (err as Error).message);
-                        failCount++;
-                        store.dispatch(addInferenceHistory(pending[i].imageData.id, 0, false, 'detection'));
-                        return null;
+                    };
+
+                    if (pendingTotal === 0) {
+                        // 流式路径已清空队列 — 跳过取帧与推理
+                    } else if (preFrames) {
+                        // === fast_ffmpeg_mode (full-load): use pre-extracted JPEG Files directly as Blobs ===
+                        console.log('[Capture] fast_ffmpeg_mode (full-load): using pre-extracted frames', { pendingTotal });
+                        notify(1, `Using pre-extracted frames (${pendingTotal})`, 'Skipping capture phase...', true);
+                        capturedBlobs = batch.map(({ frameIdx }) =>
+                            frameIdx < preFrames.length ? (preFrames[frameIdx] as Blob) : null
+                        );
+                    } else if (sessionId) {
+                        await captureSessionFrames();
+                    } else {
+                        await captureBrowserFrames();
                     }
+                    return capturedBlobs;
                 };
-            });
+                const capturedBlobs = await capturePendingFrames();
 
-            const videoSize = store.getState().video?.activeVideo?.videoSize;
-            const concurrency = computeBatchConcurrency(videoSize?.width || 0, videoSize?.height || 0);
-            console.log(`[Inference] concurrency=${concurrency} (videoSize=${videoSize?.width}x${videoSize?.height})`);
-            await this.withConcurrency(tasks, concurrency, (done, ttl) => {
-                const pct = preFrames ? Math.round((done / ttl) * 90) : 33 + Math.round((done / ttl) * 55);
-                notify(2, `${t().aiInference.steps.inferring} (${done}/${ttl})`, `${pct}% — ${t().video.frame} ${pending[Math.min(done - 1, ttl - 1)].frameIdx}`);
-            });
+                // === 流式推理：4路并发，每张完成立即写入 ===
+                const inferStartTime = Date.now();
+                console.log('[Inference] Streaming start', { pendingTotal, concurrency: 4 });
 
-            const inferElapsed = ((Date.now() - inferStartTime) / 1000).toFixed(1);
-            console.log('[Inference] Streaming complete', {
-                success: successCount, failed: failCount, elapsed: inferElapsed + 's'
-            });
+                // 批量推理前统一设置标签视图（避免对每帧 dispatch 一次）
+                this.showDetectionLabels();
+
+                const tasks = capturedBlobs.map((blob, i) => {
+                    return async (): Promise<DetectionResult[] | null> => {
+                        if (!blob) {
+                            failCount++;
+                            store.dispatch(addInferenceHistory(batch[i].imageData.id, 0, false, 'detection'));
+                            return null;
+                        }
+                        try {
+                            const results = await DetectionAPIDetector.predictFromBlob(
+                                blob, `frame_${batch[i].frameIdx}.jpg`
+                            );
+                            // 立即写入 Redux
+                            this.applySingleResult(batch[i].imageData, results, batch[i].frameIdx);
+                            totalObjects += results.length;
+                            successCount++;
+                            return results;
+                        } catch (err) {
+                            console.error(`[Inference] Frame ${batch[i].frameIdx} FAILED:`, (err as Error).message);
+                            failCount++;
+                            store.dispatch(addInferenceHistory(batch[i].imageData.id, 0, false, 'detection'));
+                            return null;
+                        }
+                    };
+                });
+
+                const videoSize = store.getState().video?.activeVideo?.videoSize;
+                const concurrency = computeBatchConcurrency(videoSize?.width || 0, videoSize?.height || 0);
+                console.log(`[Inference] concurrency=${concurrency} (videoSize=${videoSize?.width}x${videoSize?.height})`);
+                await this.withConcurrency(tasks, concurrency, (done, ttl) => {
+                    const pct = Math.round(((offset + done) / overallTotal) * 100);
+                    notify(2, `${t().aiInference.steps.inferring} (${offset + done}/${overallTotal})`, `${pct}% — ${t().video.frame} ${batch[Math.min(done - 1, ttl - 1)].frameIdx}`);
+                });
+
+                const inferElapsed = ((Date.now() - inferStartTime) / 1000).toFixed(1);
+                console.log('[Inference] Streaming complete', {
+                    success: successCount, failed: failCount, elapsed: inferElapsed + 's'
+                });
+            }
 
         } else {
             await detectImages();

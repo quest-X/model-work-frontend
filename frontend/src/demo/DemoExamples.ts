@@ -6,66 +6,51 @@ import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {isDemoMode} from './DemoMode';
 
-const seededKey = 'opensight:demo-examples:v1';
-
-const examples = [
-    {id: 'demo-image-goose', name: '示例 · 大鹅', url: '/demo/images/000001.webp'},
-    {id: 'demo-image-cat', name: '示例 · 猫', url: '/demo/examples/cat.webp'},
-    {id: 'demo-image-dog', name: '示例 · 狗', url: '/demo/examples/dog.webp'},
-    {id: 'demo-image-bus', name: '示例 · 巴士', url: '/demo/examples/bus.webp'},
-    {id: 'demo-image-cyclist', name: '示例 · 骑行者', url: '/demo/examples/cyclist.webp'},
+const seededKey = 'opensight:demo-examples:v2';
+const images = [
+    ['goose', '/demo/images/000001.webp'],
+    ['cat', '/demo/examples/cat.webp'],
+    ['dog', '/demo/examples/dog.webp'],
+    ['bus', '/demo/examples/bus.webp'],
+    ['cyclist', '/demo/examples/cyclist.webp'],
 ] as const;
 
-const loadExample = async (example: typeof examples[number]): Promise<QueueItem> => {
-    const response = await fetch(example.url);
-    if (!response.ok) throw new Error(`示例图片不可用: ${example.url}`);
+const loadFile = async (url: string, name: string, type: string): Promise<File> => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`示例素材不可用: ${url}`);
     const blob = await response.blob();
-    if (!blob.type.startsWith('image/') || blob.size === 0) {
-        throw new Error(`示例图片格式无效: ${example.url}`);
-    }
-    const file = new File([blob], `${example.id}.webp`, {type: 'image/webp'});
-    return {
-        id: example.id,
-        name: example.name,
-        type: QueueItemType.IMAGE,
-        file,
-        status: QueueItemStatus.PENDING,
-        uploadedAt: Date.now(),
-        thumbnail: example.url,
-    };
+    if (!blob.size || !blob.type.startsWith(type.split('/')[0] + '/')) throw new Error(`示例素材格式无效: ${url}`);
+    return new File([blob], name, {type});
 };
 
 const rememberSeedAfterSave = async (): Promise<void> => {
     const previousSave = LocalStorageManager.getLastSavedTime();
     await AutoSaveService.saveCurrentState(true);
-    // AutoSaveService keeps the previous snapshot when IndexedDB rejects a
-    // write. Only remember the one-time seed after a durable save advances.
-    if (LocalStorageManager.getLastSavedTime() > previousSave) {
-        localStorage.setItem(seededKey, '1');
-    }
+    if (LocalStorageManager.getLastSavedTime() > previousSave) localStorage.setItem(seededKey, '1');
 };
 
 export const seedDemoExamples = async (): Promise<void> => {
     if (!isDemoMode || localStorage.getItem(seededKey) === '1') return;
-
-    const existingIds = new Set(store.getState().queue.items.map(item => item.id));
-    const missing = examples.filter(example => !existingIds.has(example.id));
-    if (missing.length === 0) {
-        await rememberSeedAfterSave();
-        return;
+    const old = store.getState().queue.items;
+    const neededImages = !old.some(item => item.id === 'demo-image-collection');
+    const neededVideo = !old.some(item => item.id === 'demo-video-ducks');
+    const fresh: QueueItem[] = [];
+    if (neededImages) {
+        const files = await Promise.all(images.map(([name, url]) => loadFile(url, `demo-${name}.webp`, 'image/webp')));
+        fresh.push({id: 'demo-image-collection', name: '示例 · 图片集', type: QueueItemType.FOLDER,
+            files, status: QueueItemStatus.PENDING, uploadedAt: Date.now(), thumbnail: images[0][1]});
     }
-
-    const loaded = await Promise.all(missing.map(loadExample));
-    // An import may finish while the static examples are downloading. Keep its
-    // queue order and active file, and append the examples after user content.
+    if (neededVideo) {
+        const file = await loadFile('/demo/examples/ducks.mp4', 'demo-ducks.mp4', 'video/mp4');
+        fresh.push({id: 'demo-video-ducks', name: '示例 · 鸭子视频', type: QueueItemType.VIDEO,
+            file, status: QueueItemStatus.PENDING, uploadedAt: Date.now(), thumbnail: '/demo/examples/ducks.png',
+            extractionMetadata: {fps: 15, duration: 5, totalFrames: 75, width: 640, height: 480}});
+    }
     const current = store.getState();
-    const fresh = loaded.filter(item => !current.queue.items.some(existing => existing.id === item.id));
-    if (fresh.length === 0) return;
+    const additions = fresh.filter(item => !current.queue.items.some(existing => existing.id === item.id));
     const shouldOpenFirst = current.queue.items.length === 0 && !current.queue.activeQueueItemId &&
         current.labels.imagesData.length === 0;
-    store.dispatch(addQueueItems([...current.queue.items, ...fresh]));
-    if (shouldOpenFirst) {
-        await QueueActions.switchToQueueItem(fresh[0], []);
-    }
+    if (additions.length) store.dispatch(addQueueItems([...current.queue.items, ...additions]));
+    if (shouldOpenFirst && additions.length) await QueueActions.switchToQueueItem(additions[0], []);
     await rememberSeedAfterSave();
 };

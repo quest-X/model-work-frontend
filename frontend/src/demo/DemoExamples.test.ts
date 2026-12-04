@@ -1,7 +1,7 @@
 import {store} from '../index';
 import {QueueActions} from '../logic/actions/QueueActions';
 import {AutoSaveService} from '../services/AutoSaveService';
-import {QueueItemStatus, QueueItemType} from '../store/queue/types';
+import {QueueItem, QueueItemStatus, QueueItemType} from '../store/queue/types';
 import {LocalStorageManager} from '../utils/LocalStorageManager';
 import {seedDemoExamples} from './DemoExamples';
 
@@ -18,7 +18,7 @@ const userItem = {
 
 const setup = (withUserFile: boolean) => {
     const state = {
-        queue: {items: withUserFile ? [userItem] : [], activeQueueItemId: withUserFile ? userItem.id : null},
+        queue: {items: (withUserFile ? [userItem] : []) as QueueItem[], activeQueueItemId: withUserFile ? userItem.id : null},
         labels: {imagesData: []},
     };
     (store.getState as jest.Mock).mockImplementation(() => state);
@@ -31,10 +31,9 @@ const setup = (withUserFile: boolean) => {
 beforeEach(() => {
     localStorage.clear();
     jest.clearAllMocks();
-    global.fetch = jest.fn().mockResolvedValue({
-        ok: true,
-        blob: async () => new Blob(['sample'], {type: 'image/webp'}),
-    });
+    global.fetch = jest.fn().mockImplementation(async url => ({
+        ok: true, blob: async () => new Blob(['sample'], {type: String(url).endsWith('.mp4') ? 'video/mp4' : 'image/webp'}),
+    }));
     (LocalStorageManager.getLastSavedTime as jest.Mock).mockReturnValueOnce(10).mockReturnValue(11);
 });
 
@@ -44,16 +43,17 @@ it('appends examples after a restored user file without changing the active file
     await seedDemoExamples();
 
     expect(state.queue.items.map(item => item.id)).toEqual([
-        'user-video', 'demo-image-goose', 'demo-image-cat',
-        'demo-image-dog', 'demo-image-bus', 'demo-image-cyclist',
+        'user-video', 'demo-image-collection', 'demo-video-ducks',
     ]);
+    expect(state.queue.items[1].files).toHaveLength(5);
+    expect(state.queue.items[2]).toEqual(expect.objectContaining({type: QueueItemType.VIDEO, file: expect.any(File)}));
     expect(state.queue.activeQueueItemId).toBe('user-video');
     expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
     expect(AutoSaveService.saveCurrentState).toHaveBeenCalledWith(true);
-    expect(localStorage.getItem('opensight:demo-examples:v1')).toBe('1');
+    expect(localStorage.getItem('opensight:demo-examples:v2')).toBe('1');
 
     await seedDemoExamples();
-    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
 });
 
 it('opens the first example only in an empty workspace', async () => {
@@ -62,7 +62,7 @@ it('opens the first example only in an empty workspace', async () => {
     await seedDemoExamples();
 
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(
-        expect.objectContaining({id: 'demo-image-goose', file: expect.any(File)}), [],
+        expect.objectContaining({id: 'demo-image-collection', files: expect.arrayContaining([expect.any(File)])}), [],
     );
 });
 
@@ -73,7 +73,7 @@ it('keeps the queue and seed marker untouched when an image fails to load', asyn
     await expect(seedDemoExamples()).rejects.toThrow('offline');
 
     expect(state.queue.items).toEqual([userItem]);
-    expect(localStorage.getItem('opensight:demo-examples:v1')).toBeNull();
+    expect(localStorage.getItem('opensight:demo-examples:v2')).toBeNull();
 });
 
 it('retries the seed after an IndexedDB save fails', async () => {
@@ -82,11 +82,23 @@ it('retries the seed after an IndexedDB save fails', async () => {
 
     await seedDemoExamples();
 
-    expect(localStorage.getItem('opensight:demo-examples:v1')).toBeNull();
+    expect(localStorage.getItem('opensight:demo-examples:v2')).toBeNull();
     (LocalStorageManager.getLastSavedTime as jest.Mock).mockReset()
         .mockReturnValueOnce(10).mockReturnValue(11);
     await seedDemoExamples();
-    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect(global.fetch).toHaveBeenCalledTimes(6);
     expect(AutoSaveService.saveCurrentState).toHaveBeenCalledTimes(2);
-    expect(localStorage.getItem('opensight:demo-examples:v1')).toBe('1');
+    expect(localStorage.getItem('opensight:demo-examples:v2')).toBe('1');
+});
+
+it('adds the new collection and video for existing v1 users without replacing old examples', async () => {
+    const state = setup(true);
+    const oldExample: QueueItem = {id: 'demo-image-cat', name: 'default-project', type: QueueItemType.IMAGE,
+        status: QueueItemStatus.COMPLETED, uploadedAt: 1};
+    state.queue.items.push(oldExample);
+    localStorage.setItem('opensight:demo-examples:v1', '1');
+    await seedDemoExamples();
+    expect(state.queue.items).toEqual(expect.arrayContaining([oldExample,
+        expect.objectContaining({id: 'demo-image-collection'}), expect.objectContaining({id: 'demo-video-ducks'})]));
+    expect(state.queue.activeQueueItemId).toBe('user-video');
 });
