@@ -6,7 +6,7 @@ import classNames from 'classnames';
 import { AppState } from '../../../store';
 import { store } from '../../../index';
 import { connect } from 'react-redux';
-import { updateSmartAnnotationActiveStatus, updateCrossHairVisible, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateEraserFineMode, updateTrackingModeStatus, updateSamNegativeMode } from '../../../store/general/actionCreators';
+import { updateSmartAnnotationActiveStatus, updateCrossHairVisible, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateTrackingModeStatus, updateSamNegativeMode } from '../../../store/general/actionCreators';
 import { PopupWindowType } from '../../../data/enums/PopupWindowType';
 import { CustomCursorStyle } from '../../../data/enums/CustomCursorStyle';
 import { ImageButton } from '../../Common/ImageButton/ImageButton';
@@ -135,7 +135,6 @@ interface IProps {
     samNegativeMode: boolean;
     updateSamNegativeModeAction: (v: boolean) => void;
     eraserMode: boolean;
-    eraserFineMode: boolean;
     updateEraserModeAction: (eraserMode: boolean) => void;
     isFullImageInferenceInProgress: boolean;
     imageAIStates: AppState['ai']['imageAIStates'];
@@ -214,7 +213,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         samNegativeMode,
         updateSamNegativeModeAction,
         eraserMode,
-        eraserFineMode,
         updateEraserModeAction,
         isFullImageInferenceInProgress,
         imageAIStates,
@@ -258,24 +256,20 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
     }, [smartAnnotationActive, eraserMode, activeLabelType, updateSmartAnnotationActiveStatusAction, updateActiveLabelType, updateActiveLabelViewType, updateEraserModeAction]);
 
-    // 橡皮擦按钮 —— 2 状态切换：整体擦除 ↔ 局部擦除
-    // 首次点击激活橡皮擦（进入整体擦除），之后每次点击在整体/局部之间切换
-    // 退出橡皮擦：点击其他工具按钮（查看标签/绘制矩形框/绘制多边形）
+    // 橡皮擦按钮只负责启用或关闭；画布单击整体擦除，拖动局部擦除。
     const eraserOnClick = useCallback(() => {
-        if (!eraserMode) {
-            // 未激活 → 默认局部擦除
-            updateEraserModeAction(true);
-            store.dispatch(updateEraserFineMode(true));
-            if (smartAnnotationActive) updateSmartAnnotationActiveStatusAction(false);
-            if (trackingMode) updateTrackingModeStatusAction(false);
-            if (imageDragMode) updateImageDragModeStatusAction(false);
-            updateActiveLabelType(LabelType.ALL);
+        if (eraserMode) {
+            updateEraserModeAction(false);
             store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
-        } else {
-            // 已激活 → 在整体/局部之间切换
-            store.dispatch(updateEraserFineMode(!eraserFineMode));
+            return;
         }
-    }, [eraserMode, eraserFineMode, smartAnnotationActive, trackingMode, imageDragMode, updateEraserModeAction,
+        updateEraserModeAction(true);
+        if (smartAnnotationActive) updateSmartAnnotationActiveStatusAction(false);
+        if (trackingMode) updateTrackingModeStatusAction(false);
+        if (imageDragMode) updateImageDragModeStatusAction(false);
+        updateActiveLabelType(LabelType.ALL);
+        store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
+    }, [eraserMode, smartAnnotationActive, trackingMode, imageDragMode, updateEraserModeAction,
         updateSmartAnnotationActiveStatusAction, updateTrackingModeStatusAction, updateImageDragModeStatusAction, updateActiveLabelType]);
 
     // 显示/隐藏标签按钮 —— 同时控制矩形框和多边形
@@ -1111,7 +1105,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             {
                 getButtonWithTooltip(
                     'tool-rect',
-                    currentTexts.labelTypes?.toolRect || '绘制矩形框',
+                    currentTexts.labelTypes?.toolRect || (language === 'zh' ? '绘制矩形框' : 'Draw rectangles'),
                     'ico/rectangle.png',
                     'tool-rect',
                     !smartAnnotationActive && !eraserMode && activeLabelType === LabelType.RECT,
@@ -1146,7 +1140,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             {
                 getButtonWithTooltip(
                     'tool-polygon',
-                    currentTexts.labelTypes?.toolPolygon || '绘制多边形',
+                    currentTexts.labelTypes?.toolPolygon || (language === 'zh' ? '绘制多边形' : 'Draw polygons'),
                     'ico/polygon.png',
                     'tool-polygon',
                     !smartAnnotationActive && !eraserMode && activeLabelType === LabelType.POLYGON,
@@ -1457,18 +1451,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const annotationToolButtons = useMemo(() => {
         if (imagesData.length === 0) return null;
-        const activeImageData = LabelsSelector.getActiveImageData();
-        const hasAnyLabel = imagesData.length > 0 && (
-            imageHasLabels(activeImageData)
-        );
 
         return <>
-            {hasAnyLabel && getButtonWithTooltip(
+            {getButtonWithTooltip(
                 'eraser',
-                language === 'zh'
-                    ? (eraserFineMode ? '局部擦除' : '整体擦除')
-                    : (eraserFineMode ? 'Local erase' : 'Whole erase'),
-                eraserFineMode ? 'ico/eraser.png' : 'ico/eraser-fine.png',
+                language === 'zh' ? '橡皮擦（单击整体擦除，拖动局部擦除）' : 'Eraser (click to erase a shape, drag to erase vertices)',
+                'ico/eraser.png',
                 'eraser',
                 eraserMode,
                 undefined,
@@ -1484,7 +1472,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 trackingOnClick,
             )}
         </>;
-    }, [imagesData, activeImageIndex, isTrackingModelLoaded, trackingOnClick, trackingMode, currentTexts, eraserMode, eraserFineMode, eraserOnClick, language]);
+    }, [imagesData, activeImageIndex, isTrackingModelLoaded, trackingOnClick, trackingMode, currentTexts, eraserMode, eraserOnClick, language]);
 
     const renderZoomGroup = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper' ref={groupRef}>
@@ -1541,7 +1529,11 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
                 return getButtonWithTooltip(
                     'toggle-ai-labels',
-                    anyVisible ? '隐藏标签' : '显示标签',
+                    isDisabled
+                        ? (language === 'zh' ? '暂无标签' : 'No labels yet')
+                        : (anyVisible
+                            ? (language === 'zh' ? '隐藏标签' : 'Hide labels')
+                            : (language === 'zh' ? '显示标签' : 'Show labels')),
                     icon,
                     'toggle-ai-labels',
                     !isDisabled && anyVisible,
@@ -1656,7 +1648,6 @@ const mapStateToProps = (state: AppState) => ({
     samNegativeMode: state.general.samNegativeMode ?? false,
     trackingMode: !isDemoMode && (state.general.trackingMode ?? false),
     eraserMode: state.general.eraserMode ?? false,
-    eraserFineMode: state.general.eraserFineMode ?? false,
     isFullImageInferenceInProgress: state.ai.isFullImageInferenceInProgress,
     imageAIStates: state.ai.imageAIStates,
     activeLabelType: state.labels.activeLabelType,

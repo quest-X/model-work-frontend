@@ -26,10 +26,7 @@ import {RectUtil} from '../../utils/RectUtil';
  * 全部标签渲染引擎
  * 组合使用所有专门的渲染引擎来显示和编辑所有类型的标签
  *
- * 橡皮擦状态机（由 TopNavBar 按钮控制，无画布双击检测）：
- *   eraserMode=false                → 普通 ALL 视图（hand 平移）
- *   eraserMode=true,  fine=false    → 整体擦除：单击删除整个多边形/矩形
- *   eraserMode=true,  fine=true     → 局部擦除：拖拽笔刷擦除任意多边形的顶点
+ * 橡皮擦由 TopNavBar 按钮启停；单击删除整个矩形/多边形，拖动擦除多边形顶点。
  */
 export class AllLabelsRenderEngine extends BaseRenderEngine {
 
@@ -38,8 +35,8 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     private lineEngine: LineRenderEngine;
     private polygonEngine: PolygonRenderEngine;
 
-    /** 鼠标是否处于按下状态（局部擦除拖拽用） */
-    private eraserMouseDown: boolean = false;
+    private eraserStart: {x: number; y: number} | null = null;
+    private eraserDragging: boolean = false;
     private draggingPosePointId: string | null = null;
     /** 笔刷半径（canvas 像素） */
     private readonly BRUSH_RADIUS = 20;
@@ -145,41 +142,48 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     private updateEraser(data: EditorData): void {
         if (!data.event) return;
         const type = (data.event as MouseEvent).type;
-        const isFineMod = GeneralSelector.getEraserFineMode();
-
-        if (type === 'mouseup') {
-            this.eraserMouseDown = false;
-            return;
-        }
-
-        // ── 局部擦除模式：拖拽笔刷擦除任意多边形的顶点
-        if (isFineMod) {
-            if (type === 'mousedown') {
-                const me = data.event as MouseEvent;
-                if (me.button !== 0) return;
-                this.eraserMouseDown = true;
-                this.polygonEngine.eraseVerticesNearPointAll(data, this.BRUSH_RADIUS);
-            } else if (type === 'mousemove' && this.eraserMouseDown) {
-                this.polygonEngine.eraseVerticesNearPointAll(data, this.BRUSH_RADIUS);
-            }
-            return;
-        }
-
-        // ── 整体擦除模式：单击立即删除整个矩形或多边形
         if (type === 'mousedown') {
-            const me = data.event as MouseEvent;
-            if (me.button !== 0) return;
-            const imageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
-            if (!imageData) return;
+            if ((data.event as MouseEvent).button !== 0 || !RenderEngineUtil.isMouseOverImage(data)) return;
+            this.eraserStart = {...data.mousePositionOnViewPortContent};
+            this.eraserDragging = false;
+            return;
+        }
+        if (!this.eraserStart) return;
+        if (type === 'mousemove') {
+            this.dragEraser(data);
+            return;
+        }
+        if (type === 'mouseup') this.finishEraser(data);
+    }
 
-            const erasedRect = this.rectEngine.eraserClick(data);
-            if (!erasedRect) {
-                const polygonId = this.polygonEngine.getPolygonIdUnderMouse(data);
-                if (polygonId) {
-                    LabelActions.deletePolygonLabelById(imageData.id, polygonId);
-                    EditorActions.fullRender();
-                }
-            }
+    private dragEraser(data: EditorData): void {
+        if (!this.eraserStart || !RenderEngineUtil.isMouseOverImage(data)) return;
+        const distance = Math.hypot(data.mousePositionOnViewPortContent.x - this.eraserStart.x,
+            data.mousePositionOnViewPortContent.y - this.eraserStart.y);
+        if (!this.eraserDragging && distance >= 4) {
+            this.eraserDragging = true;
+            this.polygonEngine.eraseVerticesNearPointAll({
+                ...data, mousePositionOnViewPortContent: this.eraserStart,
+            }, this.BRUSH_RADIUS);
+        }
+        if (this.eraserDragging) this.polygonEngine.eraseVerticesNearPointAll(data, this.BRUSH_RADIUS);
+    }
+
+    private finishEraser(data: EditorData): void {
+        if (!this.eraserStart) return;
+        const wasDragging = this.eraserDragging;
+        const start = this.eraserStart;
+        this.eraserStart = null;
+        this.eraserDragging = false;
+        if (wasDragging || !RenderEngineUtil.isMouseOverImage(data) ||
+            Math.hypot(data.mousePositionOnViewPortContent.x - start.x,
+                data.mousePositionOnViewPortContent.y - start.y) >= 4) return;
+        const imageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
+        if (!imageData || this.rectEngine.eraserClick(data)) return;
+        const polygonId = this.polygonEngine.getPolygonIdUnderMouse(data);
+        if (polygonId) {
+            LabelActions.deletePolygonLabelById(imageData.id, polygonId);
+            EditorActions.fullRender();
         }
     }
 
@@ -191,21 +195,20 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         const isSmart = GeneralSelector.getSmartAnnotationActiveStatus();
         const isTracking = GeneralSelector.getTrackingMode();
         const isEraser = !isSmart && GeneralSelector.getEraserMode();
-        const isFineMod = GeneralSelector.getEraserFineMode();
-
         // 橡皮擦关闭时重置拖拽状态
         if (!isEraser) {
-            this.eraserMouseDown = false;
+            this.eraserStart = null;
+            this.eraserDragging = false;
         }
 
         this.renderLabels(data, isSmart, isTracking, isEraser);
 
-        // 局部擦除模式：在所有标签之上绘制笔刷圆圈
-        if (isEraser && isFineMod) {
+        // 拖动时显示局部擦除范围。
+        if (isEraser && this.eraserDragging) {
             this.polygonEngine.drawFineEraserBrush(data, this.BRUSH_RADIUS);
         }
 
-        this.updateAllCursor(data, isSmart, isEraser, isFineMod);
+        this.updateAllCursor(data, isSmart, isEraser);
     }
 
 
@@ -271,12 +274,10 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         });
     }
 
-    private updateAllCursor(data: EditorData, isSmart: boolean, isEraser: boolean, isFineMod: boolean): void {
-        // 橡皮擦模式光标（走 CustomCursor overlay 系统，与 GRAB 光标同一套机制）：
-        //   整体擦除 → ERASER（eraser.png 图标）
-        //   局部擦除 → ERASER_FINE（eraser-fine.png 图标）
+    private updateAllCursor(data: EditorData, isSmart: boolean, isEraser: boolean): void {
+        // 橡皮擦模式统一使用橡皮擦光标。
         if (isEraser && !!this.canvas && !!data.mousePositionOnViewPortContent && RenderEngineUtil.isMouseOverCanvas(data)) {
-            const target = isFineMod ? CustomCursorStyle.ERASER : CustomCursorStyle.ERASER_FINE;
+            const target = CustomCursorStyle.ERASER;
             const current = GeneralSelector.getCustomCursorStyle();
             if (current !== target) {
                 store.dispatch(updateCustomCursorStyle(target));

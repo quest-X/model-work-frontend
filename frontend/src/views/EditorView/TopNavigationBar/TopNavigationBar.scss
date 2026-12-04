@@ -190,6 +190,32 @@
       min-width: 60px;
     }
 
+    .GitHubRepositoryLink {
+      display: grid;
+      place-items: center;
+      flex: 0 0 36px;
+      box-sizing: border-box;
+      height: 28px;
+      margin-left: 4px;
+      border-left: 1px solid #383838;
+      color: white;
+
+      img {
+        width: 19px;
+        height: 19px;
+        filter: brightness(0) invert(1);
+      }
+
+      &:hover img {
+        opacity: 0.7;
+      }
+
+      &:focus-visible {
+        outline: 2px solid #6dc8ff;
+        outline-offset: 1px;
+      }
+    }
+
     .AccountDropdownContainer {
       display: flex;
       align-items: center;

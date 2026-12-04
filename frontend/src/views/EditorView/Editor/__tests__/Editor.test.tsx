@@ -1,7 +1,8 @@
 import React from 'react';
-import {act, render} from '@testing-library/react';
+import {act, fireEvent, render} from '@testing-library/react';
 import {AIActions} from '../../../../logic/actions/AIActions';
 import {EditorActions} from '../../../../logic/actions/EditorActions';
+import {ImageActions} from '../../../../logic/actions/ImageActions';
 import {ViewPortActions} from '../../../../logic/actions/ViewPortActions';
 import {ImageRepository} from '../../../../logic/imageRepository/ImageRepository';
 import {VideoSelector} from '../../../../store/selectors/VideoSelector';
@@ -9,6 +10,7 @@ import {ImageData} from '../../../../store/labels/types';
 import {FileUtil} from '../../../../utils/FileUtil';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {LabelType} from '../../../../data/enums/LabelType';
+import {EditorModel} from '../../../../staticModels/EditorModel';
 import {Editor} from '../Editor';
 
 const imageData = (id: string): ImageData => ({
@@ -114,5 +116,67 @@ describe('Editor rapid switching', () => {
 
         expect(loadImage).toHaveBeenCalledWith(currentData.fileData);
         expect(EditorActions.setActiveImage).toHaveBeenLastCalledWith(restoredImage);
+    });
+
+    it('keeps plain wheel navigation for images without seeking through video frames', () => {
+        const currentData = imageData('wheel-frame');
+        const cachedImage = new Image();
+        cachedImage.src = 'blob:wheel-frame';
+        ImageRepository.storeImage(currentData.id, cachedImage);
+        const nextImage = jest.spyOn(ImageActions, 'goToNextImage').mockImplementation(() => undefined);
+        const previousImage = jest.spyOn(ImageActions, 'goToPreviousImage').mockImplementation(() => undefined);
+        const zoom = jest.spyOn(ViewPortActions, 'zoomByDelta').mockImplementation(() => undefined);
+        const {container} = render(<Editor
+            size={{width: 800, height: 600}}
+            imageData={currentData}
+            activeLabelType={LabelType.RECT}
+            updateImageDataById={jest.fn()}
+            activePopupType={null}
+            activeLabelId={null}
+            customCursorStyle={null}
+            imageDragMode={false}
+            zoom={1}
+        />);
+        const canvas = container.querySelector('canvas.ImageCanvas');
+
+        fireEvent.wheel(canvas, {deltaY: 120});
+        fireEvent.wheel(canvas, {deltaY: -120});
+        expect(nextImage).toHaveBeenCalledTimes(1);
+        expect(previousImage).toHaveBeenCalledTimes(1);
+
+        jest.mocked(VideoSelector.isVideoMode).mockReturnValue(true);
+        fireEvent.wheel(canvas, {deltaY: 120});
+        fireEvent.wheel(canvas, {deltaY: -120});
+        expect(nextImage).toHaveBeenCalledTimes(1);
+        expect(previousImage).toHaveBeenCalledTimes(1);
+
+        fireEvent.wheel(canvas, {deltaY: 20, ctrlKey: true});
+        expect(zoom).toHaveBeenCalledWith(-0.2);
+    });
+
+    it('fits the canvas on the second middle click without changing left clicks', () => {
+        const fit = jest.spyOn(ViewPortActions, 'setDefaultZoom').mockImplementation(() => undefined);
+        EditorModel.primaryRenderingEngine = {update: jest.fn()} as unknown as typeof EditorModel.primaryRenderingEngine;
+        EditorModel.supportRenderingEngine = null;
+        const {container} = render(<Editor
+            size={{width: 800, height: 600}}
+            imageData={imageData('middle-click')}
+            activeLabelType={LabelType.RECT}
+            updateImageDataById={jest.fn()}
+            activePopupType={null}
+            activeLabelId={null}
+            customCursorStyle={null}
+            imageDragMode={false}
+            zoom={1}
+        />);
+        const canvas = container.querySelector('canvas.ImageCanvas');
+
+        fireEvent.mouseDown(canvas, {button: 1, detail: 1});
+        fireEvent.mouseUp(window, {button: 1});
+        expect(fit).not.toHaveBeenCalled();
+        fireEvent.mouseDown(canvas, {button: 1, detail: 2});
+        expect(fit).toHaveBeenCalledTimes(1);
+        fireEvent.mouseDown(canvas, {button: 0, detail: 2});
+        expect(fit).toHaveBeenCalledTimes(1);
     });
 });

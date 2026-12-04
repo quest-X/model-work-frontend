@@ -141,6 +141,8 @@ it('shows OBB geometry and numbers two targets of the same class separately', ()
     expect(screen.getByText('(30, 30) px')).toBeInTheDocument();
     expect(screen.getByText('40 × 20 px')).toBeInTheDocument();
     expect(screen.getAllByText('0.0°')).toHaveLength(2);
+    expect(screen.queryByText('Bounds:')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Corners:')).toHaveLength(2);
     expect(screen.getByText(/\(10, 20\).*\(50, 40\)/)).toBeInTheDocument();
     expect(screen.getByText('800 px²')).toBeInTheDocument();
 });

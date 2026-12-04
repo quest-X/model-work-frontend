@@ -40,7 +40,9 @@ it('preserves an existing active task and loads history examples only on request
     jest.mocked(store.getState).mockReturnValue({queue: {items: [], activeQueueItemId: 'user'}, labels: {imagesData: []}} as never);
     await seedDemoExamples();
     expect(QueueActions.switchToQueueItem).not.toHaveBeenCalled();
-    await openDemoExample(demoHistoryExamples[0]);
+    const coco8 = demoHistoryExamples.find(sample => sample.name === 'coco8');
+    if (!coco8) throw new Error('COCO8 example is missing');
+    await openDemoExample(coco8);
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(expect.objectContaining({name: 'coco8'}), []);
     expect(global.fetch).toHaveBeenCalledTimes(9);
 });

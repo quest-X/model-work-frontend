@@ -12,14 +12,15 @@ it.each([
     expect(generalReducer(current, updateActivePopupType(popup)).activePopupType).toBe(popup);
 });
 
-it('preserves scalar identity and remembered eraser mode across tool changes', () => {
+it('starts with the eraser inactive and preserves its state changes', () => {
     const initial = generalReducer(undefined, updateEraserFineMode(true));
-    expect(generalReducer(initial, updateEraserMode(true))).toBe(initial);
-    const hidden = generalReducer(initial, updateEraserMode(false));
+    expect(initial.eraserMode).toBe(false);
+    const shown = generalReducer(initial, updateEraserMode(true));
+    expect(shown.eraserMode).toBe(true);
+    const hidden = generalReducer(shown, updateEraserMode(false));
     expect(hidden.eraserFineMode).toBe(true);
-    const shown = generalReducer(hidden, updateEraserMode(true));
-    expect(shown.eraserFineMode).toBe(true);
-    expect(generalReducer(shown, updateZoom(shown.zoom))).toBe(shown);
+    expect(generalReducer(hidden, updateEraserMode(false))).toBe(hidden);
+    expect(generalReducer(hidden, updateZoom(hidden.zoom))).toBe(hidden);
 });
 
 it('tracks popup target changes even when the popup type is unchanged', () => {

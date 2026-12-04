@@ -11,6 +11,9 @@ import {TextButton} from '../../Common/TextButton/TextButton';
 import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 import {QueueItem} from '../../../store/queue/types';
 import {updateQueueItem} from '../../../store/queue/actionCreators';
+import {isDemoMode} from '../../../demo/DemoMode';
+
+const COMMUNITY_REPOSITORY_URL = 'https://github.com/quest-X/model-work-frontend';
 
 interface IProps {
     updateActivePopupTypeAction: typeof updateActivePopupType;
@@ -132,6 +135,16 @@ export const TopNavigationBar: React.FC<IProps> = (props) => {
                         onClick={toggleLanguage}
                         externalClassName={'language-toggle-button'}
                     />
+                    {isDemoMode && <a
+                        className='GitHubRepositoryLink'
+                        href={COMMUNITY_REPOSITORY_URL}
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        aria-label={props.language === Language.CHINESE ? '打开 GitHub 仓库' : 'Open GitHub repository'}
+                        title={props.language === Language.CHINESE ? '打开 GitHub 仓库' : 'Open GitHub repository'}
+                    >
+                        <img src='/ico/github-logo.png' alt='' aria-hidden='true'/>
+                    </a>}
                 </div>
             </div>
         </div>

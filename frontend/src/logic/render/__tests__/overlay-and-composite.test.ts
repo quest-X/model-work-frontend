@@ -59,12 +59,11 @@ it('preserves dashed and per-arrow colors while rejecting malformed overlay geom
     expect(text).toHaveBeenCalledWith(canvas, 'label', 14, {x: 5, y: 6}, '#00d96a', false, 'left');
 });
 
-it('preserves label filtering, smart-mode drawing and drag-only fine erasing', () => {
+it('preserves label filtering and erases vertices only after dragging', () => {
     EditorModel.playbackImageData = image;
     const smart = jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
     const eraser = jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
-    jest.spyOn(GeneralSelector, 'getEraserFineMode').mockReturnValue(true);
     jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.RECT);
     const rect = jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
     const smartRect = jest.spyOn(RectRenderEngine.prototype, 'render').mockImplementation(() => undefined);
@@ -82,13 +81,45 @@ it('preserves label filtering, smart-mode drawing and drag-only fine erasing', (
     expect(polygon).toHaveBeenCalledTimes(1);
     expect(brush).not.toHaveBeenCalled();
     smart.mockReturnValue(false);
-    engine.update({...data, event: new MouseEvent('mousemove')});
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0}),
+    });
+    engine.update(at('mousemove', 10, 10));
     expect(erase).not.toHaveBeenCalled();
-    engine.update({...data, event: new MouseEvent('mousedown', {button: 0})});
-    engine.update({...data, event: new MouseEvent('mousemove')});
-    engine.update({...data, event: new MouseEvent('mouseup')});
-    engine.update({...data, event: new MouseEvent('mousemove')});
+    engine.update(at('mousedown', 10, 10));
+    engine.update(at('mousemove', 25, 10));
+    engine.update(at('mouseup', 25, 10));
+    engine.update(at('mousemove', 30, 10));
     expect(erase).toHaveBeenCalledTimes(2);
+});
+
+it('erases a whole shape on click but keeps dragging local', () => {
+    EditorModel.playbackImageData = image;
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(true);
+    const rectErase = jest.spyOn(RectRenderEngine.prototype, 'eraserClick').mockReturnValue(true);
+    const vertexErase = jest.spyOn(PolygonRenderEngine.prototype, 'eraseVerticesNearPointAll').mockImplementation(() => undefined);
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0}),
+    });
+
+    engine.update(at('mousedown', 10, 10));
+    expect(rectErase).not.toHaveBeenCalled();
+    engine.update(at('mouseup', 10, 10));
+    expect(rectErase).toHaveBeenCalledTimes(1);
+    expect(vertexErase).not.toHaveBeenCalled();
+
+    engine.update(at('mousedown', 20, 20));
+    engine.update(at('mousemove', 30, 20));
+    engine.update(at('mouseup', 30, 20));
+    expect(rectErase).toHaveBeenCalledTimes(1);
+    expect(vertexErase).toHaveBeenCalledTimes(2);
+
+    engine.update(at('mousedown', 110, 110));
+    engine.update(at('mouseup', 110, 110));
+    expect(rectErase).toHaveBeenCalledTimes(1);
 });
 
 it('draws grouped Pose joints with their label colors and names without joining different people', () => {

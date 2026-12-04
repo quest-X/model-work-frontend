@@ -28,7 +28,7 @@ interface IProps {
     isScrolling?: boolean;
     isChecked?: boolean;
     isInferred?: boolean;
-    onClick?: () => void;
+    onClick?: React.MouseEventHandler<HTMLDivElement>;
     isSelected?: boolean;
     isMultiSelected?: boolean;
     isFirstSelected?: boolean;

@@ -61,8 +61,6 @@ export function matchesImageFilters(image: ImageData, source: SourceFilter, stat
 
 interface IState {
     size: ISize;
-    isCtrlPressed: boolean;
-    isShiftPressed: boolean;
     lastClickedIndex: number | null;
     isDragActive: boolean;
     sourceFilter: SourceFilter;
@@ -103,8 +101,6 @@ export class ImagesList extends React.Component<IProps, IState> {
 
         this.state = {
             size: null,
-            isCtrlPressed: false,
-            isShiftPressed: false,
             lastClickedIndex: null,
             isDragActive: false,
             sourceFilter: 'all',
@@ -149,7 +145,6 @@ export class ImagesList extends React.Component<IProps, IState> {
         this.updateListSize();
         window.addEventListener(EventType.RESIZE, this.updateListSize);
         window.addEventListener(EventType.KEY_DOWN, this.handleKeyDown);
-        window.addEventListener(EventType.KEY_UP, this.handleKeyUp);
     }
 
     public componentDidUpdate(prevProps: IProps): void {
@@ -162,7 +157,6 @@ export class ImagesList extends React.Component<IProps, IState> {
     public componentWillUnmount(): void {
         window.removeEventListener(EventType.RESIZE, this.updateListSize);
         window.removeEventListener(EventType.KEY_DOWN, this.handleKeyDown);
-        window.removeEventListener(EventType.KEY_UP, this.handleKeyUp);
     }
 
     private updateListSize = () => {
@@ -211,26 +205,12 @@ export class ImagesList extends React.Component<IProps, IState> {
         }
 
         if (event.ctrlKey || event.metaKey) { // Support both Ctrl and Cmd (for Mac)
-            this.setState({ isCtrlPressed: true });
-
             // Handle Ctrl+A for select all (only when images exist)
             if ((event.key === 'a' || event.key === 'A') && this.props.imagesData.length > 0) {
                 event.preventDefault(); // Prevent browser's default select all
                 this.handleSelectAll();
                 return;
             }
-        }
-        if (event.shiftKey) {
-            this.setState({ isShiftPressed: true });
-        }
-    };
-
-    private handleKeyUp = (event: KeyboardEvent) => {
-        if (!event.ctrlKey && !event.metaKey) {
-            this.setState({ isCtrlPressed: false });
-        }
-        if (!event.shiftKey) {
-            this.setState({ isShiftPressed: false });
         }
     };
 
@@ -240,10 +220,10 @@ export class ImagesList extends React.Component<IProps, IState> {
         }));
     };
 
-    private onClickHandler = (index: number) => {
+    private onClickHandler = (index: number, event: React.MouseEvent<HTMLDivElement>) => {
         const imageData = this.props.imagesData[index];
 
-        if (this.state.isShiftPressed && this.state.lastClickedIndex !== null) {
+        if (event.shiftKey && this.state.lastClickedIndex !== null) {
             const indices = this.getFilteredIndices();
             if (indices.length === this.props.imagesData.length) {
                 store.dispatch(selectImageRange(this.state.lastClickedIndex, index));
@@ -256,7 +236,7 @@ export class ImagesList extends React.Component<IProps, IState> {
                     ({...image, isSelected: selected.has(item)}))));
                 this.notifySelectionChanged(-1, -1);
             }
-        } else if (this.state.isCtrlPressed) {
+        } else if (event.ctrlKey || event.metaKey) {
             store.dispatch(toggleImageSelection(imageData.id));
             this.setState({ lastClickedIndex: index });
             this.notifySelectionChanged(-1, -1);
@@ -342,7 +322,7 @@ export class ImagesList extends React.Component<IProps, IState> {
             isInferred={isInferred}
             imageData={imageData}
             imageIndex={index}
-            onClick={() => this.onClickHandler(index)}
+            onClick={event => this.onClickHandler(index, event)}
             isSelected={this.props.activeImageIndex === index}
             isMultiSelected={imageData.isSelected}
             isFirstSelected={imageData.isSelected && index === this.getFirstSelectedIndex()}
@@ -370,18 +350,18 @@ export class ImagesList extends React.Component<IProps, IState> {
                 <div className='images-list-filters'>
                     <select aria-label={zh ? '按来源' : 'Source'} value={this.state.sourceFilter}
                         onChange={event => this.setState({sourceFilter: event.target.value as SourceFilter})}>
-                        <option value='all'>{zh ? '按来源 · 全部' : 'Source · All'}</option>
+                        <option value='all'>{zh ? '按来源' : 'Source'}</option>
                         <option value='manual'>{zh ? '人工标注' : 'Manual'}</option>
                         <option value='model'>{zh ? '模型标注' : 'Model'}</option>
                     </select>
                     <select aria-label={zh ? '按任务' : 'Task'} value={this.state.taskFilter}
                         onChange={event => this.setState({taskFilter: event.target.value as TaskFilter})}>
-                        <option value='all'>{zh ? '按任务 · 全部' : 'Task · All'}</option>
+                        <option value='all'>{zh ? '按任务' : 'Task'}</option>
                         {availableTasks.map(task => <option key={task.value} value={task.value}>{zh ? task.zh : task.en}</option>)}
                     </select>
                     <select aria-label={zh ? '按状态' : 'Status'} value={this.state.statusFilter}
                         onChange={event => this.setState({statusFilter: event.target.value as StatusFilter})}>
-                        <option value='all'>{zh ? '按状态 · 全部' : 'Status · All'}</option>
+                        <option value='all'>{zh ? '按状态' : 'Status'}</option>
                         <option value='unannotated'>{zh ? '未标注' : 'Unannotated'}</option>
                         <option value='annotated'>{zh ? '已标注' : 'Annotated'}</option>
                     </select>

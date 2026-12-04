@@ -76,7 +76,6 @@ export const NotificationsView: React.FC<IProps> = (props) => {
 
     const getNotificationWrapperClassName = () => {
         return classNames('notification-wrapper', {
-            'inference-wrapper': notification?.isInferenceProgress,
             'in': notificationState === NotificationState.IN,
             'display': notificationState === NotificationState.DISPLAY,
             'out': notificationState === NotificationState.OUT
@@ -117,13 +116,9 @@ export const NotificationsView: React.FC<IProps> = (props) => {
         const unitProgress = hasUnitProgress
             ? Math.min(1, Math.max(0, (notification.processedUnits ?? 0) / (notification.totalUnits ?? 1)))
             : 0;
-        const modelName = notification.inferenceModel
-            ? `${notification.inferenceModel}${notification.inferenceTask
-                ? `(${texts.aiInference.taskTypes[notification.inferenceTask]})` : ''}`
-            : texts.aiInference.preparingModel;
-        const modelPosition = notification.modelIndex && notification.modelCount && notification.modelCount > 1
-            ? ` · ${texts.aiInference.modelProgress.replace('{current}', String(notification.modelIndex))
-                .replace('{total}', String(notification.modelCount))}` : '';
+        const stepText = notification.stepDescription || texts.aiInference.processing;
+        const progressText = hasUnitProgress && !/\(\d+\s*\/\s*\d+\)/.test(stepText)
+            ? ` (${notification.processedUnits}/${notification.totalUnits})` : '';
 
         return(
             notification && <div
@@ -140,19 +135,12 @@ export const NotificationsView: React.FC<IProps> = (props) => {
                         {notification.isInferenceProgress ? (
                             <div className='inference-progress'>
                                 <div className='step-info'>
-                                    <div className='model-name'>{modelName}{modelPosition}</div>
+                                    <div className='step-text'>{stepText}{progressText}</div>
                                     <div className='step-counter'>
                                         {(notification.currentStep ?? 0) > 0 && texts.aiInference.stepProgress
                                                 .replace('{current}', notification.currentStep?.toString() || '1')
                                                 .replace('{total}', notification.totalSteps?.toString() || '3')}
                                     </div>
-                                </div>
-                                <div className='step-description'>
-                                    {(notification.currentStep ?? 0) > 0
-                                        ? notification.stepDescription
-                                        : notification.stepDescription || texts.aiInference.processing}
-                                    {hasUnitProgress && ` · ${notification.processedUnits}/${notification.totalUnits} ${
-                                        texts.aiInference.units[notification.inferenceUnit ?? 'image']}`}
                                 </div>
                                 <div className='progress-bar'>
                                     <div

@@ -22,7 +22,7 @@ const initialState: GeneralState = {
     samNegativeMode: false,
     trackingMode: false,
     trackingInProgress: false,
-    eraserMode: true, // 默认激活橡皮擦工具
+    eraserMode: false, // 点击工具按钮后才启用擦除
     eraserFineMode: true, // 默认局部擦除
     enablePerClassColoration: true,
     projectData: {

@@ -131,10 +131,10 @@ const ResultGeometryDetails: React.FC<{
             </div>
         </>}
         <PoseResultMetadata result={result} zh={zh}/>
-        <div className="DetailRow">
-            <span className="DetailLabel">{obb ? (zh ? '外接框' : 'Bounds') : labels.coordinates}:</span>
+        {!obb && <div className="DetailRow">
+            <span className="DetailLabel">{labels.coordinates}:</span>
             <span className="DetailValue">({Math.round(result.bbox.x1)},{Math.round(result.bbox.y1)},{Math.round(result.bbox.x2)},{Math.round(result.bbox.y2)})</span>
-        </div>
+        </div>}
         {obb && <>
             <div className="DetailRow">
                 <span className="DetailLabel">{zh ? '中心' : 'Center'}:</span>

@@ -10,6 +10,7 @@ import {ProjectRestoreService} from '../../../../services/ProjectRestoreService'
 import {ContextManager} from '../../../../logic/hotkey/ContextManager';
 import {ContextType} from '../../../../data/enums/ContextType';
 import {isDemoMode} from '../../../../demo/DemoMode';
+import {demoHistoryExamples, getDemoExampleName, getDemoExampleThumbnail, openDemoExample} from '../../../../demo/DemoExamples';
 import './HistoryTasks.scss';
 
 interface Props {
@@ -142,6 +143,20 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
         }
     };
 
+    const openExample = async (sample: typeof demoHistoryExamples[number]) => {
+        if (openingId || deletingId) return;
+        setOpeningId(sample.id);
+        setError(null);
+        try {
+            await saveCurrentTask();
+            await openDemoExample(sample);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+            setOpeningId(null);
+        }
+    };
+
     const deleteCurrentTask = async (task: AnnotatedProjectHistoryEntry) => {
         AutoSaveService.suspend();
         try {
@@ -197,9 +212,9 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
         </div>}
         {loading && <p className='HistoryTasks__state' role='status'>{zh ? '正在读取历史任务…' : 'Loading tasks…'}</p>}
         {displayedError && <p className='HistoryTasks__state HistoryTasks__error' role='alert'>{displayedError}</p>}
-        {!loading && !displayedError && tasks.length === 0 &&
+        {!loading && !displayedError && tasks.length === 0 && !isDemoMode &&
             <p className='HistoryTasks__state'>{zh ? '还没有已保存的标注任务' : 'No saved annotation tasks yet'}</p>}
-        {!loading && tasks.length > 0 && <div className='HistoryTasks__list'>
+        {!loading && (tasks.length > 0 || isDemoMode) && <div className='HistoryTasks__list'>
             {tasks.map(task => {
                 const name = task.projectName?.trim() || (zh ? '未命名任务' : 'Unnamed task');
                 const displayName = task.queueDisplay
@@ -230,6 +245,28 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false}) => {
                         aria-label={zh ? `删除历史任务 ${name}` : `Delete task ${name}`}>×</button>}
                 </div>;
             })}
+            {isDemoMode && <>
+                <div className='HistoryTasks__sectionTitle'>{zh ? '固定示例' : 'Built-in examples'}</div>
+                {demoHistoryExamples.map(sample => {
+                    const name = getDemoExampleName(sample.id, zh) || sample.name;
+                    const thumbnail = getDemoExampleThumbnail(sample.id);
+                    return <div className='HistoryTasks__row' key={sample.id}>
+                        <button className='HistoryTasks__item' type='button'
+                            disabled={openingId !== null || deletingId !== null}
+                            aria-busy={openingId === sample.id}
+                            onClick={() => void openExample(sample)}
+                            title={zh ? '载入当前队列' : 'Load into current queue'}>
+                            <span className='HistoryTasks__thumbnail'>
+                                <img src={thumbnail || '/ico/camera.png'} alt='' loading='lazy' decoding='async'/>
+                            </span>
+                            <span className='HistoryTasks__copy'>
+                                <span className='HistoryTasks__name'>{name}</span>
+                                <span className='HistoryTasks__detail'>{zh ? '示例素材 · 点击载入当前队列' : 'Example · load into current queue'}</span>
+                            </span>
+                        </button>
+                    </div>;
+                })}
+            </>}
         </div>}
     </section>;
 };

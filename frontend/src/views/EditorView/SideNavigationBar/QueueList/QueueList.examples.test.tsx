@@ -1,8 +1,8 @@
 import React from 'react';
 import {Provider} from 'react-redux';
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {store} from '../../../../index';
-import {openDemoExample, seedDemoExamples} from '../../../../demo/DemoExamples';
+import {seedDemoExamples} from '../../../../demo/DemoExamples';
 import {QueueActions} from '../../../../logic/actions/QueueActions';
 import {addQueueItems} from '../../../../store/queue/actionCreators';
 import {QueueItemStatus, QueueItemType} from '../../../../store/queue/types';
@@ -16,7 +16,7 @@ jest.mock('../../../../demo/DemoExamples', () => ({
 }));
 jest.mock('../../../../logic/actions/QueueActions', () => ({QueueActions: {switchToQueueItem: jest.fn()}}));
 
-it('shows uploads and built-in examples together and keeps their display names after a project rename', async () => {
+it('shows only loaded queue items and keeps deleted examples out of the queue', async () => {
     const sample = {
         id: 'demo-video-ducks', name: 'renamed project', type: QueueItemType.VIDEO,
         status: QueueItemStatus.COMPLETED, uploadedAt: 1,
@@ -39,11 +39,10 @@ it('shows uploads and built-in examples together and keeps their display names a
     if (!deleteButton) throw new Error('Built-in queue item delete button is missing');
     fireEvent.click(deleteButton);
     expect(store.getState().queue.items.some(item => item.id === 'demo-image-cat')).toBe(false);
+    expect(screen.queryByText('示例 · 猫')).not.toBeInTheDocument();
+    expect(screen.queryByText('coco8')).not.toBeInTheDocument();
     expect(screen.queryByText('街景 · 语义分割')).not.toBeInTheDocument();
     expect(screen.queryByText('旧图像分类示例')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('示例 · 鸭子视频'));
     expect(QueueActions.switchToQueueItem).toHaveBeenCalledWith(sample, []);
-    await act(async () => { fireEvent.click(screen.getByText('coco8')); });
-    await waitFor(() => expect(openDemoExample).toHaveBeenCalledWith(
-        expect.objectContaining({id: 'demo-ultralytics-coco8'})));
 });

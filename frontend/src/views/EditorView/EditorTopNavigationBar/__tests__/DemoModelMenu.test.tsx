@@ -12,7 +12,8 @@ import {updateActiveImageIndex, updateImageData} from '../../../../store/labels/
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {Language} from '../../../../data/LanguageConfig';
 import {LabelType} from '../../../../data/enums/LabelType';
-import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
+import {LabelStatus} from '../../../../data/enums/LabelStatus';
+import {updateEraserMode, updateLanguage, updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
 
 jest.mock('../../../../logic/actions/BrowserOcrActions', () => ({recognizeCurrentImage: jest.fn().mockResolvedValue(1)}));
 jest.mock('../../../../logic/actions/BrowserTaskActions', () => ({runBrowserTask: jest.fn()}));
@@ -20,11 +21,84 @@ jest.mock('../../../../logic/actions/BrowserTaskActions', () => ({runBrowserTask
 jest.mock('../../../../demo/DemoMode', () => ({...jest.requireActual('../../../../demo/DemoMode'), isDemoMode: true}));
 
 beforeEach(() => {
+    store.dispatch(updateLanguage(Language.CHINESE));
     global.fetch = jest.fn().mockImplementation(async (input: string) => ({
         json: async () => input.endsWith('/health')
             ? {model: 'yolo26n.onnx', loaded_models: ['yolo26n.onnx'], model_tasks: {'yolo26n.onnx': 'detect'}}
             : {models: []},
     }));
+});
+
+it.each([
+    {language: Language.CHINESE, labels: [
+        ['zoom-in', '放大'], ['zoom-out', '缩小'], ['zoom-max', '原尺寸大小'],
+        ['zoom-fit', '自适应画布'], ['cross-hair', '关闭十字线辅助'],
+        ['smart-annotation', '绘制点'], ['tool-rect', '绘制矩形框'],
+        ['tool-polygon', '绘制多边形'], ['eraser', '橡皮擦（单击整体擦除，拖动局部擦除）'],
+        ['toggle-ai-labels', '暂无标签'],
+    ]},
+    {language: Language.ENGLISH, labels: [
+        ['zoom-in', 'zoom in'], ['zoom-out', 'zoom out'], ['zoom-max', 'Original Size'],
+        ['zoom-fit', 'Fit to Canvas'], ['cross-hair', 'Hide crosshair guide'],
+        ['smart-annotation', 'Point-prompt segmentation (selects Meta/SAM ViT-B)'],
+        ['tool-rect', 'Draw rectangles'], ['tool-polygon', 'Draw polygons'],
+        ['eraser', 'Eraser (click to erase a shape, drag to erase vertices)'],
+        ['toggle-ai-labels', 'No labels yet'],
+    ]},
+])('shows toolbar descriptions in $language', async ({language, labels}) => {
+    store.dispatch(updateLanguage(language));
+    store.dispatch(updateImageData([ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'empty.png'))]));
+    store.dispatch(updateActiveImageIndex(0));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title'));
+    fireEvent.click(screen.getByRole('button', {name: language === Language.CHINESE ? '更多工具' : 'More tools'}));
+    for (const [icon, expected] of labels) {
+        const image = screen.getByAltText(icon);
+        expect(image.parentElement?.parentElement).toHaveAttribute('aria-label', expected);
+    }
+});
+
+it.each([
+    [Language.CHINESE, '隐藏标签', '显示标签'],
+    [Language.ENGLISH, 'Hide labels', 'Show labels'],
+])('updates the label visibility description in %s', async (language, visibleText, hiddenText) => {
+    store.dispatch(updateLanguage(language));
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'labeled.png'));
+    image.labelRects.push({
+        id: 'rect-1', labelId: null, isVisible: true,
+        rect: {x: 0, y: 0, width: 10, height: 10},
+        isCreatedByAI: false, status: LabelStatus.ACCEPTED, suggestedLabel: '',
+    });
+    store.dispatch(updateImageData([image]));
+    store.dispatch(updateActiveImageIndex(0));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title'));
+    fireEvent.click(screen.getByRole('button', {name: language === Language.CHINESE ? '更多工具' : 'More tools'}));
+    const button = screen.getByAltText('toggle-ai-labels');
+    expect(button.parentElement?.parentElement).toHaveAttribute('aria-label', visibleText);
+    fireEvent.click(button);
+    expect(button.parentElement?.parentElement).toHaveAttribute('aria-label', hiddenText);
+});
+
+it('keeps one eraser button available and toggles it off on the second click', async () => {
+    store.dispatch(updateSmartAnnotationActiveStatus(false));
+    store.dispatch(updateEraserMode(false));
+    store.dispatch(updateImageData([ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'empty.png'))]));
+    store.dispatch(updateActiveImageIndex(0));
+    const {container} = render(<Provider store={store}><EditorTopNavigationBar /></Provider>);
+    await waitFor(() => expect(container.querySelector('[data-action="select-inference-model"]')).toHaveAttribute('title', 'yolo26n(目标检测)'));
+    fireEvent.click(screen.getByRole('button', {name: '更多工具'}));
+    const eraser = screen.getByAltText('eraser');
+    expect(eraser).toHaveAttribute('src', 'ico/eraser.png');
+    expect(screen.queryByAltText('eraser-fine')).not.toBeInTheDocument();
+    expect(eraser.parentElement).not.toHaveClass('active');
+
+    fireEvent.click(eraser);
+    expect(store.getState().general.eraserMode).toBe(true);
+    expect(eraser.parentElement).toHaveClass('active');
+    fireEvent.click(eraser);
+    expect(store.getState().general.eraserMode).toBe(false);
+    expect(eraser.parentElement).not.toHaveClass('active');
 });
 
 it.each([

@@ -27,7 +27,7 @@ it('uses completed step durations, even before the first clock tick, and freezes
     }
 });
 
-it('shows one model-aware window without invented phase percentage and uses actual batch counts', () => {
+it('keeps the compact progress layout and uses actual batch counts', () => {
     const deleteNotificationByIdAction = jest.fn();
     const base: INotification = {
         id: 'sam', type: NotificationType.INFERENCE, header: 'AI 推理中', description: '',
@@ -38,7 +38,7 @@ it('shows one model-aware window without invented phase percentage and uses actu
     const view = render(<NotificationsView language={Language.CHINESE}
         deleteNotificationByIdAction={deleteNotificationByIdAction} queue={[base]}/>);
     expect(view.getByText('AI 推理中')).toBeInTheDocument();
-    expect(view.getByText('SAM ViT-B(实例分割)')).toBeInTheDocument();
+    expect(view.queryByText('SAM ViT-B(实例分割)')).not.toBeInTheDocument();
     expect(view.getByText('正在处理')).toBeInTheDocument();
     expect(view.container.querySelector('.progress-fill')).toHaveClass('indeterminate');
     expect(view.queryByText('步骤 1/3')).not.toBeInTheDocument();
@@ -49,15 +49,22 @@ it('shows one model-aware window without invented phase percentage and uses actu
 
     view.rerender(<NotificationsView language={Language.CHINESE}
         deleteNotificationByIdAction={deleteNotificationByIdAction} queue={[{
-            ...base, currentStep: 2, stepDescription: '推理过程', processedUnits: 55, totalUnits: 128,
+            ...base, currentStep: 2, stepDescription: '推理中', processedUnits: 55, totalUnits: 128,
         }]}/>);
-    expect(view.getByText('推理过程 · 55/128 帧')).toBeInTheDocument();
+    expect(view.getByText('推理中 (55/128)')).toBeInTheDocument();
     expect(view.getByText('步骤 2/3')).toBeInTheDocument();
     expect(view.container.querySelector('.progress-fill')).not.toHaveClass('indeterminate');
     expect(view.container.querySelector('.progress-fill')).toHaveStyle('width: 42.96875%');
 
+    view.rerender(<NotificationsView language={Language.CHINESE}
+        deleteNotificationByIdAction={deleteNotificationByIdAction} queue={[{
+            ...base, currentStep: 2, stepDescription: '目标跟踪中 (55/128)',
+            processedUnits: 55, totalUnits: 128,
+        }]}/>);
+    expect(view.getByText('目标跟踪中 (55/128)')).toBeInTheDocument();
+
     view.rerender(<NotificationsView language={Language.ENGLISH}
         deleteNotificationByIdAction={deleteNotificationByIdAction} queue={[base]}/>);
     expect(view.getByText('AI Inference in Progress')).toBeInTheDocument();
-    expect(view.getByText('SAM ViT-B(Instance Segmentation)')).toBeInTheDocument();
+    expect(view.queryByText('SAM ViT-B(Instance Segmentation)')).not.toBeInTheDocument();
 });

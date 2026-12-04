@@ -310,7 +310,9 @@ export class Editor extends React.Component<IProps, IState> {
                 EditorModel.viewPortScrollbars.scrollTop(currentScrollTop + event.deltaY);
             }
         } else {
-            // 无修饰键滚轮 — 切换上一张/下一张图，向下滚动=下一张
+            // 视频帧由时间轴和方向键控制；滚轮的连续事件不应反复触发视频 seek。
+            if (VideoSelector.isVideoMode()) return;
+            // 静态图片：无修饰键滚轮切换上一张/下一张图。
             if (event.deltaY > 0) {
                 ImageActions.goToNextImage();
             } else if (event.deltaY < 0) {
@@ -323,6 +325,11 @@ export class Editor extends React.Component<IProps, IState> {
         // 只处理中键（button = 1）
         if (event.button === 1) {
             event.preventDefault();
+            if (event.detail === 2) {
+                this.setState({isMiddleMouseDragging: false, lastMiddleMousePosition: null});
+                ViewPortActions.setDefaultZoom();
+                return;
+            }
             this.setState({
                 isMiddleMouseDragging: true,
                 lastMiddleMousePosition: {x: event.clientX, y: event.clientY}
