@@ -182,7 +182,7 @@ function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMo
     ? (samNegativeMode
         ? (language === 'zh' ? '负点模式（单击关闭）' : 'Negative mode (click to close)')
         : (language === 'zh' ? '点提示模式（左键正点，右键负点）' : 'Point prompt mode (left-click positive, right-click negative)'))
-    : (language === 'zh' ? '点提示自动分割：在目标上单击放置正点，推理时自动生成完整分割；双击切负点排除区域' : 'Point-prompt auto segmentation: click on a target to place a positive point and infer the full segmentation; double-click for a negative point');
+    : (language === 'zh' ? '点提示自动分割：在目标上单击放置正点，推理时自动生成完整分割；右键放置负点排除区域' : 'Point-prompt auto segmentation: click on a target to place a positive point and infer the full segmentation; right-click for a negative point');
 }
 
 function inferenceUnavailable(noImages: boolean, multi: boolean, noModels: boolean) {
@@ -242,11 +242,13 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
         // 切换任何工具时无条件关闭橡皮擦（避免 stale closure 漏掉 eraserMode=true 的情况）
         updateEraserModeAction(false);
-        updateActiveLabelType(toolType);
-        updateActiveLabelViewType(toolType);
+        const nextTool = toolType !== LabelType.ALL && !smartAnnotationActive && !eraserMode
+            && activeLabelType === toolType ? LabelType.ALL : toolType;
+        updateActiveLabelType(nextTool);
+        updateActiveLabelViewType(nextTool);
         // 切换工具时重置 cursor 到 DEFAULT —— 避免从 ALL 视图切过来时 GRAB 光标残留
         store.dispatch(updateCustomCursorStyle(CustomCursorStyle.DEFAULT));
-    }, [smartAnnotationActive, updateSmartAnnotationActiveStatusAction, updateActiveLabelType, updateActiveLabelViewType, updateEraserModeAction]);
+    }, [smartAnnotationActive, eraserMode, activeLabelType, updateSmartAnnotationActiveStatusAction, updateActiveLabelType, updateActiveLabelViewType, updateEraserModeAction]);
 
     // 橡皮擦按钮 —— 2 状态切换：整体擦除 ↔ 局部擦除
     // 首次点击激活橡皮擦（进入整体擦除），之后每次点击在整体/局部之间切换
@@ -370,7 +372,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const multiInferenceCancelledRef = useRef(false);
     const pendingModelSwitchesRef = useRef<Map<string, Promise<boolean>>>(new Map());
     // 用于区分智能标注按钮的单击 vs 双击（延迟单击 200ms）
-    const smartClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // 多模型：后端同时保持多个模型在内存，前端下拉展示所有已加载模型
     const [loadedModels, setLoadedModels] = useState<string[]>([]);
     const [activeModelName, setActiveModelName] = useState('');
@@ -512,37 +513,18 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
     };
 
-    const clearSmartClickTimer = () => {
-        if (smartClickTimerRef.current !== null) clearTimeout(smartClickTimerRef.current);
-        smartClickTimerRef.current = null;
-    };
-
-    // Delay single clicks so a double click can select the negative prompt directly.
     const smartAnnotationOnClick = () => {
         if (!canUsePointPrompt) {
             updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
             return;
         }
-        clearSmartClickTimer();
-        smartClickTimerRef.current = setTimeout(() => {
-            smartClickTimerRef.current = null;
-            if (pointPromptActive) {
-                updateSmartAnnotationActiveStatusAction(false);
-                updateSamNegativeModeAction(false);
-                updateActiveLabelType(LabelType.ALL);
-            } else {
-                activatePointPrompt(false);
-            }
-        }, 200);
-    };
-
-    const smartAnnotationOnDoubleClick = () => {
-        if (!canUsePointPrompt) {
-            updateActivePopupTypeAction(PopupWindowType.CALL_MODEL);
-            return;
+        if (pointPromptActive) {
+            updateSmartAnnotationActiveStatusAction(false);
+            updateSamNegativeModeAction(false);
+            updateActiveLabelType(LabelType.ALL);
+        } else {
+            activatePointPrompt(false);
         }
-        clearSmartClickTimer();
-        activatePointPrompt(true);
     };
 
     // 轮询后端获取已加载模型列表 + 模型类型
@@ -1022,8 +1004,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     undefined,
                     smartAnnotationOnClick,
                     false,
-                    smartAnnotationOnDoubleClick,
-                    pointPromptActive && samNegativeMode ? 'active-negative' : undefined,
+                    undefined,
+                    undefined,
                 )
             }
             {

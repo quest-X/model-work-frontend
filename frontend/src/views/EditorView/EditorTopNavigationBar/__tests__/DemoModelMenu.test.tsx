@@ -27,7 +27,6 @@ beforeEach(() => {
 it.each([
     {negative: false, restoredTool: false},
     {negative: false, restoredTool: true},
-    {negative: true, restoredTool: false},
 ])('selects the built-in SAM from the point tool (negative=$negative, restored=$restoredTool)', async ({
     negative, restoredTool,
 }) => {
@@ -42,10 +41,6 @@ it.each([
     jest.useFakeTimers();
     try {
         fireEvent.click(pointTool);
-        if (negative) {
-            fireEvent.click(pointTool);
-            fireEvent.doubleClick(pointTool);
-        }
         act(() => { jest.advanceTimersByTime(200); });
         expect(toolbarModel).toHaveAttribute('title', 'Meta/SAM ViT-B');
         expect(store.getState().general).toMatchObject({
@@ -142,8 +137,13 @@ it('opens the matching label view when switching between point, rectangle, polyg
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POINT);
         fireEvent.click(screen.getByAltText('tool-rect'));
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.RECT);
+        fireEvent.click(screen.getByAltText('tool-rect'));
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
+        fireEvent.click(screen.getByAltText('tool-rect'));
         fireEvent.click(screen.getByAltText('tool-polygon'));
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.POLYGON);
+        fireEvent.click(screen.getByAltText('tool-polygon'));
+        expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
         fireEvent.click(screen.getByAltText('tool-all'));
         expect(store.getState().labels.activeLabelViewType).toBe(LabelType.ALL);
     } finally {
