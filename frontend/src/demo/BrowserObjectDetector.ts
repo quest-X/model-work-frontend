@@ -2,35 +2,44 @@ import type {YOLO} from '@ultralytics/yolo';
 import type {DetectionResult, InferenceParams} from '../ai/DetectionAPIDetector';
 
 export const BROWSER_DETECTION_MODEL = 'yolo26n.onnx';
+export const BROWSER_DETECTION_MODELS = ['yolo26n.onnx', 'yolo11n.onnx', 'yolov8n.onnx'] as const;
+let selectedModel: string = BROWSER_DETECTION_MODEL;
+export const getBrowserDetector = (): string => selectedModel;
 
-let modelPromise: Promise<YOLO> | undefined;
+const modelPromises = new Map<string, Promise<YOLO>>();
 
-const loadDetector = (): Promise<YOLO> => {
-    if (!modelPromise) {
-        modelPromise = Promise.all([
+export const selectBrowserDetector = (name: string): void => {
+    if (!BROWSER_DETECTION_MODELS.some(model => model === name)) throw new Error('Unsupported browser model');
+    selectedModel = name;
+};
+
+const loadDetector = (name: string): Promise<YOLO> => {
+    if (!modelPromises.has(name)) {
+        const promise = Promise.all([
             import('@ultralytics/yolo'),
             import('@ultralytics/yolo/pkg/ultralytics_inference_web_bg.wasm?url'),
         ]).then(async ([{YOLO}, {default: wasmUrl}]) => {
-            const model = await YOLO.load(`/models/${BROWSER_DETECTION_MODEL}`, {
+            const model = await YOLO.load(`/models/${name}`, {
                 wasmUrl,
                 ortBaseUrl: new URL('/models/ort/', window.location.origin),
                 device: 'cpu',
             });
             if (model.task !== 'detect' || Object.keys(model.names).length === 0) {
                 model.free();
-                throw new Error('YOLO26n 模型缺少检测任务或类别信息 / YOLO26n detection metadata is missing');
+                throw new Error(`${name} 模型缺少检测任务或类别信息 / detection metadata is missing`);
             }
             return model;
         }).catch(error => {
-            modelPromise = undefined;
+            modelPromises.delete(name);
             throw error;
         });
+        modelPromises.set(name, promise);
     }
-    return modelPromise;
+    return modelPromises.get(name)!;
 };
 
 export const browserDetectionClassNames = async (): Promise<string[]> => {
-    const model = await loadDetector();
+    const model = await loadDetector(selectedModel);
     return Object.values(model.names);
 };
 
@@ -38,7 +47,8 @@ export const predictInBrowser = async (
     blob: Blob,
     {conf, iou, max_det, classes}: Pick<InferenceParams, 'conf' | 'iou' | 'max_det' | 'classes'>,
 ): Promise<DetectionResult[]> => {
-    const model = await loadDetector();
+    const modelName = selectedModel;
+    const model = await loadDetector(modelName);
     const classIds = (classes || '').split(',')
         .map(value => value.trim())
         .filter(Boolean)
@@ -53,7 +63,7 @@ export const predictInBrowser = async (
             name: box.name,
             confidence: box.conf,
             modelSource: 'browser',
-            modelName: BROWSER_DETECTION_MODEL,
+            modelName,
         },
     }));
 };

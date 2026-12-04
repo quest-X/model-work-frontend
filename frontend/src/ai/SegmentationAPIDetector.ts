@@ -4,6 +4,7 @@ import {AIModelsSelector} from '../store/selectors/AIModelsSelector';
 import {getDefaultCoreServiceUrl, getEngineBaseUrl} from '../utils/DefaultBackendUrl';
 import type {SegmentationResult as UnifiedSegmentationResult} from '../store/ai/types';
 import type {LabelPolygon} from '../store/labels/types';
+import {isDemoMode} from '../demo/DemoMode';
 
 export interface SegmentationObjectInfo {
     id: number;
@@ -264,6 +265,7 @@ export class SegmentationAPIDetector {
      * - prompt.point：SAM 单点前景 prompt（智能标注 click）
      * - prompt.bbox：SAM bbox prompt（智能标注 drag）
      */
+    // eslint-disable-next-line complexity
     public static async predictFromBlob(
         blob: Blob,
         filename: string = 'frame.jpg',
@@ -277,6 +279,15 @@ export class SegmentationAPIDetector {
             pointLabels?: number[];
         }
     ): Promise<SegmentationResult[]> {
+        if (isDemoMode) {
+            if (!prompt) throw new Error('SAM 请先在目标上放置提示点');
+            const {predictWithBrowserSam} = await import('../demo/BrowserSam');
+            return predictWithBrowserSam(blob, {
+                points: prompt.points || (prompt.point ? [prompt.point] : undefined),
+                pointLabels: prompt.pointLabels || (prompt.point ? [prompt.pointLabel ?? 1] : undefined),
+                bbox: prompt.bbox,
+            });
+        }
         // 当没有 prompt 时(批量分割路径)才从 store 同步 activeModel;
         // 带 prompt 的 SAM 智能标注保持走 config(由 LoadDetectionModelPopup 设置)。
         if (!prompt) {

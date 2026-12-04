@@ -94,6 +94,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
       },
     },
     build: {
+      target: process.env.VITE_OPENSIGHT_DEMO === '1' ? 'es2020' : undefined,
       minify: 'terser',
       sourcemap: mode === 'development',
       chunkSizeWarningLimit: 1024 * 1024,

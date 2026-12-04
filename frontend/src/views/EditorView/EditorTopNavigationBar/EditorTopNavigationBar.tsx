@@ -37,6 +37,8 @@ import { getTimelineRange, FrameRange } from '../VideoTimeline/VideoTimeline';
 import { NotificationUtil } from '../../../utils/NotificationUtil';
 import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
 import { isDemoMode } from '../../../demo/DemoMode';
+import {BROWSER_DETECTION_MODELS, selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
+import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
 const imageHasLabels = (image: ImageData | null): boolean =>
     (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
 
@@ -375,8 +377,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 智能标注需要 SAM 系列分割模型；检查已加载模型中是否有 SAM 家族
     const isSAMLoaded = useMemo(
-        () => loadedModels.some(name => /^(sam2|sam3|sam_|mobile_sam|FastSAM)/i.test(name)),
-        [loadedModels]
+        () => (isDemoMode && activeModelName === BROWSER_SAM_MODEL) ||
+            loadedModels.some(name => /^(sam2|sam3|sam_|mobile_sam|FastSAM)/i.test(name)),
+        [loadedModels, activeModelName]
     );
     // 目标跟踪需要 memory-based SAM 家族（SAM 2 / SAM 3），只有它们有跨帧 memory attention
     // SAM 1 / MobileSAM / FastSAM / YOLO-seg 没有 tracking 能力，按钮保持 disabled
@@ -482,6 +485,16 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     // 切换模型：调用后端 /switch-model，立即乐观更新；切换成功后强制刷新一次状态
     const fetchModelsRef = useRef<() => void>();
     const switchModel = useCallback((modelName: string): Promise<boolean> => {
+        if (isDemoMode) {
+            if (modelName === BROWSER_SAM_MODEL) {
+                setActiveModelName(modelName);
+                ActiveModel.setSegmentation(modelName);
+                return Promise.resolve(true);
+            }
+            selectBrowserDetector(modelName);
+            setActiveModelName(modelName);
+            return Promise.resolve(true);
+        }
         const pendingSwitch = pendingModelSwitchesRef.current.get(modelName);
         if (pendingSwitch) return pendingSwitch;
         if (modelName === detSlotName || modelName === segSlotName) {
@@ -607,6 +620,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 模型下拉选项（useMemo 避免重复计算）
     const modelDropdownEntries = useMemo(() => {
+        if (isDemoMode) return [...BROWSER_DETECTION_MODELS.map(name => ({
+            name, label: language === 'zh' ? '检测模型' : 'Detection',
+            displayName: `ultralytics/${name.replace(/\.onnx$/, '')}`,
+            group: 'models' as const, task: 'detect' as const,
+        })), {name: BROWSER_SAM_MODEL, label: 'SAM', displayName: 'Meta/SAM ViT-B',
+            group: 'models' as const, task: 'segment' as const}];
         const zh = language === 'zh';
         const allBuiltins = [...YOLO_MODEL_FAMILIES, ...SEG_MODEL_FAMILIES].flatMap(f => f.variants);
         const isCustomName = (name: string) => !allBuiltins.includes(name.replace(/\.(pt|onnx)$/i, ''));
@@ -923,7 +942,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 )
             }
             {
-                !isDemoMode && getButtonWithTooltip(
+                getButtonWithTooltip(
                     'smart-annotation',
                     getSmartAnnotationTooltip(smartAnnotationActive, samNegativeMode, language, isSAMLoaded),
                     'ico/point.png',
@@ -986,6 +1005,28 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     );
 
     const toggleModel = (name: string) => {
+        if (isDemoMode && name === BROWSER_SAM_MODEL) {
+            if (effectiveSelectedModelNames.includes(name)) {
+                setUseModelMultiSelect(true);
+                setSelectedModelNames([]);
+                updateSmartAnnotationActiveStatusAction(false);
+                return;
+            }
+            setUseModelMultiSelect(false);
+            setSelectedModelNames([]);
+            void switchModel(name);
+            updateSmartAnnotationActiveStatusAction(true);
+            updateSamNegativeModeAction(false);
+            updateActiveLabelType(LabelType.ALL);
+            return;
+        }
+        if (isDemoMode && smartAnnotationActive) {
+            updateSmartAnnotationActiveStatusAction(false);
+            setUseModelMultiSelect(false);
+            setSelectedModelNames([]);
+            void switchModel(name);
+            return;
+        }
         setUseModelMultiSelect(true);
         if (effectiveSelectedModelNames.includes(name)) {
             setSelectedModelNames(effectiveSelectedModelNames.filter(selected => selected !== name));
@@ -1073,12 +1114,31 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const summaryChoices = [...new Map([...retainedInferenceChoices, ...selectedInferenceChoices].map(choice => [choice.id, choice])).values()];
 
+    // eslint-disable-next-line complexity
     const renderInferenceChoices = () => isDemoMode ? (
         <>
-            {modelDropdownEntries.filter(entry => entry.group === 'models' && entry.task === 'detect').map(renderModelRow)}
+            <details open>
+                <summary>{language === 'zh' ? '已选模型' : 'Selected models'} ({selectedInferenceChoices.length})</summary>
+                {summaryChoices.length > 0 ? summaryChoices.map(choice => {
+                    const checked = selectedInferenceChoices.some(selected => selected.id === choice.id);
+                    return <label key={choice.id} className='InferenceMenuRow' data-selected={checked}>
+                        <input type='checkbox' checked={checked} onChange={() => toggleInferenceChoice(choice)}/>
+                        {choice.label}
+                    </label>;
+                }) : <div className='InferenceMenuStatus'>{language === 'zh' ? '暂未选择模型' : 'No models selected'}</div>}
+            </details>
+            <details open>
+                <summary>{language === 'zh' ? '内置模型' : 'Built-in models'} ({modelDropdownEntries.length})</summary>
+                <details open><summary>Ultralytics · {language === 'zh' ? '检测模型' : 'Detection'}</summary>
+                    {modelDropdownEntries.filter(entry => entry.task === 'detect').map(renderModelRow)}
+                </details>
+                <details open><summary>Meta · {language === 'zh' ? '分割模型' : 'Segmentation'}</summary>
+                    {modelDropdownEntries.filter(entry => entry.task === 'segment').map(renderModelRow)}
+                </details>
+            </details>
             <div className='InferenceMenuStatus'>{language === 'zh'
-                ? '首次推理需下载模型，图像和视频在浏览器内处理。'
-                : 'The first run downloads the model. Images and video are processed in your browser.'}</div>
+                ? '首次推理需下载模型；SAM 约 376 MB。选择 SAM 后请点选目标，再点推理。'
+                : 'Models download on first use; SAM is about 376 MB. Select SAM, click the target, then run inference.'}</div>
         </>
     ) : (
         <>

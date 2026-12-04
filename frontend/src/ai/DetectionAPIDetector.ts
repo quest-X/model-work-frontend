@@ -8,7 +8,7 @@ import {AIModelsSelector} from '../store/selectors/AIModelsSelector';
 import {getDefaultCoreServiceUrl, getEngineBaseUrl} from '../utils/DefaultBackendUrl';
 import {FrameExtractorService} from '../services/FrameExtractorService';
 import {isDemoMode} from '../demo/DemoMode';
-import {BROWSER_DETECTION_MODEL, browserDetectionClassNames, predictInBrowser} from '../demo/BrowserObjectDetector';
+import {getBrowserDetector, browserDetectionClassNames, predictInBrowser} from '../demo/BrowserObjectDetector';
 
 export interface InferenceParams {
     conf: number;
@@ -523,7 +523,7 @@ export class DetectionAPIDetector {
         let status: {state?: string; model?: string; class_names?: unknown};
         try {
             if (isDemoMode) {
-                status = {state: 'ready', model: BROWSER_DETECTION_MODEL, class_names: await browserDetectionClassNames()};
+                status = {state: 'ready', model: getBrowserDetector(), class_names: await browserDetectionClassNames()};
             } else {
                 const response = await axios.get(this.config.url.replace(/\/detect$/, '/load-status'), {
                     params: {service: 'detection'}, timeout: 5000,

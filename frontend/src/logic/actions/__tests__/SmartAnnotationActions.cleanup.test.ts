@@ -1,3 +1,4 @@
+import {waitFor} from '@testing-library/react';
 import configureStore from '../../../configureStore';
 import {store} from '../../../index';
 import {ImageDataUtil} from '../../../utils/ImageDataUtil';
@@ -11,6 +12,7 @@ import {SegmentationAPIDetector, SegmentationResult} from '../../../ai/Segmentat
 import {AISegmentationActions} from '../AISegmentationActions';
 import {SmartAnnotationActions} from '../SmartAnnotationActions';
 
+jest.mock('../../../demo/DemoMode', () => ({...jest.requireActual('../../../demo/DemoMode'), isDemoMode: false}));
 jest.mock('../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
 jest.mock('../AISegmentationActions', () => ({AISegmentationActions: {applySingleResult: jest.fn()}}));
 jest.mock('../../../ai/ActiveModel', () => ({ActiveModel: {getSegmentation: () => 'sam2'}, formatModelDisplay: () => 'SAM2'}));
@@ -74,7 +76,7 @@ it('holds the flag during inference, preserves all progress steps and clears onl
     await requested;
     expect(promptWindow.__openSightPromptInferring).toBe(true);
     expect(testStore.getState().notifications.queue[0]).toMatchObject({isInferenceProgress: true, currentStep: 2});
-    finish([]);
+    finish?.([]);
     await pending;
     expect(promptWindow.__openSightPromptInferring).toBe(false);
     expect(AISegmentationActions.applySingleResult).toHaveBeenCalledWith(expect.objectContaining({id: image.id,
@@ -105,4 +107,45 @@ it('does not clear another active inference flag when this call has no prompts t
     await SmartAnnotationActions.runAllPrompts();
     expect(promptWindow.__openSightPromptInferring).toBe(true);
     expect(store.dispatch).not.toHaveBeenCalled();
+});
+
+
+it('uses the currently decoded video frame for demo SAM prompts', async () => {
+    const demo = jest.requireMock<{isDemoMode: boolean}>('../../../demo/DemoMode');
+    demo.isDemoMode = true;
+    const oldVideo = EditorModel.videoElement;
+    try {
+        usePromptImage('old-frame');
+        testStore.dispatch(updateVideoMode(true));
+        const video = document.createElement('video');
+        Object.defineProperties(video, {readyState: {value: 4}, videoWidth: {value: 40}, videoHeight: {value: 30}});
+        EditorModel.videoElement = video;
+        const draw = jest.fn();
+        jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage: draw} as unknown as CanvasRenderingContext2D);
+        const current = new Blob(['current-frame'], {type: 'image/jpeg'});
+        jest.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(current));
+        const predict = jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockResolvedValue([]);
+        await SmartAnnotationActions.runAllPrompts();
+        expect(draw).toHaveBeenCalledWith(video, 0, 0);
+        expect(predict).toHaveBeenCalledWith(current, 'frame_0.jpg', expect.anything());
+    } finally {
+        demo.isDemoMode = false;
+        EditorModel.videoElement = oldVideo;
+        jest.restoreAllMocks();
+    }
+});
+
+it('does not apply a delayed SAM result to a different active image', async () => {
+    const original = usePromptImage();
+    const other = ImageDataUtil.createImageDataFromFileData(new File(['other'], 'other.jpg'));
+    let finish: ((results: SegmentationResult[]) => void) | undefined;
+    jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockImplementation(() => new Promise(resolve => {finish = resolve;}));
+    const running = SmartAnnotationActions.runAllPrompts();
+    await waitFor(() => expect(finish).toBeDefined());
+    testStore.dispatch(updateImageData([original, other]));
+    testStore.dispatch(updateActiveImageIndex(1));
+    finish?.([]);
+    await running;
+    expect(AISegmentationActions.applySingleResult).not.toHaveBeenCalled();
+    expect(testStore.getState().labels.imagesData[0].labelRects.some(rect => rect.isPrompt)).toBe(true);
 });

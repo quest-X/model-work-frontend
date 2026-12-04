@@ -14,6 +14,7 @@ import {FrameExtractorService} from '../../services/FrameExtractorService';
 import {updateImageDataById} from '../../store/labels/actionCreators';
 import {v4 as uuidv4} from 'uuid';
 import {LabelStatus} from '../../data/enums/LabelStatus';
+import {isDemoMode} from '../../demo/DemoMode';
 // NOTE: AISegmentationActions is imported dynamically inside runAllPrompts to avoid
 // a circular import cycle: AISegmentationActions → EditorActions → RectRenderEngine
 // → SmartAnnotationActions → AISegmentationActions. The cycle would crash module init
@@ -132,6 +133,7 @@ export class SmartAnnotationActions {
      * Multiple points are sent together so SAM can use both positive
      * and negative points. Bbox is sent as a separate prompt if present.
      */
+    // eslint-disable-next-line complexity
     public static async runAllPrompts(): Promise<void> {
         const imageData = LabelsSelector.getActiveImageData();
         if (!imageData) {
@@ -176,12 +178,13 @@ export class SmartAnnotationActions {
 
             // Remove prompt rects first, then apply segmentation results
             const latestImageData = LabelsSelector.getActiveImageData();
-            if (latestImageData) {
-                store.dispatch(updateImageDataById(latestImageData.id, {
-                    ...latestImageData,
-                    labelRects: latestImageData.labelRects.filter(r => !r.isPrompt),
-                }));
+            if (!latestImageData || latestImageData.id !== imageData.id) {
+                throw new Error(lang === 'zh' ? '图像已切换，请重新运行智能标注' : 'Image changed; run smart annotation again');
             }
+            store.dispatch(updateImageDataById(latestImageData.id, {
+                ...latestImageData,
+                labelRects: latestImageData.labelRects.filter(r => !r.isPrompt),
+            }));
 
             const { AISegmentationActions } = await import('./AISegmentationActions');
             // Re-read again after clearing prompts
@@ -250,15 +253,23 @@ export class SmartAnnotationActions {
     /**
      * Resolve a non-empty Blob for the active frame.
      */
+    // eslint-disable-next-line complexity
     private static async resolveImageBlob(imageData: ImageData): Promise<Blob | null> {
         const directBlob = imageData.fileData;
-        if (directBlob && directBlob.size > 0) {
-            return directBlob;
-        }
         const videoState = store.getState().video;
-        if (!videoState?.isVideoMode) {
-            return directBlob ?? null;
+        if (isDemoMode && videoState?.isVideoMode && EditorModel.videoElement) {
+            const video = EditorModel.videoElement;
+            if (video.readyState < 2 || video.seeking) throw new Error('视频帧尚未准备好');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('无法读取当前视频帧');
+            context.drawImage(video, 0, 0);
+            return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
         }
+        if (directBlob && directBlob.size > 0) return directBlob;
+        if (!videoState?.isVideoMode) return directBlob ?? null;
         const sessionId = videoState.activeVideo?.sessionId || EditorModel.videoSessionId;
         if (!sessionId) {
             return directBlob ?? null;
