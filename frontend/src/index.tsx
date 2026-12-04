@@ -45,7 +45,7 @@ const renderApp = () => {
 };
 
 if (isDemoMode && !runtime.initialized) {
-    root.render(<main className='DemoBootstrap'>正在准备大鹅演示数据…</main>);
+    root.render(<main className='DemoBootstrap'>正在准备示例数据…</main>);
     prepareDemoMode().then(ready => {
         if (ready) renderApp();
     }).catch(cause => root.render(<main className='DemoBootstrap error'>
