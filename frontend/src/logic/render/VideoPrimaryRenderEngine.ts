@@ -43,8 +43,11 @@ export class VideoPrimaryRenderEngine extends PrimaryEditorRenderEngine {
         if (!imageRect) return;
         const video = EditorModel.videoElement;
         const capturedFrame = EditorModel.videoFrameCanvas;
-        if (video && video.readyState >= 2) {
+        if (video && (video.readyState >= 2 || (video.seeking && this.nativeVideo === video))) {
+            // A mounted playback canvas retains its preview while the decoder seeks.
             if (this.positionNativeVideo(video, imageRect)) return;
+        }
+        if (video && video.readyState >= 2) {
             this.canvas.getContext('2d')?.drawImage(video, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
             return;
         }

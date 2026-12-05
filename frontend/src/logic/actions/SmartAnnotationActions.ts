@@ -317,7 +317,8 @@ export class SmartAnnotationActions {
 
     /** Resolve the requested image or video frame, including selected background frames. */
     // eslint-disable-next-line complexity
-    public static async resolveImageBlob(imageData: ImageData, encodeInWorker = false): Promise<Blob | null> {
+    public static async resolveImageBlob(imageData: ImageData, encodeInWorker = false,
+        onSnapshot?: () => void | Promise<unknown>): Promise<Blob | null> {
         const directBlob = imageData.fileData;
         const state = store.getState();
         const videoState = state.video;
@@ -332,7 +333,7 @@ export class SmartAnnotationActions {
             video.readyState >= 2 && !video.seeking &&
             Math.abs(video.currentTime - frameIdx / fps) <= Math.max(.05, .5 / fps);
         if (encodeInWorker && canCaptureDisplayedFrame()) {
-            const encoded = await encodeVideoFrameInWorker(video);
+            const encoded = await encodeVideoFrameInWorker(video, onSnapshot);
             if (encoded) return encoded;
         }
         if (canCaptureDisplayedFrame()) {
@@ -360,7 +361,7 @@ export class SmartAnnotationActions {
         if (!video) return null;
         const captureVideo = await this.getBrowserCaptureVideo(video);
         const [captured] = await captureBrowserVideoFrames(captureVideo, [frameIdx], fps,
-            () => false, () => undefined, encodeInWorker);
+            () => false, () => undefined, encodeInWorker, onSnapshot);
         return captured;
     }
 

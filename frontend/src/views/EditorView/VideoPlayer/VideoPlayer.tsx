@@ -28,7 +28,8 @@ interface IProps {
     currentFrame: number; // 当前帧
     playbackSeek?: {frame: number; commit?: boolean};
     scrubFrameRef?: React.RefObject<number | null>;
-    onScrubFrameRef?: React.MutableRefObject<((frame: number) => void) | null>;
+    onScrubFrameRef?: React.MutableRefObject<((frame: number, commit?: boolean) => void) | null>;
+    forwardResumeTimeRef?: React.MutableRefObject<number | null>;
     totalFrames?: number;
     fps: number; // 帧率
     size?: ISize; // 播放器大小
@@ -74,6 +75,7 @@ const VideoPlayer: React.FC<IProps> = ({
     playbackSeek,
     scrubFrameRef,
     onScrubFrameRef,
+    forwardResumeTimeRef,
     fps,
     totalFrames: sourceTotalFrames,
     size,
@@ -116,6 +118,30 @@ const VideoPlayer: React.FC<IProps> = ({
     const previewCacheRef = useRef<ReturnType<typeof createVideoScrubPreview>>();
     const previewFrameRef = useRef<number | null>(null);
     const pausedForPreviewRef = useRef(false);
+    const scrubOriginTimeRef = useRef<number | null>(null);
+    const scrubSeekTimerRef = useRef<number>();
+    const cancelScrubSeek = useCallback(() => {
+        window.clearTimeout(scrubSeekTimerRef.current);
+        scrubSeekTimerRef.current = undefined;
+    }, []);
+    const releaseSeekRef = useRef<{frame: number; handoff: number} | null>(null);
+    const releasePreviewRef = useRef<{handoff: number; animation?: number} | null>(null);
+    const stopReleasePreview = useCallback(() => {
+        const release = releasePreviewRef.current;
+        if (!release) return;
+        if (release.animation !== undefined) cancelAnimationFrame(release.animation);
+        releasePreviewRef.current = null;
+        previewFrameRef.current = null;
+    }, []);
+    const forwardResumeRef = useRef<{time: number; timer: number} | null>(null);
+    const cancelForwardResume = useCallback((presentedTime: number | null = null) => {
+        if (forwardResumeTimeRef) forwardResumeTimeRef.current = presentedTime;
+        const resume = forwardResumeRef.current;
+        if (!resume) return;
+        window.clearTimeout(resume.timer);
+        forwardResumeRef.current = null;
+        if (videoRef.current) videoRef.current.playbackRate = 1;
+    }, [forwardResumeTimeRef]);
     const appliedPlaybackSeekRef = useRef<IProps['playbackSeek']>();
     const onFrameDrawnRef = useRef(onFrameDrawn);
     onFrameDrawnRef.current = onFrameDrawn;
@@ -132,6 +158,9 @@ const VideoPlayer: React.FC<IProps> = ({
 
     // 监听视频源变化，重置所有状态
     useEffect(() => {
+        stopReleasePreview();
+        releaseSeekRef.current = null;
+        cancelForwardResume();
         console.log('[1] 视频源变化，重置所有状态');
         EditorModel.videoFrameCanvas = null;
         
@@ -144,6 +173,7 @@ const VideoPlayer: React.FC<IProps> = ({
         firstFrameDrawnRef.current = false;
         previewFrameRef.current = null;
         pausedForPreviewRef.current = false;
+        scrubOriginTimeRef.current = null;
         seekTargetRef.current = null;
         
         // 清空 canvas
@@ -173,17 +203,7 @@ const VideoPlayer: React.FC<IProps> = ({
             cancelAnimationFrame(requestRef.current);
             requestRef.current = undefined;
         }
-    }, [videoSrc]);
-
-    useEffect(() => {
-        if (!scrubFrameRef || !isVideoLoaded) return undefined;
-        const cache = createVideoScrubPreview(videoSrc, detectedFps, videoDuration);
-        previewCacheRef.current = cache;
-        return () => {
-            cache.dispose();
-            previewCacheRef.current = undefined;
-        };
-    }, [videoSrc, videoDuration, detectedFps, isVideoLoaded, scrubFrameRef]);
+    }, [videoSrc, cancelForwardResume, stopReleasePreview]);
 
     // 从视频元数据快速获取帧率
     const detectFrameRate = useCallback((video: HTMLVideoElement): Promise<number> => {
@@ -226,11 +246,9 @@ const VideoPlayer: React.FC<IProps> = ({
         });
     }, []);
 
-    const drawSource = useCallback((source: CanvasImageSource) => {
+    const getPlaybackRaster = useCallback((): ISize | undefined => {
         const canvas = canvasRef.current;
-        if (!canvas) return false;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return false;
+        if (!canvas || !videoSize.width || !videoSize.height) return undefined;
 
         // Before the renderer positions the canvas, its default bitmap size is not a layout constraint.
         const dpr = window.devicePixelRatio || 1;
@@ -239,21 +257,34 @@ const VideoPlayer: React.FC<IProps> = ({
         const scale = Math.min(1,
             rect.width > 0 ? rect.width * dpr / videoSize.width : 1,
             rect.height > 0 ? rect.height * dpr / videoSize.height : 1);
-        const targetW = Math.max(1, Math.round(videoSize.width * scale));
-        const targetH = Math.max(1, Math.round(videoSize.height * scale));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = targetW;
-            canvas.height = targetH;
-        }
+        return {
+            width: Math.max(1, Math.round(videoSize.width * scale)),
+            height: Math.max(1, Math.round(videoSize.height * scale)),
+        };
+    }, [videoSize]);
 
+    const drawSource = useCallback((source: CanvasImageSource) => {
+        const canvas = canvasRef.current;
+        const raster = getPlaybackRaster();
+        if (!canvas || !raster) return false;
+        if (source instanceof HTMLCanvasElement &&
+            (source.width !== raster.width || source.height !== raster.height)) return false;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+
+        if (canvas.width !== raster.width || canvas.height !== raster.height) {
+            canvas.width = raster.width;
+            canvas.height = raster.height;
+        }
         ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
         return true;
-    }, [videoSize]);
+    }, [getPlaybackRaster]);
 
     // A completed native seek can be far behind a fast reversal of the pointer.
     const drawFrame = useCallback(() => {
         const video = videoRef.current;
-        if (!video || !isVideoLoaded || video.readyState < 2 || video.seeking || pendingSeekedRef.current || previewFrameRef.current !== null) return false;
+        if (!video || !isVideoLoaded || video.readyState < 2 || video.seeking || pendingSeekedRef.current ||
+            previewFrameRef.current !== null || forwardResumeRef.current !== null) return false;
         const scrubFrame = scrubFrameRef?.current;
         if (scrubFrame != null && Math.abs(video.currentTime * detectedFps - scrubFrame) > 2) return false;
         if (!drawSource(video)) return false;
@@ -279,8 +310,44 @@ const VideoPlayer: React.FC<IProps> = ({
     }, [drawFrame]);
 
     useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || !scrubFrameRef || !isVideoLoaded || videoDuration <= 0 || videoDuration > 15) return undefined;
+        let currentSize: ISize | undefined;
+        let timer: number | undefined;
+        const refreshCache = () => {
+            const raster = getPlaybackRaster();
+            if (!raster || (currentSize?.width === raster.width && currentSize.height === raster.height)) return;
+            previewCacheRef.current?.dispose();
+            previewCacheRef.current = createVideoScrubPreview(videoSrc, detectedFps, videoDuration, raster);
+            currentSize = raster;
+        };
+        const scheduleCache = () => {
+            const raster = getPlaybackRaster();
+            if (raster && (canvas.width !== raster.width || canvas.height !== raster.height) &&
+                scrubFrameRef.current == null && previewFrameRef.current === null) drawFrame();
+            window.clearTimeout(timer);
+            timer = window.setTimeout(refreshCache, 120);
+        };
+
+        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleCache);
+        observer?.observe(canvas);
+        if (containerRef.current) observer?.observe(containerRef.current);
+        window.addEventListener('resize', scheduleCache);
+        refreshCache();
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', scheduleCache);
+            window.clearTimeout(timer);
+            previewCacheRef.current?.dispose();
+            previewCacheRef.current = undefined;
+        };
+    }, [videoSrc, videoDuration, detectedFps, isVideoLoaded, scrubFrameRef, getPlaybackRaster, drawFrame]);
+
+    useEffect(() => {
         const video = videoRef.current;
         return () => {
+            stopReleasePreview();
+            cancelForwardResume();
             if (pendingSeekedRef.current) video?.removeEventListener('seeked', pendingSeekedRef.current);
             if (EditorModel.videoElement === video) {
                 EditorModel.videoElement = null;
@@ -289,7 +356,7 @@ const VideoPlayer: React.FC<IProps> = ({
             const frame = pausedFrameRef.current;
             if (frame) { frame.width = 0; frame.height = 0; }
         };
-    }, []);
+    }, [cancelForwardResume, stopReleasePreview]);
 
     // 处理视频元数据加载
     const handleLoadedMetadata = useCallback(async () => {
@@ -371,6 +438,7 @@ const VideoPlayer: React.FC<IProps> = ({
     // 优化：先立即请求下一帧，然后再执行耗时操作，避免延迟累积
     // 通过 onTimeUpdateRef 读取回调，使播放循环不随父组件重渲染而重启。
     // 这避免了 play effect 因 onTimeUpdate 变化而每帧重启 rVFC 循环。
+    // eslint-disable-next-line complexity -- Present frames in order across native, cached and forward playback.
     const updateVideoFrame = useCallback((_now?: number, metadata?: VideoFrameMetadata) => {
         const video = videoRef.current;
         if (!video) return;
@@ -385,10 +453,35 @@ const VideoPlayer: React.FC<IProps> = ({
                 requestRef.current = requestAnimationFrame(updateVideoFrame);
             }
         }
-        if (video.seeking || pendingSeekedRef.current || previewFrameRef.current !== null) return;
+        if (video.seeking || pendingSeekedRef.current) return;
 
         const videoTime = metadata?.mediaTime ?? video.currentTime;
         const videoFrame = Math.min(totalFramesRef.current - 1, Math.round(videoTime * detectedFps));
+        const release = releasePreviewRef.current;
+        if (release) {
+            if (video.readyState < 2 || videoFrame < release.handoff) return;
+            stopReleasePreview();
+            cancelForwardResume(videoTime);
+        }
+        if (previewFrameRef.current !== null) return;
+
+        const resume = forwardResumeRef.current;
+        if (resume) {
+            if (!metadata || videoTime < resume.time - 0.5 / detectedFps) return;
+            if (videoTime > resume.time + 2 / detectedFps) {
+                cancelForwardResume();
+                seekToTime(resume.time, true);
+                return;
+            }
+            // The decoder can present the target before the media clock catches up.
+            cancelForwardResume(videoTime);
+        } else if (forwardResumeTimeRef?.current != null) {
+            const target = forwardResumeTimeRef.current;
+            if (videoTime < target - 0.5 / detectedFps) return;
+            if ((metadata || typeof video.requestVideoFrameCallback !== 'function') && video.currentTime >= target) {
+                forwardResumeTimeRef.current = null;
+            }
+        }
         const playable = frameForPlaybackRef.current?.(videoFrame, 1) ?? videoFrame;
         if (playable < 0) {
             hasEndedRef.current = true;
@@ -402,7 +495,7 @@ const VideoPlayer: React.FC<IProps> = ({
         }
 
         if (drawFrame()) onTimeUpdateRef.current?.(videoTime, videoFrame);
-    }, [detectedFps, drawFrame]);
+    }, [detectedFps, drawFrame, cancelForwardResume, seekToTime, forwardResumeTimeRef, stopReleasePreview]);
 
     // 处理视频时间更新（仅用于暂停时的同步，播放时使用 requestVideoFrameCallback）
     const handleTimeUpdate = useCallback(() => {
@@ -422,6 +515,7 @@ const VideoPlayer: React.FC<IProps> = ({
         if (!video || !isVideoLoaded || isFpsDetecting) return undefined;
         let cancelled = false;
 
+        // eslint-disable-next-line complexity -- Playback and pause share the pending native play promise.
         const playVideo = async (): Promise<void> => {
             if (isPlaying) {
                 let playPromise: Promise<void> | null = null;
@@ -472,13 +566,18 @@ const VideoPlayer: React.FC<IProps> = ({
                     if (playPromiseRef.current === playPromise) playPromiseRef.current = null;
                 }
             } else {
+                const presentedTime = forwardResumeTimeRef?.current;
+                const wasDecodingForward = forwardResumeRef.current !== null || presentedTime != null;
+                stopReleasePreview();
+                cancelForwardResume();
                 // 只有在视频实际播放时才调用 pause()
                 if (!video.paused) {
                     video.pause();
                 }
 
                 // Capture the paused frame for annotation and inference.
-                if (!video.ended) drawFrame();
+                if (!video.ended && (!wasDecodingForward ||
+                    (presentedTime != null && Math.abs(video.currentTime - presentedTime) < 0.5 / detectedFps))) drawFrame();
 
                 // 取消逐帧更新循环
                 if (videoFrameCallbackIdRef.current !== undefined) {
@@ -511,71 +610,173 @@ const VideoPlayer: React.FC<IProps> = ({
                 cancelAnimationFrame(requestRef.current);
             }
         };
-    }, [isPlaying, isVideoLoaded, isFpsDetecting, detectedFps, updateVideoFrame, drawFrame]);
+    }, [isPlaying, isVideoLoaded, isFpsDetecting, detectedFps, updateVideoFrame, drawFrame, cancelForwardResume, forwardResumeTimeRef, stopReleasePreview]);
 
-    const paintScrubPreview = useCallback((frame: number) => {
-        const preview = previewCacheRef.current?.find(frame,
-            candidate => (frameForPlaybackRef.current?.(candidate, 1) ?? candidate) === candidate);
+    const findScrubPreview = useCallback((frame: number, minimum = 0, maximum = Infinity) => {
+        if (!previewCacheRef.current) return undefined;
+        const preview = previewCacheRef.current.find(frame, candidate => candidate >= minimum && candidate <= maximum &&
+            (frameForPlaybackRef.current?.(candidate, 1) ?? candidate) === candidate);
+        if (!preview) return undefined;
+        const raster = getPlaybackRaster();
+        return raster?.width === preview.canvas.width && raster.height === preview.canvas.height ? preview : undefined;
+    }, [getPlaybackRaster]);
+
+    const paintScrubPreview = useCallback((frame: number, minimum = 0, maximum = Infinity) => {
+        const preview = findScrubPreview(frame, minimum, maximum);
         if (!preview) return false;
-        if (preview.frame === previewFrameRef.current) return true;
+        if (preview.frame === previewFrameRef.current &&
+            canvasRef.current?.width === preview.canvas.width && canvasRef.current.height === preview.canvas.height) return true;
         if (!drawSource(preview.canvas)) return false;
         previewFrameRef.current = preview.frame;
         onFrameDrawnRef.current?.(preview.frame, true);
         return true;
-    }, [drawSource]);
+    }, [drawSource, findScrubPreview]);
+
+    const resumeNativeVideo = useCallback((video: HTMLVideoElement) => {
+        hasEndedRef.current = false;
+        const promise = video.play();
+        playPromiseRef.current = promise;
+        promise.then(() => {
+            if (playPromiseRef.current === promise && videoRef.current === video &&
+                !video.paused && !pausedForPreviewRef.current) updateVideoFrame();
+        }).catch(error => {
+            if (playPromiseRef.current === promise && !isAbortError(error) && videoRef.current === video) {
+                stopReleasePreview();
+                cancelForwardResume();
+                onPauseRef.current?.();
+            }
+        }).finally(() => {
+            if (playPromiseRef.current === promise) playPromiseRef.current = null;
+        });
+    }, [cancelForwardResume, stopReleasePreview, updateVideoFrame]);
+
+    const startReleasePreview = useCallback((frame: number, handoff: number) => {
+        const release: {handoff: number; animation?: number} = {handoff};
+        releasePreviewRef.current = release;
+        const startedAt = performance.now();
+        const present = (now: number) => {
+            if (releasePreviewRef.current !== release) return;
+            const elapsed = Math.max(0, now - startedAt);
+            const next = Math.min(handoff, frame + Math.floor(elapsed * detectedFps / 1000) + 1);
+            paintScrubPreview(next, Math.max(frame, previewFrameRef.current ?? frame), handoff);
+            if (forwardResumeTimeRef) forwardResumeTimeRef.current = Math.max(frame, previewFrameRef.current ?? frame) / detectedFps;
+            if (next < handoff) release.animation = requestAnimationFrame(present);
+        };
+        if (forwardResumeTimeRef) forwardResumeTimeRef.current = frame / detectedFps;
+        release.animation = requestAnimationFrame(present);
+    }, [detectedFps, forwardResumeTimeRef, paintScrubPreview]);
 
     useLayoutEffect(() => {
         if (!onScrubFrameRef) return undefined;
-        onScrubFrameRef.current = frame => {
+        // eslint-disable-next-line complexity -- Drag updates and release share the current decoder and cache.
+        onScrubFrameRef.current = (frame, commit) => {
             const video = videoRef.current;
             if (!video || !isVideoLoaded) return;
+            cancelScrubSeek();
+            const time = frame / detectedFps;
+            if (commit) {
+                // Begin a far seek on release before the editor updates its controls.
+                const origin = scrubOriginTimeRef.current ?? video.currentTime;
+                scrubOriginTimeRef.current = null;
+                const distance = time - video.currentTime;
+                const needsSeek = Math.abs(distance) > 0.6 ||
+                    (Math.abs(origin - time) > 0.6 && Math.abs(distance) >= 0.5 / detectedFps &&
+                        (video.seeking || pendingSeekedRef.current || distance < 0));
+                if (isPlaying && pausedForPreviewRef.current && needsSeek) {
+                    // Prepare the nearby frame the cached playback will reach next.
+                    const preview = video.muted && time + 0.3 < video.duration ? findScrubPreview(frame) : undefined;
+                    const handoff = preview
+                        ? findScrubPreview(frame + 3, Math.max(frame, preview.frame) + 1, frame + 5)?.frame
+                        : undefined;
+                    if (handoff !== undefined) releaseSeekRef.current = {frame, handoff};
+                    seekToTime((handoff ?? frame) / detectedFps, true);
+                }
+                return;
+            }
+            releaseSeekRef.current = null;
+            if (releasePreviewRef.current) {
+                scrubOriginTimeRef.current = forwardResumeTimeRef?.current ?? video.currentTime;
+                pausedForPreviewRef.current = isPlaying;
+            }
+            stopReleasePreview();
+            cancelForwardResume();
             if (!paintScrubPreview(frame)) {
                 previewFrameRef.current = null;
                 seekToTime(frame / detectedFps);
                 if (!video.seeking && !pendingSeekedRef.current) drawFrame();
                 return;
             }
-            // Let the native decoder wait at its current position while the pointer
-            // is moving. The preview has its own pixels and never feeds inference.
-            if (pendingSeekedRef.current) {
-                video.removeEventListener('seeked', pendingSeekedRef.current);
-                pendingSeekedRef.current = null;
-                seekTargetRef.current = null;
-            }
+            // Keep an in-flight seek reusable, but discard targets superseded by the pointer.
+            seekTargetRef.current = null;
             if (!video.paused) {
+                scrubOriginTimeRef.current = video.currentTime;
+                playPromiseRef.current = null;
                 video.pause();
                 pausedForPreviewRef.current = true;
                 if (videoFrameCallbackIdRef.current !== undefined) video.cancelVideoFrameCallback(videoFrameCallbackIdRef.current);
                 if (requestRef.current !== undefined) cancelAnimationFrame(requestRef.current);
             }
+            if (isPlaying && pausedForPreviewRef.current && Math.abs(video.currentTime - time) > 0.6) {
+                // Start one native seek once the pointer settles. Cached previews still own the canvas.
+                const pointerFrame = scrubFrameRef?.current;
+                const source = video.src;
+                scrubSeekTimerRef.current = window.setTimeout(() => {
+                    if (pointerFrame != null && scrubFrameRef?.current === pointerFrame &&
+                        video.src === source && !video.seeking && !pendingSeekedRef.current) seekToTime(time);
+                }, 20);
+            }
         };
-        return () => { onScrubFrameRef.current = null; };
-    }, [onScrubFrameRef, isVideoLoaded, paintScrubPreview, seekToTime, detectedFps, drawFrame]);
+        return () => {
+            cancelScrubSeek();
+            onScrubFrameRef.current = null;
+        };
+    }, [onScrubFrameRef, isVideoLoaded, paintScrubPreview, seekToTime, detectedFps, drawFrame, cancelForwardResume, cancelScrubSeek, scrubFrameRef, isPlaying, stopReleasePreview, findScrubPreview, forwardResumeTimeRef]);
 
     // Paused position follows Redux; during playback only an explicit seek moves the decoder.
+    // eslint-disable-next-line complexity -- The seek effect hands off between native and cached playback.
     useLayoutEffect(() => {
         const video = videoRef.current;
         if (!video || !isVideoLoaded) return;
 
         if (playbackSeek && playbackSeek !== appliedPlaybackSeekRef.current) {
             appliedPlaybackSeekRef.current = playbackSeek;
+            cancelScrubSeek();
+            if (releasePreviewRef.current) pausedForPreviewRef.current = isPlaying;
+            stopReleasePreview();
+            cancelForwardResume();
             const {frame, commit} = playbackSeek;
-            if (commit && (previewFrameRef.current !== null || pausedForPreviewRef.current)) paintScrubPreview(frame);
+            const handoff = releaseSeekRef.current?.frame === frame ? releaseSeekRef.current.handoff : undefined;
+            releaseSeekRef.current = null;
+            const releaseFrameReady = commit && (previewFrameRef.current !== null || pausedForPreviewRef.current) && paintScrubPreview(frame);
 
-            // Retain the last preview pixels until the native decoder can paint the new target.
-            previewFrameRef.current = null;
-            seekToTime(frame / detectedFps, commit);
-            if (!video.seeking && !pendingSeekedRef.current) drawFrame();
+            // Continue decoding short forward moves from the current GOP; a fresh
+            // seek can force the 4K decoder to start at a much earlier keyframe.
+            const time = frame / detectedFps;
+            const distance = time - video.currentTime;
+            const canDecodeForward = commit && pausedForPreviewRef.current && isPlaying && video.muted &&
+                video.videoWidth * video.videoHeight > 1920 * 1080 && video.readyState >= 2 &&
+                !video.seeking && !pendingSeekedRef.current && typeof video.requestVideoFrameCallback === 'function' &&
+                distance > 1 / detectedFps && distance <= 0.6 && time + 0.15 < video.duration;
+            // Cached frames can play briefly while a distant seek is still decoding.
+            const bridging = releaseFrameReady && handoff !== undefined && isPlaying;
+            if (bridging) startReleasePreview(frame, handoff);
+            else previewFrameRef.current = null;
+            if (canDecodeForward && !bridging) {
+                if (forwardResumeTimeRef) forwardResumeTimeRef.current = time;
+                const timer = window.setTimeout(() => {
+                    cancelForwardResume();
+                    seekToTime(time, true);
+                }, 175);
+                forwardResumeRef.current = {time, timer};
+                video.playbackRate = 6;
+            } else {
+                if (commit && isPlaying && !bridging && forwardResumeTimeRef) forwardResumeTimeRef.current = time;
+                seekToTime(bridging ? handoff / detectedFps : time, commit);
+                if (!video.seeking && !pendingSeekedRef.current) drawFrame();
+            }
             if (pausedForPreviewRef.current && (commit || scrubFrameRef?.current == null)) {
                 pausedForPreviewRef.current = false;
-                if (isPlaying) {
-                    hasEndedRef.current = false;
-                    video.play().then(() => {
-                        if (videoRef.current === video && !video.paused && !pausedForPreviewRef.current) updateVideoFrame();
-                    }).catch(error => {
-                        if (!isAbortError(error) && videoRef.current === video) onPauseRef.current?.();
-                    });
-                }
+                if (isPlaying) resumeNativeVideo(video);
             }
             return;
         }
@@ -591,13 +792,15 @@ const VideoPlayer: React.FC<IProps> = ({
             }
             seekToTime(currentTime);
         }
-    }, [currentFrame, currentTime, isVideoLoaded, isPlaying, playbackSeek, seekToTime, detectedFps, scrubFrameRef, paintScrubPreview, drawFrame, updateVideoFrame]);
+    }, [currentFrame, currentTime, isVideoLoaded, isPlaying, playbackSeek, seekToTime, detectedFps, scrubFrameRef, paintScrubPreview, drawFrame, resumeNativeVideo, cancelForwardResume, forwardResumeTimeRef, cancelScrubSeek, startReleasePreview, stopReleasePreview]);
     const handleVideoEnded = useCallback(() => {
         // 防止重复触发
         if (hasEndedRef.current) {
             return;
         }
         hasEndedRef.current = true;
+        stopReleasePreview();
+        cancelForwardResume();
 
         const video = videoRef.current;
 
@@ -624,7 +827,7 @@ const VideoPlayer: React.FC<IProps> = ({
         if (onPause) {
             onPause();
         }
-    }, [onPause, drawFrame]);
+    }, [onPause, drawFrame, cancelForwardResume, stopReleasePreview]);
 
     // 键盘快捷键 - 空格键播放/暂停
     // 键盘快捷键 — 通过 ref 读取 onPlayPause，listener 只注册一次（不会因 prop 变化而重注册）
@@ -661,10 +864,14 @@ const VideoPlayer: React.FC<IProps> = ({
     // 控制视频静音状态
     useEffect(() => {
         const video = videoRef.current;
-        if (video) {
-            video.muted = defaultMuted;
+        if (!video) return;
+        const resumeTime = forwardResumeRef.current?.time;
+        if (!defaultMuted && resumeTime !== undefined) {
+            cancelForwardResume();
+            seekToTime(resumeTime, true);
         }
-    }, [defaultMuted]);
+        video.muted = defaultMuted;
+    }, [defaultMuted, cancelForwardResume, seekToTime]);
 
     return (
         <div 

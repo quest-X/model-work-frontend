@@ -980,6 +980,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         }
     }, [updateFullImageInferenceStatus]);
 
+    // eslint-disable-next-line complexity -- Inference progress and cancellation share one task lifecycle.
     const runSelectedBrowserTask = useCallback(async (targets: ImageData[], modelName: string,
         modelIndex?: number, modelCount?: number) => {
         updateFullImageInferenceStatus(true);
@@ -999,22 +1000,51 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         let lastProgress = -Infinity;
         const isCancelled = () => multiInferenceCancelledRef.current;
         const prefetchDepth = isVideo && model?.task === 'depth' && targets.length > 1;
-        const prepareDepthFrame = (index: number) => SmartAnnotationActions.resolveImageBlob(targets[index], true)
-            .then(source => !isCancelled() && source?.size ? prepareDepthImage(source) : null)
-            .then(prepared => ({prepared}), error => ({error}));
-        let prefetched: {index: number; ready: ReturnType<typeof prepareDepthFrame>} | undefined;
+        const prepareDepthFrame = (index: number, previousInput?: Promise<unknown>) => {
+            let onSnapshot!: () => void;
+            const captured = new Promise<void>(resolve => { onSnapshot = resolve; });
+            const ready = SmartAnnotationActions.resolveImageBlob(targets[index], true, () => {
+                onSnapshot();
+                return previousInput;
+            })
+                .finally(onSnapshot)
+                .then(source => !isCancelled() && source?.size ? prepareDepthImage(source) : null)
+                .then(prepared => ({prepared}), error => ({error}));
+            return {captured, ready};
+        };
+        const video = EditorModel.videoElement;
+        const framePixels = video ? video.videoWidth * video.videoHeight : 0;
+        // Buffer a short burst of slow seeks without retaining extra high-resolution bitmaps.
+        const depthLookahead = framePixels > 0 && framePixels <= 1920 * 1080 ? 3 : 1;
+        type PreparedDepthFrame = Awaited<ReturnType<typeof prepareDepthFrame>['ready']>;
+        const prefetched = new Map<number, Promise<PreparedDepthFrame | undefined>>();
+        let nextDepthFrame = 0;
+        let previousSnapshot: Promise<void> = Promise.resolve();
+        let previousInput: Promise<unknown>;
         const readDepthFrame = async (index: number) => {
-            const queued = prefetched;
-            prefetched = undefined;
-            const previous = await queued?.ready;
-            if (isCancelled()) return null;
-            const current = queued?.index === index ? previous : await prepareDepthFrame(index);
-            const nextIndex = index + 1;
-            if (!isCancelled() && nextIndex < targets.length) {
-                prefetched = {index: nextIndex, ready: prepareDepthFrame(nextIndex)};
+            for (const [frameIndex, ready] of prefetched) {
+                if (frameIndex >= index) break;
+                await ready;
+                prefetched.delete(frameIndex);
             }
-            if ('error' in current) throw current.error;
-            return current.prepared;
+            if (isCancelled()) return null;
+            nextDepthFrame = Math.max(nextDepthFrame, index);
+            while (nextDepthFrame < targets.length && nextDepthFrame <= index + depthLookahead) {
+                const frameIndex = nextDepthFrame++;
+                const inputAhead = previousInput;
+                // Seek sequentially on the same video, and keep the oldest frame first on the image worker.
+                const frame = previousSnapshot.then(() => isCancelled() ? undefined : prepareDepthFrame(frameIndex, inputAhead));
+                previousSnapshot = frame.then(next => next?.captured);
+                const ready = frame.then(next => next?.ready);
+                previousInput = ready;
+                prefetched.set(frameIndex, ready);
+            }
+            const current = prefetched.get(index);
+            prefetched.delete(index);
+            const result = await current;
+            if (!result) return null;
+            if ('error' in result) throw result.error;
+            return result.prepared ?? null;
         };
 
         const startDepthTask = (index: number, previous?: Promise<unknown>) => {
@@ -1066,7 +1096,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             }
         } finally {
             await nextDepthTask?.ready;
-            await prefetched?.ready;
+            await Promise.all(prefetched.values());
             browserProgressId.current = null;
             updateFullImageInferenceStatus(false);
             store.dispatch(deleteNotificationById(note.id));

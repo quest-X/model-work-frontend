@@ -105,12 +105,13 @@ it('uses a separate decoder for selected video frames without seeking the displa
 
     expect(await SmartAnnotationActions.resolveImageBlob(frames[1])).toBe(frame);
     expect(captureBrowserVideoFrames).toHaveBeenCalledWith(expect.any(HTMLVideoElement), [1], 30,
-        expect.any(Function), expect.any(Function), false);
+        expect.any(Function), expect.any(Function), false, undefined);
     expect(jest.mocked(captureBrowserVideoFrames).mock.calls[0][0]).not.toBe(player);
     expect(player.currentTime).toBe(0);
-    expect(await SmartAnnotationActions.resolveImageBlob(frames[1], true)).toBe(frame);
+    const onSnapshot = jest.fn();
+    expect(await SmartAnnotationActions.resolveImageBlob(frames[1], true, onSnapshot)).toBe(frame);
     expect(captureBrowserVideoFrames).toHaveBeenLastCalledWith(expect.any(HTMLVideoElement), [1], 30,
-        expect.any(Function), expect.any(Function), true);
+        expect.any(Function), expect.any(Function), true, onSnapshot);
 });
 
 it('holds the flag during inference, preserves all progress steps and clears only prompts on success', async () => {

@@ -127,11 +127,14 @@ function seekVideoToTimeForCapture(video: HTMLVideoElement, time: number): Promi
 }
 
 /** Shared browser-video capture for detection and segmentation batches. */
-export async function encodeVideoFrameInWorker(video: HTMLVideoElement): Promise<Blob | null> {
+export async function encodeVideoFrameInWorker(video: HTMLVideoElement,
+    onSnapshot?: () => void | Promise<unknown>): Promise<Blob | null> {
     // Save the decoded frame immediately, then do the canvas readback and JPEG encoding in the worker.
     let bitmap: ImageBitmap | undefined;
     try {
         bitmap = await createImageBitmap(video);
+        const waitBeforeEncoding = onSnapshot?.();
+        if (waitBeforeEncoding) await waitBeforeEncoding;
         const {runBrowserYolo} = await import('../../demo/BrowserYoloClient');
         return await runBrowserYolo({kind: 'encode-depth-frame', bitmap});
     } catch {
@@ -141,6 +144,7 @@ export async function encodeVideoFrameInWorker(video: HTMLVideoElement): Promise
     }
 }
 
+// eslint-disable-next-line complexity -- Capture keeps seek, retry and decoder fallback in a single loop.
 export async function captureBrowserVideoFrames(
     video: HTMLVideoElement,
     frameIndices: number[],
@@ -148,6 +152,7 @@ export async function captureBrowserVideoFrames(
     isCancelled: () => boolean,
     onProgress: (index: number, frameIndex: number) => void,
     encodeInWorker = false,
+    onSnapshot?: () => void | Promise<unknown>,
 ): Promise<Array<Blob | null>> {
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
@@ -167,8 +172,16 @@ export async function captureBrowserVideoFrames(
                 try {
                     await seekVideoToTimeForCapture(video, seekTime);
                     if (isCancelled()) break;
-                    const encoded = encodeInWorker ? await encodeVideoFrameInWorker(video) : null;
-                    if (!isCancelled()) capturedBlobs[i] = encoded ?? await captureFrameToBlob(video, ctx, canvas);
+                    const encoded = encodeInWorker ? await encodeVideoFrameInWorker(video, onSnapshot) : null;
+                    if (!isCancelled()) {
+                        if (encoded) capturedBlobs[i] = encoded;
+                        else if (onSnapshot && encodeInWorker) {
+                            // The shared decoder may already be seeking to the next frame.
+                            const src = video.currentSrc || video.src;
+                            const [fallback] = await captureVideoChunk(src, [frameIdx], fps, isCancelled, () => undefined);
+                            capturedBlobs[i] = fallback;
+                        } else capturedBlobs[i] = await captureFrameToBlob(video, ctx, canvas);
+                    }
                     break;
                 } catch (err) {
                     console.warn(`[Capture] Frame ${frameIdx} attempt ${attempt + 1} failed:`, err);

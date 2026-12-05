@@ -282,8 +282,15 @@ it('shows decoded scrub previews and gives the release position priority during 
     expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
 });
 
+const createNativePreview = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3840;
+    canvas.height = 2160;
+    return canvas;
+};
+
 it.each([true, false])('paints cached frames before native seek and restores playback state %s at release', async isPlaying => {
-    const preview = document.createElement('canvas');
+    const preview = createNativePreview();
     jest.mocked(createVideoScrubPreview).mockReturnValue({
         find: frame => ({frame: frame - 1, canvas: preview}),
         dispose: jest.fn(),
@@ -322,6 +329,217 @@ it.each([true, false])('paints cached frames before native seek and restores pla
     fireEvent.seeked(video);
     expect(onFrameDrawn).toHaveBeenLastCalledWith(51);
     expect(video.paused).toBe(!isPlaying);
+});
+
+it('seeks the original video when the cached raster is smaller than the current playback raster', async () => {
+    const preview = document.createElement('canvas');
+    preview.width = 800;
+    preview.height = 450;
+    jest.mocked(createVideoScrubPreview).mockReturnValue({
+        find: frame => ({frame, canvas: preview}),
+        dispose: jest.fn(),
+    });
+    const scrubFrameRef = {current: null as number | null};
+    const onScrubFrameRef = {current: null as ((frame: number, commit?: boolean) => void) | null};
+    const view = render(<VideoPlayer language={Language.ENGLISH} videoSrc="blob:zoomed-video"
+        currentTime={0} currentFrame={0} fps={30} totalFrames={182}
+        scrubFrameRef={scrubFrameRef} onScrubFrameRef={onScrubFrameRef}/>);
+    const video = view.container.querySelector('video');
+    Object.defineProperties(video, {readyState: {value: 2}, duration: {value: 182 / 30},
+        videoWidth: {value: 3840}, videoHeight: {value: 2160}});
+    await act(async () => { fireEvent.loadedMetadata(video); });
+    const canvas = view.container.querySelector<HTMLCanvasElement>('.VideoCanvas');
+    const draw = jest.mocked(canvas.getContext('2d').drawImage);
+    draw.mockClear();
+
+    scrubFrameRef.current = 90;
+    onScrubFrameRef.current(90);
+    expect(video.currentTime).toBe(3);
+    fireEvent.seeked(video);
+    expect(draw.mock.calls.every(([source]) => source === video)).toBe(true);
+    expect(draw).toHaveBeenCalledWith(video, 0, 0, 3840, 2160);
+});
+
+it.each([42, 150])('reuses a settled scrub seek or gives release frame %s priority', async releaseFrame => {
+    jest.useFakeTimers();
+    try {
+        const preview = createNativePreview();
+        jest.mocked(createVideoScrubPreview).mockReturnValue({find: frame => [120, 42, 150].includes(frame) ? {frame, canvas: preview} : undefined, dispose: jest.fn()});
+        const scrubFrameRef = {current: null as number | null};
+        const onScrubFrameRef = {current: null as ((frame: number, commit?: boolean) => void) | null};
+        const props = {language: Language.ENGLISH, videoSrc: 'blob:preseek', currentTime: 0,
+            currentFrame: 0, fps: 30, totalFrames: 182, isPlaying: true, scrubFrameRef, onScrubFrameRef};
+        let paused = true;
+        let seeking = false;
+        jest.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => { paused = false; });
+        jest.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => { paused = true; });
+        const view = render(<VideoPlayer {...props}/>);
+        const video = view.container.querySelector('video');
+        Object.defineProperties(video, {readyState: {value: 2}, duration: {value: 182 / 30},
+            videoWidth: {value: 3840}, videoHeight: {value: 2160}, paused: {get: () => paused}, seeking: {get: () => seeking}});
+        await act(async () => { fireEvent.loadedMetadata(video); });
+        const time = jest.spyOn(video, 'currentTime', 'set');
+        const draw = jest.mocked(view.container.querySelector<HTMLCanvasElement>('.VideoCanvas').getContext('2d').drawImage);
+        draw.mockClear();
+
+        scrubFrameRef.current = 120;
+        onScrubFrameRef.current(120);
+        act(() => { jest.advanceTimersByTime(12); });
+        scrubFrameRef.current = 42;
+        onScrubFrameRef.current(42);
+        act(() => { jest.advanceTimersByTime(19); });
+        expect(time).not.toHaveBeenCalled();
+
+        act(() => { jest.advanceTimersByTime(1); });
+        expect(time.mock.calls).toEqual([[42 / 30]]);
+        seeking = true;
+        expect(draw.mock.calls.map(([source]) => source)).toEqual([preview, preview]);
+
+        scrubFrameRef.current = null;
+        onScrubFrameRef.current(releaseFrame, true);
+        expect(time.mock.calls).toEqual(releaseFrame === 42 ? [[42 / 30]] : [[42 / 30], [150 / 30]]);
+        await act(async () => view.rerender(<VideoPlayer {...props} playbackSeek={{frame: releaseFrame, commit: true}}/>));
+        expect(time.mock.calls).toEqual(releaseFrame === 42 ? [[42 / 30]] : [[42 / 30], [150 / 30]]);
+        seeking = false;
+        fireEvent.seeked(video);
+        expect(video.currentTime).toBe(releaseFrame / 30);
+        expect(video.paused).toBe(false);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+it('plays cached frames after a far release and hands off at the matching native frame', async () => {
+    jest.useFakeTimers();
+    try {
+        const preview = createNativePreview();
+        jest.mocked(createVideoScrubPreview).mockReturnValue({
+            find: (frame, isPlayable) => isPlayable(frame) ? {frame, canvas: preview} : undefined,
+            dispose: jest.fn(),
+        });
+        const scrubFrameRef = {current: null as number | null};
+        const onScrubFrameRef = {current: null as ((frame: number, commit?: boolean) => void) | null};
+        const forwardResumeTimeRef = {current: null as number | null};
+        const props = {language: Language.ENGLISH, videoSrc: 'blob:release-preview', currentTime: 4.5,
+            currentFrame: 135, fps: 30, totalFrames: 182, isPlaying: true, scrubFrameRef, onScrubFrameRef,
+            forwardResumeTimeRef, onTimeUpdate: jest.fn(), onFrameDrawn: jest.fn()};
+        let paused = true;
+        let seeking = false;
+        jest.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => { paused = false; });
+        jest.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => { paused = true; });
+        const view = render(<VideoPlayer {...props}/>);
+        const video = view.container.querySelector('video');
+        video.currentTime = 4.5;
+        Object.defineProperties(video, {readyState: {value: 2}, duration: {value: 182 / 30},
+            videoWidth: {value: 3840}, videoHeight: {value: 2160}, paused: {get: () => paused}, seeking: {get: () => seeking}});
+        await act(async () => { fireEvent.loadedMetadata(video); });
+        const draw = jest.mocked(view.container.querySelector<HTMLCanvasElement>('.VideoCanvas').getContext('2d').drawImage);
+        const time = jest.spyOn(video, 'currentTime', 'set');
+        scrubFrameRef.current = 42;
+        onScrubFrameRef.current(42);
+        act(() => { jest.advanceTimersByTime(20); });
+        seeking = true;
+        scrubFrameRef.current = 45;
+        onScrubFrameRef.current(45);
+        scrubFrameRef.current = null;
+        onScrubFrameRef.current(45, true);
+        await act(async () => view.rerender(<VideoPlayer {...props} playbackSeek={{frame: 45, commit: true}}/>));
+        expect(time.mock.calls).toEqual([[42 / 30], [48 / 30]]);
+        expect(video.paused).toBe(false);
+        draw.mockClear();
+
+        act(() => { jest.advanceTimersByTime(48); });
+        const [shown, isPreview] = props.onFrameDrawn.mock.lastCall;
+        expect(shown).toBeGreaterThan(45);
+        expect(isPreview).toBe(true);
+        expect(forwardResumeTimeRef.current).toBe(shown / 30);
+        expect(draw.mock.calls.every(([source]) => source === preview)).toBe(true);
+
+        seeking = false;
+        fireEvent.seeked(video);
+        expect(draw.mock.calls.some(([source]) => source === video)).toBe(false);
+        const presentNative = (frame: number) => jest.mocked(video.requestVideoFrameCallback).mock.lastCall[0](
+            0, {mediaTime: frame / 30} as VideoFrameMetadata);
+        presentNative(45);
+        expect(draw.mock.calls.some(([source]) => source === video)).toBe(false);
+        presentNative(48);
+        expect(draw.mock.lastCall[0]).toBe(video);
+        expect(props.onTimeUpdate).toHaveBeenLastCalledWith(48 / 30, 48);
+        expect(video.paused).toBe(false);
+        expect(video.playbackRate).toBe(1);
+        const count = draw.mock.calls.length;
+        act(() => { jest.advanceTimersByTime(300); });
+        expect(draw.mock.calls).toHaveLength(count);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+it.each(['near target', 'overshoot', 'timeout', 'sound on', 'unmute'])('handles a nearby forward release with %s', async outcome => {
+    jest.useFakeTimers();
+    try {
+        const preview = createNativePreview();
+        jest.mocked(createVideoScrubPreview).mockReturnValue({find: frame => ({frame, canvas: preview}), dispose: jest.fn()});
+        const scrubFrameRef = {current: null as number | null};
+        const onScrubFrameRef = {current: null as ((frame: number) => void) | null};
+        const forwardResumeTimeRef = {current: null as number | null};
+        const props = {language: Language.ENGLISH, videoSrc: 'blob:forward-release', currentTime: 2.5,
+            currentFrame: 75, fps: 30, totalFrames: 182, isPlaying: true, scrubFrameRef, onScrubFrameRef,
+            forwardResumeTimeRef, defaultMuted: outcome !== 'sound on', onTimeUpdate: jest.fn()};
+        let paused = true;
+        jest.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => { paused = false; });
+        jest.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => { paused = true; });
+        const view = render(<VideoPlayer {...props}/>);
+        const video = view.container.querySelector('video');
+        video.currentTime = 2.5;
+        Object.defineProperties(video, {readyState: {value: 2}, duration: {value: 182 / 30},
+            videoWidth: {value: 3840}, videoHeight: {value: 2160}, paused: {get: () => paused}});
+        await act(async () => { fireEvent.loadedMetadata(video); });
+        const draw = jest.mocked(view.container.querySelector<HTMLCanvasElement>('.VideoCanvas').getContext('2d').drawImage);
+        const time = jest.spyOn(video, 'currentTime', 'set');
+        scrubFrameRef.current = 90;
+        onScrubFrameRef.current(90);
+        scrubFrameRef.current = null;
+
+        const release = {frame: 90, commit: true};
+        await act(async () => view.rerender(<VideoPlayer {...props} playbackSeek={release}/>));
+        if (outcome === 'sound on') {
+            expect(time).toHaveBeenCalledWith(3);
+            expect(video.playbackRate).toBe(1);
+            return;
+        }
+        expect(time).not.toHaveBeenCalled();
+        expect(forwardResumeTimeRef.current).toBe(3);
+        expect(video.playbackRate).toBe(6);
+        draw.mockClear();
+        const frame = (mediaTime: number) => jest.mocked(video.requestVideoFrameCallback).mock.lastCall[0](0, {mediaTime} as VideoFrameMetadata);
+        frame(2.8);
+        expect(draw).not.toHaveBeenCalled();
+
+        if (outcome === 'near target') {
+            frame(3);
+            expect(time).not.toHaveBeenCalled();
+            expect(draw).toHaveBeenCalledWith(video, 0, 0, expect.any(Number), expect.any(Number));
+            expect(props.onTimeUpdate).toHaveBeenLastCalledWith(3, 90);
+            expect(forwardResumeTimeRef.current).toBe(3);
+            video.currentTime = 3.04;
+            frame(3.04);
+        } else {
+            if (outcome === 'overshoot') frame(3.15);
+            if (outcome === 'timeout') act(() => { jest.advanceTimersByTime(175); });
+            if (outcome === 'unmute') {
+                view.rerender(<VideoPlayer {...props} defaultMuted={false} playbackSeek={release}/>);
+                expect(video.muted).toBe(false);
+            }
+            expect(time).toHaveBeenCalledWith(3);
+            expect(draw).not.toHaveBeenCalled();
+        }
+        expect(forwardResumeTimeRef.current).toBeNull();
+        expect(video.playbackRate).toBe(1);
+        expect(video.paused).toBe(false);
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 it('pauses immediately while play is pending and never restarts callbacks from the cancelled play', async () => {

@@ -9,6 +9,7 @@ import {recognizeCurrentImage} from '../../../../logic/actions/BrowserOcrActions
 import {prepareDepthImage, runBrowserTask} from '../../../../logic/actions/BrowserTaskActions';
 import {AIDetectionActions} from '../../../../logic/actions/AIDetectionActions';
 import {SmartAnnotationActions} from '../../../../logic/actions/SmartAnnotationActions';
+import {EditorModel} from '../../../../staticModels/EditorModel';
 import {DetectionAPIDetector} from '../../../../ai/DetectionAPIDetector';
 import {SegmentationAPIDetector} from '../../../../ai/SegmentationAPIDetector';
 import {deleteNotificationById} from '../../../../store/notifications/actionCreators';
@@ -540,7 +541,7 @@ it('ignores a previous video range when one image is selected for OCR', async ()
     }
 });
 
-it('starts the next video depth job before the prior render and reports failures', async () => {
+it('prefetches the next video frame and gives the current input preparation priority', async () => {
     const images = ['frame-0.jpg', 'frame-1.jpg', 'frame-2.jpg'].map(name =>
         ImageDataUtil.createImageDataFromFileData(new File(['pixels'], name)));
     store.dispatch(updateVideoMode(true));
@@ -550,12 +551,25 @@ it('starts the next video depth job before the prior render and reports failures
     const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
     const firstBlob = new Blob(['frame-0']);
     const prepared = {blob: firstBlob, scaleX: 1, scaleY: 1, sourceWidth: 640, sourceHeight: 480};
-    jest.mocked(prepareDepthImage).mockResolvedValueOnce(prepared);
+    let finishPreparing!: (image: typeof prepared) => void;
+    const preparationGate = new Promise<typeof prepared>(resolve => { finishPreparing = resolve; });
+    jest.mocked(prepareDepthImage).mockClear().mockReturnValueOnce(preparationGate);
+    let markSnapshot!: () => void;
+    let finishEncoding!: (blob: Blob) => void;
+    const jpegGate = new Promise<Blob>(resolve => { finishEncoding = resolve; });
     let allowRendered!: () => void;
     const renderGate = new Promise<void>(resolve => { allowRendered = resolve; });
+    const startNextEncoding = jest.fn();
     const capture = jest.spyOn(SmartAnnotationActions, 'resolveImageBlob')
-        .mockResolvedValueOnce(firstBlob)
-        .mockRejectedValueOnce(new Error('帧解码失败'));
+        .mockImplementationOnce((_frame, _encodeInWorker, onSnapshot) => {
+            markSnapshot = onSnapshot;
+            return jpegGate;
+        })
+        .mockImplementationOnce(async (_frame, _encodeInWorker, onSnapshot) => {
+            await onSnapshot();
+            startNextEncoding();
+            throw new Error('帧解码失败');
+        });
     jest.mocked(runBrowserTask).mockReset()
         .mockImplementationOnce(async (_image, _model, _isCancelled, readPreparedDepth, pipeline) => {
             expect(await readPreparedDepth()).toBe(prepared);
@@ -593,6 +607,16 @@ it('starts the next video depth job before the prior render and reports failures
         }));});
         expect(screen.getByRole('button', {name: '推理 x2'})).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: '推理 x2'}));
+        await waitFor(() => expect(capture).toHaveBeenCalledTimes(1));
+        await act(async () => markSnapshot());
+        expect(capture).toHaveBeenCalledTimes(2);
+        expect(prepareDepthImage).not.toHaveBeenCalled();
+        expect(startNextEncoding).not.toHaveBeenCalled();
+        await act(async () => finishEncoding(firstBlob));
+        expect(prepareDepthImage).toHaveBeenCalledWith(firstBlob);
+        expect(startNextEncoding).not.toHaveBeenCalled();
+        await act(async () => finishPreparing(prepared));
+        expect(startNextEncoding).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(runBrowserTask).toHaveBeenCalledTimes(2));
         expect(jest.mocked(runBrowserTask).mock.calls[1][4].previous).toBeInstanceOf(Promise);
         expect(screen.getByRole('button', {name: '停止'})).toBeInTheDocument();
@@ -609,10 +633,68 @@ it('starts the next video depth job before the prior render and reports failures
         fireEvent.keyDown(window, {key: 'Escape'});
         expect(screen.getByRole('button', {name: '推理 x1'})).toBeInTheDocument();
     } finally {
+        markSnapshot?.();
+        finishEncoding(firstBlob);
+        finishPreparing(prepared);
         allowRendered();
         capture.mockRestore();
         clock.mockRestore();
         canvas.mockRestore();
+        store.dispatch(updateVideoMode(false));
+    }
+});
+
+it('limits video depth capture to three frames ahead of a stalled model', async () => {
+    const frames = Array.from({length: 6}, (_, index) =>
+        ImageDataUtil.createImageDataFromFileData(new File(['frame'], `frame-${index}.jpg`)));
+    const priorVideo = EditorModel.videoElement;
+    EditorModel.videoElement = Object.defineProperties(document.createElement('video'), {
+        videoWidth: {value: 1920}, videoHeight: {value: 1080},
+    });
+    store.dispatch(updateVideoMode(true));
+    store.dispatch(updateImageData(frames));
+    store.dispatch(updateActiveImageIndex(0));
+    const blob = new Blob(['frame']);
+    jest.mocked(prepareDepthImage).mockResolvedValue({blob, sourceWidth: 1920, sourceHeight: 1080, scaleX: 1, scaleY: 1});
+    const capture = jest.spyOn(SmartAnnotationActions, 'resolveImageBlob')
+        .mockImplementation(async (_image, _inWorker, onSnapshot) => {
+            await onSnapshot?.();
+            return blob;
+        });
+    let releaseInference!: () => void;
+    const inferenceGate = new Promise<void>(resolve => { releaseInference = resolve; });
+    jest.mocked(runBrowserTask).mockReset().mockImplementation(async (_image, _model, _cancelled, read, pipeline) => {
+        await read();
+        await inferenceGate;
+        pipeline.onInferred();
+        return {title: '深度估计', detail: '', outputCount: 1};
+    });
+    try {
+        const {container} = render(<Provider store={store}>
+            <EditorTopNavigationBar />
+            <VideoTimelineModule.VideoTimeline duration={6} currentTime={0}
+                frames={6} currentFrame={0} fps={1} onFrameChange={jest.fn()} language={Language.CHINESE}/>
+        </Provider>);
+        const model = container.querySelector('[data-action="select-inference-model"]');
+        await waitFor(() => expect(model).toHaveAttribute('title', 'yolo26n(目标检测)'));
+        fireEvent.click(model);
+        fireEvent.click(screen.getAllByRole('checkbox', {name: 'yolo26n(目标检测)'})[0]);
+        fireEvent.click(screen.getByRole('checkbox', {name: 'yolo26n-depth(深度估计)'}));
+        act(() => {window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {
+            detail: {startIndex: 0, endIndex: 5},
+        }));});
+        fireEvent.click(screen.getByRole('button', {name: '推理 x6'}));
+        await waitFor(() => expect(capture).toHaveBeenCalledTimes(4));
+        expect(capture.mock.calls.map(([frame]) => frame.id)).toEqual(frames.slice(0, 4).map(frame => frame.id));
+        fireEvent.click(screen.getByRole('button', {name: '停止'}));
+        await act(async () => releaseInference());
+        expect(capture).toHaveBeenCalledTimes(4);
+    } finally {
+        releaseInference();
+        capture.mockRestore();
+        jest.mocked(runBrowserTask).mockReset();
+        jest.mocked(prepareDepthImage).mockReset();
+        EditorModel.videoElement = priorVideo;
         store.dispatch(updateVideoMode(false));
     }
 });

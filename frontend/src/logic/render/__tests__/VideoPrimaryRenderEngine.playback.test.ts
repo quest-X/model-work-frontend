@@ -42,7 +42,10 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     frameCanvas.className = 'VideoCanvas';
     host.appendChild(frameCanvas);
     let paused = false;
-    Object.defineProperties(video, {paused: {get: () => paused}, readyState: {value: 4}});
+    let seeking = false;
+    Object.defineProperties(video, {
+        paused: {get: () => paused}, seeking: {get: () => seeking}, readyState: {get: () => seeking ? 1 : 4},
+    });
     EditorModel.videoElement = video;
     jest.mocked(VideoSelector.isVideoPlaying).mockReturnValue(true);
     const canvasBounds = jest.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({left: 80, top: 50} as DOMRect);
@@ -57,6 +60,12 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     expect(canvasBounds).toHaveBeenCalledTimes(1);
     expect(hostBounds).toHaveBeenCalledTimes(1);
 
+    seeking = true;
+    EditorModel.videoFrameCanvas = document.createElement('canvas');
+    engine.drawImage(new Image(), rect);
+    expect(drawImage).not.toHaveBeenCalled();
+
+    seeking = false;
     paused = true;
     jest.mocked(VideoSelector.isVideoPlaying).mockReturnValue(false);
     engine.drawImage(new Image(), rect);

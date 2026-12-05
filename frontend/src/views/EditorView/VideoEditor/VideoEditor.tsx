@@ -86,7 +86,8 @@ export const VideoEditor: React.FC<IProps> = ({
     const [isPlaying, setIsPlaying] = useState(false);
     const [playbackSeek, setPlaybackSeek] = useState<{videoId: string; frame: number; commit: boolean}>();
     const scrubFrameRef = React.useRef<number | null>(null);
-    const nativeScrubRef = React.useRef<((frame: number) => void) | null>(null);
+    const nativeScrubRef = React.useRef<((frame: number, commit?: boolean) => void) | null>(null);
+    const forwardResumeTimeRef = React.useRef<number | null>(null);
     const [videoUrl, setVideoUrl] = useState<string>('');
     useEffect(() => {
         setIsPlaying(activeVideo?.isPlaying || false);
@@ -468,6 +469,7 @@ export const VideoEditor: React.FC<IProps> = ({
     // 跳转到指定帧的统一入口：time 从 frame 推导，避免双 dispatch 互相踩踏
     // Playback reports frame positions to Redux too. Only user seeks command the players.
     const handleFrameChange = useCallback(
+        // eslint-disable-next-line complexity -- Commit and preview use the same seek path.
         (frameNumber: number, commit = false) => {
             const activeVideo = store.getState().video?.activeVideo ?? activeVideoRef.current;
             if (!activeVideo) return;
@@ -481,6 +483,7 @@ export const VideoEditor: React.FC<IProps> = ({
                 nativeScrubRef.current(frameNumber);
                 return;
             }
+            if (nativeVideo && commit) nativeScrubRef.current?.(frameNumber, true);
             if (activeVideo.isPlaying || (nativeVideo && commit)) {
                 setPlaybackSeek({videoId: activeVideo.id, frame: frameNumber, commit});
                 lastFrameRef.current = -1;
@@ -534,7 +537,9 @@ export const VideoEditor: React.FC<IProps> = ({
 
     const readPlaybackTime = useCallback(() => {
         const video = activeVideoRef.current;
-        if (video?.fileData?.size) return EditorModel.videoElement?.currentTime ?? null;
+        if (video?.fileData?.size) {
+            return forwardResumeTimeRef.current ?? EditorModel.videoElement?.currentTime ?? null;
+        }
         return video?.fps && lastFrameRef.current >= 0 ? lastFrameRef.current / video.fps : null;
     }, []);
 
@@ -553,8 +558,11 @@ export const VideoEditor: React.FC<IProps> = ({
         } else {
             // 暂停：用 lastFrameRef（实时值）而非闭包中过时的 activeVideo.currentFrame
             // 注意：不清除 playbackImageData，由 currentFrame effect 统一管理
-            const finalFrame = lastFrameRef.current >= 0 ? lastFrameRef.current : activeVideo.currentFrame;
             const safeFps = activeVideo.fps || 30;
+            const presentedTime = forwardResumeTimeRef.current;
+            const finalFrame = presentedTime == null
+                ? (lastFrameRef.current >= 0 ? lastFrameRef.current : activeVideo.currentFrame)
+                : Math.round(presentedTime * safeFps);
             updateVideoCurrentFrame(activeVideo.id, finalFrame, finalFrame / safeFps);
             updateActiveImageIndex(finalFrame);
         }
@@ -735,6 +743,7 @@ export const VideoEditor: React.FC<IProps> = ({
                             fps={activeVideo.fps}
                             scrubFrameRef={scrubFrameRef}
                             onScrubFrameRef={nativeScrubRef}
+                            forwardResumeTimeRef={forwardResumeTimeRef}
                             size={videoPlayerSize}
                             onTimeUpdate={handleVideoTimeUpdate}
                             onLoadedMetadata={handleVideoMetadataLoaded}
