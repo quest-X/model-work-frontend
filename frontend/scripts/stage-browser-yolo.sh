@@ -55,7 +55,7 @@ mkdir -p "$staging/sam/onnx"
 for asset in \
     config.json:a8b2311d38829578962c8e27398bd17796d99efc4a76b958f47024522e149a2e \
     preprocessor_config.json:de84590cfab4d1514f8b1a04d9c61b14f56c2a9f3af31c656a44b046465b73a5 \
-    onnx/vision_encoder_uint8.onnx:919957399ae8575c0d9b3df47c10a904eaf237f91925a01b1dc47de6a9321ae \
+    onnx/vision_encoder_uint8.onnx:919957399ae8575c0d9b3df47c10a904eaf237f91925a01b1fdc47de6a9321ae \
     onnx/prompt_encoder_mask_decoder_uint8.onnx:4920b9721ca926f5e64b81c7d747869cf10fc31c09936bf74fa47aaa3858d12d; do
     name=${asset%%:*}
     digest=${asset#*:}
