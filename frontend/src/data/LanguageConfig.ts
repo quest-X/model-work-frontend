@@ -37,6 +37,8 @@ export interface LanguageTexts {
     selectAll: string;
     inferenceResults: string;
     queue: string;
+    taskHistory: string;
+    builtInExamples: string;
     videoMeta: string;   // e.g. "{frames} 帧 @ {fps}fps"
     folderMeta: string;  // e.g. "{count}张图像"
     changelog: {
@@ -566,7 +568,9 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         labels: '标签',
         selectAll: '选中全部',
         inferenceResults: '推理结果',
-        queue: '文件队列',
+        queue: '当前队列',
+        taskHistory: '历史任务',
+        builtInExamples: '固定示例',
         videoMeta: '{frames} 帧 @ {fps}fps',
         folderMeta: '{count}张图像',
         changelog: {
@@ -1092,7 +1096,9 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         labels: 'Labels',
         selectAll: 'Select All',
         inferenceResults: 'AI Results',
-        queue: 'File Queue',
+        queue: 'Current queue',
+        taskHistory: 'Task History',
+        builtInExamples: 'Built-in examples',
         videoMeta: '{frames} frames @ {fps}fps',
         folderMeta: '{count} images',
         changelog: {

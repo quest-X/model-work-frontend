@@ -27,6 +27,8 @@ it('keeps each queue item name on selection and renames it only when the project
     rerender(<TopNavigationBar {...props} activeQueueItemId='pose'
         projectData={{...props.projectData, name: 'coco8-pose'}}/>);
 
+    expect(screen.getByRole('link', {name: '打开 GitHub 仓库'}))
+        .toHaveAttribute('href', 'https://github.com/quest-X/model-work-frontend');
     expect(updateQueueItemAction).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox'), {target: {value: 'My Pose'}});
     expect(updateProjectDataAction).toHaveBeenCalledWith({

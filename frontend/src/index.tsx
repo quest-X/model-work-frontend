@@ -8,7 +8,7 @@ import { Provider } from 'react-redux';
 import { AppInitializer } from './logic/initializer/AppInitializer';
 import { registerEngineStore } from './utils/DefaultBackendUrl';
 import {DemoBanner} from './demo/DemoBanner';
-import {isDemoMode, prepareDemoMode} from './demo/DemoMode';
+import {isDemoMode, isDemoWorkerControlling, leaveDemoMode, prepareDemoMode} from './demo/DemoMode';
 
 // Store imports can bring this entry through HMR again; keep one owner of the DOM and state.
 // Divide hot through a binding: Vite replaces `import.meta.hot` with a boolean in
@@ -44,12 +44,13 @@ const renderApp = () => {
     );
 };
 
-if (isDemoMode && !runtime.initialized) {
-    root.render(<main className='DemoBootstrap'>正在准备示例数据…</main>);
-    prepareDemoMode().then(ready => {
+if (!runtime.initialized && (isDemoMode || isDemoWorkerControlling())) {
+    root.render(<main className='DemoBootstrap'>{isDemoMode ? '正在准备示例数据…' : '正在切换到标注工作台…'}</main>);
+    const prepare = isDemoMode ? prepareDemoMode : leaveDemoMode;
+    prepare().then(ready => {
         if (ready) renderApp();
     }).catch(cause => root.render(<main className='DemoBootstrap error'>
-        {cause instanceof Error ? cause.message : '演示模式初始化失败'}
+        {cause instanceof Error ? cause.message : '工作台初始化失败'}
     </main>));
 } else {
     renderApp();

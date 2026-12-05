@@ -239,9 +239,11 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
     };
 
     const displayedError = error || loadError;
-    return <section ref={historyRef} className='HistoryTasks' aria-label={zh ? '历史任务' : 'Task History'}>
+    const texts = LanguageConfig[language];
+    const title = isDemoMode ? texts.builtInExamples : texts.taskHistory;
+    return <section ref={historyRef} className='HistoryTasks' aria-label={title}>
         {!embedded && <div className='HistoryTasks__header'>
-            <strong>{zh ? '历史任务' : 'Task History'}</strong>
+            <strong>{title}</strong>
         </div>}
         {loading && <p className='HistoryTasks__state' role='status'>{zh ? '正在读取历史任务…' : 'Loading tasks…'}</p>}
         {displayedError && <p className='HistoryTasks__state HistoryTasks__error' role='alert'>{displayedError}</p>}

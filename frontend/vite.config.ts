@@ -49,7 +49,10 @@ const devRevisionPlugin: Plugin = {
 
 export default ({ mode }: UserConfig): UserConfigExport => {
   const appMode = mode || 'development';
-  process.env = { ...process.env, ...loadEnv(appMode, process.cwd()) };
+  const env = loadEnv(appMode, process.cwd());
+  // Pages opts in through its build process. An old local .env must not enable the demo.
+  delete env.VITE_OPENSIGHT_DEMO;
+  process.env = { ...process.env, ...env };
   const privateProxyEnv = loadEnv(appMode, process.cwd(), 'LLM_CONTROL_PROXY_');
   // Browser OCR's runtime uses BigInt syntax, so the app requires a modern browser.
   const browserTarget = 'es2022';

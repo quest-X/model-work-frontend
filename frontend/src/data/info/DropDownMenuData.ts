@@ -64,8 +64,6 @@ export const getDropDownMenuData = (
         }
     ];
 
-    if (isDemoMode) return menu;
-
     if (hasCoreEngine) {
         menu[0].children.push({
             name: texts.modelManagement.callModels,
@@ -76,7 +74,7 @@ export const getDropDownMenuData = (
         });
     }
 
-    if (hasExtensionEngine) {
+    if (hasExtensionEngine && !isDemoMode) {
         menu[0].children.push({
             name: texts.modelManagement.modelInspector,
             imageSrc: 'ico/eye.png',

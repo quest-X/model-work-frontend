@@ -4,6 +4,23 @@ declare const __OPENSIGHT_DEMO__: boolean;
 
 export const isDemoMode = typeof __OPENSIGHT_DEMO__ !== 'undefined' && __OPENSIGHT_DEMO__;
 export const DEMO_SESSION_KEY = 'opensight:demo-session';
+const DEMO_WORKER_PATH = '/demo-sw.js';
+const demoWorkerUrl = () => new URL(DEMO_WORKER_PATH, window.location.href).href;
+
+export const isDemoWorkerControlling = (): boolean =>
+    navigator.serviceWorker?.controller?.scriptURL === demoWorkerUrl();
+
+export const leaveDemoMode = async (): Promise<boolean> => {
+    if (!isDemoWorkerControlling()) return true;
+
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (registration?.active?.scriptURL === demoWorkerUrl()) {
+        await registration.unregister();
+    }
+    // The current page can keep its old controller after unregistering.
+    window.location.reload();
+    return false;
+};
 
 export const demoEngines = (): AIModel[] => {
     const origin = typeof window === 'undefined' ? 'https://model.work' : window.location.origin;
@@ -32,7 +49,7 @@ export const prepareDemoMode = async (): Promise<boolean> => {
     if (!('serviceWorker' in navigator)) {
         throw new Error('当前浏览器不支持 OpenSight Platform 演示模式');
     }
-    await navigator.serviceWorker.register('/demo-sw.js', {scope: '/'});
+    await navigator.serviceWorker.register(DEMO_WORKER_PATH, {scope: '/'});
     await navigator.serviceWorker.ready;
     if (navigator.serviceWorker.controller) return true;
 

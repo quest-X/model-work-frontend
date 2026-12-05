@@ -508,14 +508,14 @@ const EditorContainer: React.FC<IProps> = (
                             setLastTaskView('queue');
                             setLeftPanel('queue');
                         }}>
-                        {isDemoMode ? (zh ? '当前队列' : 'Current queue') : currentTexts.queue}
+                        {currentTexts.queue}
                     </button>
                     <button type='button' aria-pressed={leftPanel === 'history'}
                         onClick={() => {
                             setLastTaskView('history');
                             setLeftPanel('history');
                         }}>
-                        {isDemoMode ? (zh ? '固定示例' : 'Built-in examples') : (zh ? '历史任务' : 'Task History')}
+                        {isDemoMode ? currentTexts.builtInExamples : currentTexts.taskHistory}
                     </button>
                 </div>
             </div>

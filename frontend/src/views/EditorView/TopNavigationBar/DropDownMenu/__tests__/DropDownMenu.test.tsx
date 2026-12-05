@@ -47,12 +47,12 @@ describe('DropDownMenu', () => {
     it.each([
         [Language.CHINESE, '推理系统', '透视'],
         [Language.ENGLISH, 'Inference System', 'Inspect'],
-    ])('shows only annotation actions in the online demo in %s', (language, inference, inspector) => {
+    ])('opens the available inference system from the demo Actions menu in %s', (language, inference, inspector) => {
         mockDemo.isDemoMode = true;
         try {
             render(<DropDownMenu language={language} hasCoreEngine hasExtensionEngine/>);
-            expect(screen.getAllByRole('button')).toHaveLength(4);
-            expect(screen.queryByText(inference, {exact: true})).not.toBeInTheDocument();
+            fireEvent.click(screen.getByText(inference, {exact: true}));
+            expect(store.getState().general.activePopupType).toBe(PopupWindowType.CALL_MODEL);
             expect(screen.queryByText(inspector, {exact: true})).not.toBeInTheDocument();
         } finally {
             mockDemo.isDemoMode = false;
