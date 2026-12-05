@@ -7,9 +7,20 @@ declare const OffscreenCanvas: new (width: number, height: number) => {
     getContext(type: '2d'): Pick<CanvasRenderingContext2D, 'drawImage' | 'getImageData'> | null;
     convertToBlob(options: {type: string; quality: number}): Promise<Blob>;
 };
+declare const GPUBufferUsage: {readonly COPY_DST: number; readonly STORAGE: number};
 
 type DepthExecutionProvider = 'wasm' | 'webgpu';
-type DepthSession = {runtime: typeof OnnxRuntime; session: OnnxRuntime.InferenceSession; provider: DepthExecutionProvider};
+type DepthGpuBuffer = OnnxRuntime.Tensor.GpuBufferType & {destroy(): void};
+type DepthGpuDevice = {
+    createBuffer(options: {size: number; usage: number}): DepthGpuBuffer;
+    queue: {writeBuffer(buffer: DepthGpuBuffer, offset: number, input: Float32Array): void};
+};
+type DepthSession = {
+    runtime: typeof OnnxRuntime;
+    session: OnnxRuntime.InferenceSession;
+    provider: DepthExecutionProvider;
+    graphInput?: {device: DepthGpuDevice; buffer: DepthGpuBuffer; tensor: OnnxRuntime.Tensor};
+};
 export type BrowserTaskResult = Results & {
     depthSamples?: Uint16Array; depthPreview?: Blob; depthExecutionProvider?: DepthExecutionProvider;
 };
@@ -22,23 +33,58 @@ export type DepthPrediction = {
     depthExecutionProvider: DepthExecutionProvider;
     speed: Pick<Results['speed'], 'preprocess' | 'inference'>;
 };
+// The staged YOLO26n depth ONNX has a fixed [1, 3, 768, 768] RGB input.
+const inputSize = 768;
 let depthSession: Promise<DepthSession> | undefined;
 
-async function startDepthSession(name: string, provider: DepthExecutionProvider): Promise<DepthSession> {
+async function startDepthSession(name: string, provider: DepthExecutionProvider, tryGraph = false): Promise<DepthSession> {
     const runtime = await loadBrowserOrt(provider);
     const executionProviders = provider === 'webgpu' ? ['webgpu', 'wasm'] : ['wasm'];
-    const session = await runtime.InferenceSession.create(`/models/${name}`, {executionProviders});
-    return {runtime, session, provider};
+    const useGraph = tryGraph && typeof GPUBufferUsage !== 'undefined' && typeof runtime.Tensor.fromGpuBuffer === 'function';
+    const graphProvider = {name: 'webgpu', enableGraphCapture: true} as const;
+    const session = await runtime.InferenceSession.create(`/models/${name}`, useGraph ? {
+        executionProviders: [graphProvider, 'wasm'], enableGraphCapture: true, preferredOutputLocation: 'gpu-buffer',
+    } : {executionProviders});
+    const active: DepthSession = {runtime, session, provider};
+    if (!useGraph) return active;
+
+    let buffer: DepthGpuBuffer | undefined;
+    try {
+        // Captured commands refer to the same input buffer on every frame.
+        const device = await runtime.env.webgpu.device as DepthGpuDevice;
+        buffer = device.createBuffer({size: 3 * inputSize * inputSize * Float32Array.BYTES_PER_ELEMENT,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
+        const tensor = runtime.Tensor.fromGpuBuffer(buffer, {dataType: 'float32', dims: [1, 3, inputSize, inputSize]});
+        active.graphInput = {device, buffer, tensor};
+        return active;
+    } catch (error) {
+        await session.release().catch(() => undefined);
+        buffer?.destroy();
+        throw error;
+    }
 }
 
 function loadDepthSession(name: string): Promise<DepthSession> {
     if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
-        return startDepthSession(name, 'webgpu').catch(() => startDepthSession(name, 'wasm'));
+        return startDepthSession(name, 'webgpu', true)
+            .catch(() => startDepthSession(name, 'webgpu'))
+            .catch(() => startDepthSession(name, 'wasm'));
     }
     return startDepthSession(name, 'wasm');
 }
 
-async function runDepthModel({runtime, session}: DepthSession, input: Float32Array) {
+async function runDepthModel({runtime, session, graphInput}: DepthSession, input: Float32Array) {
+    if (graphInput) {
+        graphInput.device.queue.writeBuffer(graphInput.buffer, 0, input);
+        const outputs = await session.run({[session.inputNames[0]]: graphInput.tensor});
+        try {
+            await outputs[session.outputNames[0]].getData();
+            return outputs;
+        } catch (error) {
+            Object.values(outputs).forEach(tensor => tensor.dispose());
+            throw error;
+        }
+    }
     const tensor = new runtime.Tensor('float32', input, [1, 3, inputSize, inputSize]);
     try {
         return await session.run({[session.inputNames[0]]: tensor});
@@ -47,8 +93,6 @@ async function runDepthModel({runtime, session}: DepthSession, input: Float32Arr
     }
 }
 
-// The staged YOLO26n depth ONNX has a fixed [1, 3, 768, 768] RGB input.
-const inputSize = 768;
 const isDepth = (value: number) => Number.isFinite(value) && value > 0;
 const positiveInfinityBits = 0x7f800000;
 
@@ -196,16 +240,25 @@ export async function inferMetricDepth(blob: Blob, name: string,
     }
     const inferStart = performance.now();
     reportStage('infer');
-    const outputs = await runDepthModel(active, input).catch(async error => {
-        if (active.provider !== 'webgpu') throw error;
-        await active.session.release().catch(() => undefined);
-        depthSession = startDepthSession(name, 'wasm').catch(fallbackError => {
-            depthSession = undefined;
-            throw fallbackError;
-        });
-        active = await depthSession;
-        return runDepthModel(active, input);
-    });
+    let outputs: OnnxRuntime.InferenceSession.ReturnType;
+    for (;;) {
+        try {
+            outputs = await runDepthModel(active, input);
+            break;
+        } catch (error) {
+            if (active.provider !== 'webgpu') throw error;
+            await active.session.release().catch(() => undefined);
+            active.graphInput?.tensor.dispose();
+            active.graphInput?.buffer.destroy();
+            depthSession = (active.graphInput
+                ? startDepthSession(name, 'webgpu').catch(() => startDepthSession(name, 'wasm'))
+                : startDepthSession(name, 'wasm')).catch(fallbackError => {
+                depthSession = undefined;
+                throw fallbackError;
+            });
+            active = await depthSession;
+        }
+    }
     const inferEnd = performance.now();
     const output = outputs[active.session.outputNames[0]];
     try {

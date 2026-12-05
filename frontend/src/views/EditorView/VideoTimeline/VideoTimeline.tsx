@@ -90,9 +90,9 @@ export const VideoTimeline: React.FC<IProps> = ({
         const frame = pendingSeekRef.current;
         pendingSeekRef.current = null;
         if (frame === null) return;
-        if (playingRef.current && commit) frameChangeRef.current(frame, true);
-        else if (playingRef.current || frame !== currentFrameRef.current) frameChangeRef.current(frame);
-    }, []);
+        if (commit && (playingRef.current || scrubFrameRef)) frameChangeRef.current(frame, true);
+        else if (playingRef.current || scrubFrameRef || frame !== currentFrameRef.current) frameChangeRef.current(frame);
+    }, [scrubFrameRef]);
 
     useEffect(() => () => {
         if (seekAnimationRef.current !== null) cancelAnimationFrame(seekAnimationRef.current);
@@ -384,7 +384,10 @@ export const VideoTimeline: React.FC<IProps> = ({
             setIsRangeSelecting(false);
             rangeAnchorRef.current = null;
         }
-        if (scrubFrameRef) scrubFrameRef.current = null;
+        if (scrubFrameRef?.current != null) {
+            pendingSeekRef.current = scrubFrameRef.current;
+            scrubFrameRef.current = null;
+        }
         flushSeek(true);
         draggingRef.current = false;
         setIsDragging(false);
@@ -528,6 +531,7 @@ export const VideoTimeline: React.FC<IProps> = ({
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseLeave}
+                onLostPointerCapture={() => { if (draggingRef.current) handleMouseLeave(); }}
             />
             <div className="TimelineControls">
                 <div className="LeftInfo">

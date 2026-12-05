@@ -4,10 +4,11 @@ import {loadBrowserOrt} from './BrowserYoloOrt';
 jest.mock('./BrowserYoloOrt', () => ({loadBrowserOrt: jest.fn()}));
 jest.mock('@ultralytics/yolo', () => ({annotate: jest.fn()}), {virtual: true});
 
-it('retries a failed WebGPU inference on WASM and keeps using WASM for the batch', async () => {
+it('reuses captured WebGPU inputs and falls back to ordinary WebGPU and WASM when needed', async () => {
     const originalCanvas = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas');
     const originalBitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
     const originalGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    const originalBufferUsage = Object.getOwnPropertyDescriptor(globalThis, 'GPUBufferUsage');
     const context = {drawImage: jest.fn(), getImageData: () => ({data: new Uint8ClampedArray(768 * 768 * 4)})};
     const png = new Blob(['depth']);
     Object.defineProperty(globalThis, 'OffscreenCanvas', {configurable: true,
@@ -15,18 +16,31 @@ it('retries a failed WebGPU inference on WASM and keeps using WASM for the batch
     Object.defineProperty(globalThis, 'createImageBitmap', {configurable: true,
         value: async () => ({width: 2, height: 2, close: jest.fn()})});
     Object.defineProperty(navigator, 'gpu', {configurable: true, value: {}});
-    const gpu = {run: jest.fn().mockRejectedValue(new Error('Device lost')), release: jest.fn().mockResolvedValue(undefined)};
-    const cpu = {run: jest.fn().mockResolvedValue({depth: {
-        dims: [1, 2, 2], data: new Float32Array([1, 2, 3, 4]), dispose: jest.fn(),
-    }})};
-    const runtime = (session: typeof gpu | typeof cpu) => ({
-        Tensor: jest.fn(() => ({dispose: jest.fn()})),
-        InferenceSession: {create: jest.fn().mockResolvedValue({
-            ...session, inputNames: ['image'], outputNames: ['depth'],
-        })},
+    Object.defineProperty(globalThis, 'GPUBufferUsage', {configurable: true, value: {COPY_DST: 8, STORAGE: 128}});
+    const buffer = {destroy: jest.fn()};
+    const gpuTensor = {dispose: jest.fn()};
+    const device = {createBuffer: jest.fn().mockReturnValue(buffer), queue: {writeBuffer: jest.fn()}};
+    const depth = {dims: [1, 2, 2], data: new Float32Array([1, 2, 3, 4]), dispose: jest.fn(),
+        getData: jest.fn().mockResolvedValue(undefined)};
+    const session = () => ({inputNames: ['image'], outputNames: ['depth'], run: jest.fn(),
+        release: jest.fn().mockResolvedValue(undefined)});
+    const graph = session();
+    graph.run.mockResolvedValueOnce({depth}).mockResolvedValueOnce({depth})
+        .mockRejectedValueOnce(new Error('Graph replay failed'));
+    const gpu = session();
+    gpu.run.mockRejectedValue(new Error('Device lost'));
+    const cpu = session();
+    cpu.run.mockResolvedValue({depth});
+    const runtime = (ordinary: ReturnType<typeof session>) => ({
+        Tensor: Object.assign(jest.fn(() => ({dispose: jest.fn()})), {
+            fromGpuBuffer: jest.fn().mockReturnValue(gpuTensor),
+        }),
+        env: {webgpu: {device: Promise.resolve(device)}},
+        InferenceSession: {create: jest.fn().mockResolvedValue(ordinary)},
     });
     const wasmRuntime = runtime(cpu);
     const gpuRuntime = runtime(gpu);
+    gpuRuntime.InferenceSession.create.mockResolvedValueOnce(graph);
     const ort = jest.mocked(loadBrowserOrt);
     ort.mockImplementation(async provider => {
         const selected = provider === 'webgpu' ? gpuRuntime : wasmRuntime;
@@ -34,18 +48,30 @@ it('retries a failed WebGPU inference on WASM and keeps using WASM for the batch
     });
     try {
         const predict = () => predictMetricDepth(new Blob(['frame']), 'yolo26n-depth.onnx', .65, jest.fn());
+        await expect(predict()).resolves.toMatchObject({depthExecutionProvider: 'webgpu', depth_range: [1, 4]});
+        await expect(predict()).resolves.toMatchObject({depthExecutionProvider: 'webgpu'});
+        expect(graph.run.mock.calls).toEqual([[{image: gpuTensor}], [{image: gpuTensor}]]);
+        expect(depth.getData).toHaveBeenCalledTimes(2);
         await expect(predict()).resolves.toMatchObject({depthExecutionProvider: 'wasm', depth_range: [1, 4]});
         await expect(predict()).resolves.toMatchObject({depthExecutionProvider: 'wasm'});
-        expect(ort.mock.calls).toEqual([['webgpu'], ['wasm']]);
+        expect(ort.mock.calls).toEqual([['webgpu'], ['webgpu'], ['wasm']]);
+        expect(gpuRuntime.InferenceSession.create).toHaveBeenCalledWith('/models/yolo26n-depth.onnx',
+            {executionProviders: [{name: 'webgpu', enableGraphCapture: true}, 'wasm'],
+                enableGraphCapture: true, preferredOutputLocation: 'gpu-buffer'});
         expect(gpuRuntime.InferenceSession.create).toHaveBeenCalledWith('/models/yolo26n-depth.onnx',
             {executionProviders: ['webgpu', 'wasm']});
+        expect(device.createBuffer).toHaveBeenCalledTimes(1);
+        expect(device.queue.writeBuffer).toHaveBeenCalledTimes(3);
+        expect(gpuTensor.dispose).toHaveBeenCalledTimes(1);
+        expect(buffer.destroy).toHaveBeenCalledTimes(1);
+        expect(graph.release).toHaveBeenCalledTimes(1);
         expect(gpu.run).toHaveBeenCalledTimes(1);
         expect(gpu.release).toHaveBeenCalledTimes(1);
         expect(cpu.run).toHaveBeenCalledTimes(2);
     } finally {
         for (const [target, key, original] of [
             [globalThis, 'OffscreenCanvas', originalCanvas], [globalThis, 'createImageBitmap', originalBitmap],
-            [navigator, 'gpu', originalGpu],
+            [navigator, 'gpu', originalGpu], [globalThis, 'GPUBufferUsage', originalBufferUsage],
         ] as const) {
             if (original) Object.defineProperty(target, key, original);
             else Reflect.deleteProperty(target, key);

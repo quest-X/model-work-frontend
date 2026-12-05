@@ -86,6 +86,7 @@ export const VideoEditor: React.FC<IProps> = ({
     const [isPlaying, setIsPlaying] = useState(false);
     const [playbackSeek, setPlaybackSeek] = useState<{videoId: string; frame: number; commit: boolean}>();
     const scrubFrameRef = React.useRef<number | null>(null);
+    const nativeScrubRef = React.useRef<((frame: number) => void) | null>(null);
     const [videoUrl, setVideoUrl] = useState<string>('');
     useEffect(() => {
         setIsPlaying(activeVideo?.isPlaying || false);
@@ -180,7 +181,7 @@ export const VideoEditor: React.FC<IProps> = ({
     useEffect(() => {
         // The decoded-frame callback owns playback rendering; Redux only refreshes controls.
         if (isPlaying) return;
-        if (EditorModel.videoElement?.seeking) return;
+        if (EditorModel.videoElement?.seeking || scrubFrameRef.current != null) return;
         if (activeVideo && imagesData.length > 0) {
             // 始终同步 playbackImageData 到当前帧
             const decodedFrame = activeVideo.fileData?.size && EditorModel.videoElement
@@ -475,7 +476,12 @@ export const VideoEditor: React.FC<IProps> = ({
             const frame = target >= 0 ? target : frameForPlayback(frameNumber, direction === 1 ? -1 : 1);
             if (frame < 0) return;
             frameNumber = frame;
-            if (activeVideo.isPlaying) {
+            const nativeVideo = Boolean(activeVideo.fileData?.size);
+            if (nativeVideo && scrubFrameRef.current !== null && nativeScrubRef.current) {
+                nativeScrubRef.current(frameNumber);
+                return;
+            }
+            if (activeVideo.isPlaying || (nativeVideo && commit)) {
                 setPlaybackSeek({videoId: activeVideo.id, frame: frameNumber, commit});
                 lastFrameRef.current = -1;
             }
@@ -513,10 +519,10 @@ export const VideoEditor: React.FC<IProps> = ({
         showDepthFrame.current?.(frame);
     }, []);
 
-    const handleFrameDrawn = useCallback((frame: number) => {
+    const handleFrameDrawn = useCallback((frame: number, preview = false) => {
         EditorModel.playbackImageData = getPlaybackFrame(imagesDataRef.current, EditorModel.latestImagesData, frame);
         presentDepthFrame(frame);
-        if (isPlayingRef.current) {
+        if (isPlayingRef.current || preview) {
             ViewPortActions.resizeViewPortContent();
             EditorActions.fullRender();
         }
@@ -728,6 +734,7 @@ export const VideoEditor: React.FC<IProps> = ({
                             playbackSeek={activePlaybackSeek}
                             fps={activeVideo.fps}
                             scrubFrameRef={scrubFrameRef}
+                            onScrubFrameRef={nativeScrubRef}
                             size={videoPlayerSize}
                             onTimeUpdate={handleVideoTimeUpdate}
                             onLoadedMetadata={handleVideoMetadataLoaded}
