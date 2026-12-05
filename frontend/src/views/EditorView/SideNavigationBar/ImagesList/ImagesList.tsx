@@ -13,7 +13,7 @@ import {ContextType} from "../../../../data/enums/ContextType";
 import {ImageActions} from "../../../../logic/actions/ImageActions";
 import {EventType} from "../../../../data/enums/EventType";
 import {LabelStatus} from "../../../../data/enums/LabelStatus";
-import {toggleImageSelection, selectImageRange, selectAllImages, updateImageData} from "../../../../store/labels/actionCreators";
+import {toggleImageSelection, selectImageRange, updateImageData} from "../../../../store/labels/actionCreators";
 import {store} from "../../../../index";
 import {Settings} from '../../../../settings/Settings';
 import {Language, LanguageConfig} from "../../../../data/LanguageConfig";
@@ -46,7 +46,7 @@ export function matchesImageFilters(image: ImageData, source: SourceFilter, stat
     const lines = image.labelLines || [];
     const allLabels = [...rects, ...polygons, ...points, ...lines];
     const hasImageTags = (image.labelNameIds || []).length > 0;
-    const annotated = allLabels.length > 0 || hasImageTags;
+    const annotated = allLabels.length > 0 || hasImageTags || Boolean(image.depthEstimate);
     if (status === 'annotated' && !annotated) return false;
     if (status === 'unannotated' && annotated) return false;
     const fromSource = (label: {isCreatedByAI: boolean}) => source === 'all' ||
@@ -55,8 +55,9 @@ export function matchesImageFilters(image: ImageData, source: SourceFilter, stat
     if (task === 'segment') return polygons.some(fromSource);
     if (task === 'ocr') return rects.some(rect => rect.annotationSource === 'PaddleOCR' && fromSource(rect));
     if (task === 'pose') return points.some(point => !!point.poseGroupId && fromSource(point));
-    if (task === 'depth') return false;
-    return (source !== 'model' && hasImageTags) || allLabels.some(fromSource) || (source === 'all' && !annotated);
+    if (task === 'depth') return source !== 'manual' && Boolean(image.depthEstimate);
+    return (source !== 'model' && hasImageTags) || allLabels.some(fromSource)
+        || (source !== 'manual' && Boolean(image.depthEstimate)) || (source === 'all' && !annotated);
 }
 
 interface IState {
@@ -85,7 +86,7 @@ export class ImagesList extends React.Component<IProps, IState> {
             this.filteredKey = key;
             const indices: number[] = [];
             this.props.imagesData.forEach((image, index) => {
-                if (matchesImageFilters(image, sourceFilter, statusFilter, taskFilter)) indices.push(index);
+                if (!image.isDeletedFrame && matchesImageFilters(image, sourceFilter, statusFilter, taskFilter)) indices.push(index);
             });
             if (indices.length !== this.filteredIndices.length ||
                 indices.some((index, position) => index !== this.filteredIndices[position])) {
@@ -144,7 +145,6 @@ export class ImagesList extends React.Component<IProps, IState> {
     public componentDidMount(): void {
         this.updateListSize();
         window.addEventListener(EventType.RESIZE, this.updateListSize);
-        window.addEventListener(EventType.KEY_DOWN, this.handleKeyDown);
     }
 
     public componentDidUpdate(prevProps: IProps): void {
@@ -156,7 +156,6 @@ export class ImagesList extends React.Component<IProps, IState> {
 
     public componentWillUnmount(): void {
         window.removeEventListener(EventType.RESIZE, this.updateListSize);
-        window.removeEventListener(EventType.KEY_DOWN, this.handleKeyDown);
     }
 
     private updateListSize = () => {
@@ -177,6 +176,7 @@ export class ImagesList extends React.Component<IProps, IState> {
         switch (this.props.activeLabelType) {
             case LabelType.ALL:
                 return imageData.labelLines.length > 0
+                    || Boolean(imageData.depthEstimate)
                     || imageData.labelNameIds.length > 0
                     || imageData.labelPolygons.length > 0
                     || imageData.labelPoints.some(label => label.status === LabelStatus.ACCEPTED)
@@ -195,22 +195,6 @@ export class ImagesList extends React.Component<IProps, IState> {
                 return imageData.labelRects
                     .filter((labelRect: LabelRect) => labelRect.status === LabelStatus.ACCEPTED)
                     .length > 0
-        }
-    };
-
-    private handleKeyDown = (event: KeyboardEvent) => {
-        // 输入框中不拦截快捷键
-        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
-            return;
-        }
-
-        if (event.ctrlKey || event.metaKey) { // Support both Ctrl and Cmd (for Mac)
-            // Handle Ctrl+A for select all (only when images exist)
-            if ((event.key === 'a' || event.key === 'A') && this.props.imagesData.length > 0) {
-                event.preventDefault(); // Prevent browser's default select all
-                this.handleSelectAll();
-                return;
-            }
         }
     };
 
@@ -233,7 +217,7 @@ export class ImagesList extends React.Component<IProps, IState> {
                 const end = Math.max(this.state.lastClickedIndex, index);
                 const selected = new Set(indices.filter(item => item >= start && item <= end));
                 store.dispatch(updateImageData(this.props.imagesData.map((image, item) =>
-                    ({...image, isSelected: selected.has(item)}))));
+                    ({...image, isSelected: !image.isDeletedFrame && selected.has(item)}))));
                 this.notifySelectionChanged(-1, -1);
             }
         } else if (event.ctrlKey || event.metaKey) {
@@ -244,34 +228,6 @@ export class ImagesList extends React.Component<IProps, IState> {
             ImageActions.goToImageByIndex(index);
             store.dispatch(selectImageRange(index, index));
             this.setState({ lastClickedIndex: index });
-            this.notifySelectionChanged(-1, -1);
-        }
-    };
-
-    private handleSelectAll = () => {
-        const visible = this.getFilteredIndices();
-        if (visible.length !== this.props.imagesData.length) {
-            const selected = new Set(visible);
-            const allVisibleSelected = visible.every(index => this.props.imagesData[index].isSelected);
-            store.dispatch(updateImageData(this.props.imagesData.map((image, index) =>
-                selected.has(index) ? {...image, isSelected: !allVisibleSelected} : image)));
-            this.setState({lastClickedIndex: allVisibleSelected ? null : visible[visible.length - 1] ?? null});
-            this.notifySelectionChanged(-1, -1);
-            return;
-        }
-        // Check if all images are currently selected
-        const allSelected = this.props.imagesData.every(img => img.isSelected);
-
-        // If all are selected, deselect all; otherwise select all
-        store.dispatch(selectAllImages(!allSelected));
-
-        // Update last clicked index to the last image for potential Shift operations
-        if (!allSelected && this.props.imagesData.length > 0) {
-            this.setState({ lastClickedIndex: this.props.imagesData.length - 1 });
-            // 全选 → 通知时间线显示全范围
-            this.notifySelectionChanged(0, this.props.imagesData.length - 1);
-        } else {
-            // 取消全选 → 清空时间线选区
             this.notifySelectionChanged(-1, -1);
         }
     };

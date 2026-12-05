@@ -19,6 +19,10 @@ $warningColor: #eed202;
   overflow: hidden;
   z-index: #{$baseZIndex};
 
+  &.inference-progress-wrapper {
+    pointer-events: none;
+  }
+
   .notification {
     position: relative;
     width: #{$messageWidth};

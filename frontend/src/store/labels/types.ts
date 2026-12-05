@@ -5,6 +5,7 @@ import {IPoint} from '../../interfaces/IPoint';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import type {PoseKeypoint} from '../../data/Pose';
 import {ILine} from '../../interfaces/ILine';
+import type {InferenceResultsPatch} from '../ai/types';
 
 export type Annotation = {
     id: string;
@@ -68,6 +69,27 @@ export type LabelName = {
     color?: string;
 }
 
+/** Image-level result: a depth map has no editable box or polygon geometry. */
+export type DepthEstimate = {
+    preview: string;
+    modelName: string;
+    range: [number, number] | null;
+    sourceWidth: number;
+    sourceHeight: number;
+    resultWidth: number;
+    resultHeight: number;
+    /** Read-only row-major depths across the reported metric range. Zero marks an invalid sample. */
+    depthSamples?: Readonly<Uint16Array>;
+    executionProvider?: 'wasm' | 'webgpu';
+    speed?: {preprocess: number; inference: number; postprocess: number};
+    visualization: {colormap: string; depthViz: string; depthAlpha: number};
+};
+
+export type DigitClassification = {
+    digit: number;
+    confidence: number;
+};
+
 export type ImageData = {
     id: string;
     fileData: File;
@@ -77,9 +99,13 @@ export type ImageData = {
     labelLines: LabelLine[];
     labelPolygons: LabelPolygon[];
     labelNameIds: string[];
+    depthEstimate?: DepthEstimate;
+    digitClassification?: DigitClassification;
+    annotationClearRevision?: number;
 
     // Multi-selection support
     isSelected?: boolean;
+    isDeletedFrame?: boolean;
 
     // ROBOFLOW API
     isVisitedByRoboflowAPI: boolean;
@@ -91,10 +117,12 @@ export type LabelsState = {
     activeLabelType: LabelType;
     activeLabelViewType: LabelType; // 新增：当前查看的标签视图类型
     activeLabelId: string | null;
+    selectedLabelIds: string[];
     highlightedLabelId: string;
     imagesData: ImageData[];
     firstLabelCreatedFlag: boolean;
     labels: LabelName[];
+    legacyLabelNames?: LabelName[];
 }
 
 interface UpdateActiveImageIndex {
@@ -116,6 +144,11 @@ interface UpdateActiveLabelId {
     payload: {
         activeLabelId: string;
     }
+}
+
+interface UpdateSelectedLabelIds {
+    type: typeof Action.UPDATE_SELECTED_LABEL_IDS;
+    payload: {selectedLabelIds: string[]};
 }
 
 interface UpdateHighlightedLabelId {
@@ -158,6 +191,8 @@ interface UpdateImageData {
     type: typeof Action.UPDATE_IMAGES_DATA;
     payload: {
         imageData: ImageData[];
+        undoFromCurrent?: boolean;
+        inferenceResultsPatch?: InferenceResultsPatch;
     }
 }
 
@@ -165,6 +200,7 @@ interface UpdateLabelNames {
     type: typeof Action.UPDATE_LABEL_NAMES;
     payload: {
         labels: LabelName[];
+        legacyLabelNames?: LabelName[];
     }
 }
 
@@ -199,7 +235,7 @@ interface SelectImageRange {
 
 interface DeleteSelectedImages {
     type: typeof Action.DELETE_SELECTED_IMAGES;
-    payload: Record<string, never>;
+    payload: {videoMode?: boolean; imageId?: string};
 }
 
 interface DeleteImageById {
@@ -218,6 +254,7 @@ export type LabelsActionTypes = UpdateActiveImageIndex
     | UpdateImageData
     | UpdateLabelNames
     | UpdateActiveLabelId
+    | UpdateSelectedLabelIds
     | UpdateHighlightedLabelId
     | UpdateFirstLabelCreatedFlag
     | SelectAllImages

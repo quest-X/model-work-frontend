@@ -1,3 +1,86 @@
+import {yieldToBrowser} from '../../demo/BrowserModelStage';
+
+export function createBrowserVideoDecoder(src: string) {
+    const video = document.createElement('video');
+    video.preload = 'auto';
+    video.muted = true;
+    const ready = new Promise<HTMLVideoElement>((resolve, reject) => {
+        const finish = (error?: Error) => {
+            window.clearTimeout(timer);
+            video.removeEventListener('loadeddata', loaded);
+            video.removeEventListener('error', failed);
+            if (error) reject(error);
+            else resolve(video);
+        };
+        const loaded = () => finish();
+        const failed = () => finish(new Error('无法解码视频帧'));
+        const timer = window.setTimeout(() => finish(new Error('视频帧解码超时')), 10000);
+        video.addEventListener('loadeddata', loaded);
+        video.addEventListener('error', failed);
+        video.src = src;
+        if (video.readyState >= 2) loaded();
+        else video.load();
+    });
+    return {video, ready};
+}
+
+export function releaseBrowserVideoDecoder(video: HTMLVideoElement): void {
+    video.removeAttribute('src');
+    video.load();
+}
+
+export async function captureVideoFramesInBackground(
+    source: HTMLVideoElement | null,
+    frameIndices: number[],
+    fps: number,
+    isCancelled: () => boolean,
+    onProgress: (index: number, frameIndex: number) => void,
+): Promise<Array<Blob | null>> {
+    const src = source?.currentSrc || source?.src;
+    if (!src || frameIndices.length === 0 || isCancelled()) return frameIndices.map(() => null);
+
+    // Limit decoder memory using browser hints and source resolution.
+    const {hardwareConcurrency, deviceMemory} = navigator as Navigator & {deviceMemory?: number};
+    const pixels = source.videoWidth * source.videoHeight;
+    const canParallelize = hardwareConcurrency >= 8 && (deviceMemory ?? 0) >= 8
+        && pixels > 0 && pixels <= 1920 * 1080;
+    const decoderCount = canParallelize && source.paused && frameIndices.length >= 48 ? 2 : 1;
+    const chunkSize = Math.ceil(frameIndices.length / decoderCount);
+    let completed = 0;
+    const reportFrame = (_index: number, frameIndex: number) => {
+        completed++;
+        if (completed === 1 || completed % 5 === 0 || completed === frameIndices.length) {
+            onProgress(completed - 1, frameIndex);
+        }
+    };
+
+    const chunks = Array.from({length: decoderCount}, (_, index) =>
+        frameIndices.slice(index * chunkSize, (index + 1) * chunkSize)
+    );
+    const captured = await Promise.all(chunks.map(chunk =>
+        captureVideoChunk(src, chunk, fps, isCancelled, reportFrame)
+    ));
+    return captured.flat();
+}
+
+async function captureVideoChunk(
+    src: string,
+    frameIndices: number[],
+    fps: number,
+    isCancelled: () => boolean,
+    onProgress: (index: number, frameIndex: number) => void,
+): Promise<Array<Blob | null>> {
+    const {video, ready} = createBrowserVideoDecoder(src);
+    try {
+        return await captureBrowserVideoFrames(await ready, frameIndices, fps, isCancelled, onProgress);
+    } catch (error) {
+        console.warn('[Capture] Background video decoder failed:', error);
+        return frameIndices.map(() => null);
+    } finally {
+        releaseBrowserVideoDecoder(video);
+    }
+}
+
 async function captureFrameToBlob(
     video: HTMLVideoElement,
     ctx: CanvasRenderingContext2D | null,
@@ -8,86 +91,63 @@ async function captureFrameToBlob(
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     // 用 JPEG q=0.9 编码:体积约为 PNG 的 1/5,主线程编码耗时降低 ~70%,通用目标检测精度无感差异
     // 注意:缺陷检测/OCR 等对压缩敏感的任务请单独走 PNG 通道
-    const blob: Blob = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
         canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob failed')), 'image/jpeg', 0.9);
     });
-    const bmp = await createImageBitmap(blob);
-    bmp.close();
-    return blob;
 }
 
 function seekVideoToTimeForCapture(video: HTMLVideoElement, time: number): Promise<void> {
-    return new Promise<void>((resolve) => {
-        // 已在目标时间
-        if (Math.abs(video.currentTime - time) < 0.001) {
-            if (video.readyState >= 3) {
-                setTimeout(resolve, 50);
-                return;
-            }
-            // 已到目标时间但帧未解码 — 直接轮询 readyState，不依赖 seeked 事件
-            // （设置相同的 currentTime 不会触发 seeked）
-            let polls = 0;
-            const check = () => {
-                if (video.readyState >= 3 || polls >= 100) {
-                    setTimeout(resolve, 100);
-                } else {
-                    polls++;
-                    setTimeout(check, 20);
-                }
-            };
-            check();
-            return;
+    const atTarget = () => Math.abs(video.currentTime - time) < 0.001;
+    const frameReady = () => !video.seeking && atTarget() && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    if (frameReady()) return Promise.resolve();
+
+    return new Promise<void>((resolve, reject) => {
+        const readyEvents = ['seeked', 'loadeddata', 'canplay'];
+        const finish = (error?: unknown) => {
+            clearTimeout(timer);
+            readyEvents.forEach(event => video.removeEventListener(event, check));
+            video.removeEventListener('error', fail);
+            if (error) reject(error);
+            else resolve();
+        };
+        const check = () => {
+            if (frameReady()) finish();
+        };
+        const fail = () => finish(new Error(`Failed to decode video at ${time.toFixed(3)}s`));
+        const timer = setTimeout(() => finish(new Error(`Video seek timed out at ${time.toFixed(3)}s`)), 5000);
+
+        readyEvents.forEach(event => video.addEventListener(event, check));
+        video.addEventListener('error', fail);
+        try {
+            if (!atTarget()) video.currentTime = time;
+        } catch (error) {
+            finish(error);
         }
-
-        let settled = false;
-        let emergencyTimer: ReturnType<typeof setTimeout> | null = null;
-        let onSeeked: (() => void) | null = null;
-        const settle = () => {
-            if (settled) return;
-            settled = true;
-            video.removeEventListener('seeked', onSeeked);
-            clearTimeout(emergencyTimer);
-            resolve();
-        };
-
-        emergencyTimer = setTimeout(() => {
-            console.warn(`[Capture] Seek timeout for time=${time.toFixed(3)}, readyState=${video.readyState}, currentTime=${video.currentTime.toFixed(3)}`);
-            settle();
-        }, 5000); // 5秒保护（H.264 极端情况）
-
-        const waitForDecode = () => {
-            let polls = 0;
-            const check = () => {
-                if (video.readyState >= 3 || polls >= 100) { // 100 × 20ms = 2000ms
-                    setTimeout(settle, 100); // 100ms 缓冲
-                } else {
-                    polls++;
-                    setTimeout(check, 20);
-                }
-            };
-            check();
-        };
-
-        onSeeked = () => {
-            if (video.readyState >= 3) {
-                setTimeout(settle, 100);
-            } else {
-                waitForDecode();
-            }
-        };
-
-        video.addEventListener('seeked', onSeeked, { once: true });
-        video.currentTime = time;
     });
 }
 
 /** Shared browser-video capture for detection and segmentation batches. */
+export async function encodeVideoFrameInWorker(video: HTMLVideoElement): Promise<Blob | null> {
+    // Save the decoded frame immediately, then do the canvas readback and JPEG encoding in the worker.
+    let bitmap: ImageBitmap | undefined;
+    try {
+        bitmap = await createImageBitmap(video);
+        const {runBrowserYolo} = await import('../../demo/BrowserYoloClient');
+        return await runBrowserYolo({kind: 'encode-depth-frame', bitmap});
+    } catch {
+        return null;
+    } finally {
+        bitmap?.close();
+    }
+}
+
 export async function captureBrowserVideoFrames(
     video: HTMLVideoElement,
     frameIndices: number[],
     fps: number,
     isCancelled: () => boolean,
     onProgress: (index: number, frameIndex: number) => void,
+    encodeInWorker = false,
 ): Promise<Array<Blob | null>> {
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
@@ -98,19 +158,24 @@ export async function captureBrowserVideoFrames(
         for (let i = 0; i < frameIndices.length; i++) {
             if (isCancelled()) break;
             const frameIdx = frameIndices[i];
-            if (i % 5 === 0 || i === frameIndices.length - 1) onProgress(i, frameIdx);
-            if (i % 8 === 0 && i > 0) await new Promise(resolve => setTimeout(resolve, 0));
+            // Media timestamps can round down across a frame boundary.
+            const time = frameIdx / fps + (frameIdx > 0 ? Math.min(0.001, 0.25 / fps) : 0);
+            const seekTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time;
+            await yieldToBrowser();
 
-            for (let attempt = 0; attempt < 4; attempt++) {
-                await seekVideoToTimeForCapture(video, frameIdx / fps);
+            for (let attempt = 0; attempt < 4 && !isCancelled(); attempt++) {
                 try {
-                    capturedBlobs[i] = await captureFrameToBlob(video, ctx, canvas);
+                    await seekVideoToTimeForCapture(video, seekTime);
+                    if (isCancelled()) break;
+                    const encoded = encodeInWorker ? await encodeVideoFrameInWorker(video) : null;
+                    if (!isCancelled()) capturedBlobs[i] = encoded ?? await captureFrameToBlob(video, ctx, canvas);
                     break;
                 } catch (err) {
                     console.warn(`[Capture] Frame ${frameIdx} attempt ${attempt + 1} failed:`, err);
                     if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
                 }
             }
+            if (!isCancelled()) onProgress(i, frameIdx);
         }
         return capturedBlobs;
     } finally {

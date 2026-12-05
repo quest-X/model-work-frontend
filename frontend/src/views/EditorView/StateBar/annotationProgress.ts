@@ -27,7 +27,7 @@ export const computeAnnotationProgress = (imagesData: ImageData[]): AnnotationPr
     let labeledShapes = 0;
 
     imagesData.forEach(image => {
-        let hasAnnotation = image.labelNameIds.length > 0;
+        let hasAnnotation = image.labelNameIds.length > 0 || Boolean(image.depthEstimate);
         shapeLists(image).forEach(shapes => {
             if (shapes.length > 0) hasAnnotation = true;
             totalShapes += shapes.length;

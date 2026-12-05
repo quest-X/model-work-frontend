@@ -28,6 +28,7 @@ export interface StoredProjectData {
     projectName?: string;
     images: StoredImageData[];
     labelNames: LabelName[];
+    legacyLabelNames?: LabelName[];
     currentImageIndex: number;
     lastModified: number;
     version: string;
@@ -62,6 +63,9 @@ export interface StoredImageData {
     labelLines: ImageData['labelLines'];
     labelPolygons: ImageData['labelPolygons'];
     labelNameIds: string[];
+    isDeletedFrame?: boolean;
+    depthEstimate?: ImageData['depthEstimate'];
+    digitClassification?: ImageData['digitClassification'];
 }
 
 /** Annotation-only cache for a queue item; source pixels stay on QueueItem/videoRecovery. */
@@ -76,6 +80,9 @@ export interface StoredQueueAnnotationFrame {
     labelLines: ImageData['labelLines'];
     labelPolygons: ImageData['labelPolygons'];
     labelNameIds: string[];
+    isDeletedFrame?: boolean;
+    depthEstimate?: ImageData['depthEstimate'];
+    digitClassification?: ImageData['digitClassification'];
 }
 
 export interface StoredQueueAnnotationSnapshot {
@@ -161,12 +168,12 @@ export const getStoredFileByteLength = (data: StoredFileData | null | undefined)
 };
 
 const hasAnnotations = (image: Partial<Pick<ImageData,
-    'labelRects' | 'labelPolygons' | 'labelPoints' | 'labelLines'
+    'labelRects' | 'labelPolygons' | 'labelPoints' | 'labelLines' | 'depthEstimate' | 'digitClassification'
 >>): boolean =>
     (image.labelRects?.length > 0) ||
     (image.labelPolygons?.length > 0) ||
     (image.labelPoints?.length > 0) ||
-    (image.labelLines?.length > 0);
+    (image.labelLines?.length > 0) || Boolean(image.depthEstimate || image.digitClassification);
 
 interface RecoverableQueueFrame {
     frame: StoredQueueAnnotationFrame;
@@ -275,6 +282,8 @@ const hasRecoverableProjectData = (
     return hasVideoState ||
         reconstructableTimelineFrameCount > 0 ||
         byteBackedImages.length > 0 ||
+        Boolean(projectData.queueAnnotationSnapshots?.some(snapshot =>
+            snapshot.queueItemId === projectData.activeQueueItemId && snapshot.frames.length === 0)) ||
         queueFrames.some(({recoverable}) => recoverable);
 };
 

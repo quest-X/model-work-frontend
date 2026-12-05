@@ -4,16 +4,18 @@ import {IRect} from '../../interfaces/IRect';
 import {LabelsSelector} from '../../store/selectors/LabelsSelector';
 import {SegmentationAPIDetector} from '../../ai/SegmentationAPIDetector';
 import {submitNewNotification, deleteNotificationById, updateNotificationById} from '../../store/notifications/actionCreators';
-import {NotificationUtil} from '../../utils/NotificationUtil';
+import {InferenceModelInfo, NotificationUtil} from '../../utils/NotificationUtil';
 import {INotification} from '../../store/notifications/types';
 import {ImageData, LabelRect} from '../../store/labels/types';
 import {EditorModel} from '../../staticModels/EditorModel';
 import {FrameExtractorService} from '../../services/FrameExtractorService';
+import {captureBrowserVideoFrames, createBrowserVideoDecoder, encodeVideoFrameInWorker, releaseBrowserVideoDecoder} from './BrowserVideoFrameCapture';
 import {updateImageDataById} from '../../store/labels/actionCreators';
 import {v4 as uuidv4} from 'uuid';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {isDemoMode} from '../../demo/DemoMode';
 import {BROWSER_SAM_MODEL} from '../../demo/BrowserSam';
+import {BROWSER_MODEL_STAGE_EVENT, BrowserModelStage} from '../../demo/BrowserModelStage';
 import {LanguageConfig} from '../../data/LanguageConfig';
 import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
 // NOTE: AISegmentationActions is imported dynamically inside runAllPrompts to avoid
@@ -35,6 +37,33 @@ const POINT_PROMPT_SIZE = 1;
  * labelPolygons via AISegmentationActions.applySingleResult(..., 'smart').
  */
 export class SmartAnnotationActions {
+    private static browserCaptureVideo: HTMLVideoElement | null = null;
+    private static browserCaptureSource = '';
+    private static browserCaptureReady: Promise<HTMLVideoElement> | null = null;
+
+    private static getBrowserCaptureVideo(source: HTMLVideoElement): Promise<HTMLVideoElement> {
+        const src = source.currentSrc || source.src;
+        if (!src) return Promise.reject(new Error('无法读取视频源'));
+        if (this.browserCaptureReady && this.browserCaptureSource === src) return this.browserCaptureReady;
+        this.releaseBrowserVideoCapture();
+        const {video: capture, ready} = createBrowserVideoDecoder(src);
+        this.browserCaptureVideo = capture;
+        this.browserCaptureSource = src;
+        this.browserCaptureReady = ready.catch(error => {
+            if (this.browserCaptureVideo === capture) this.releaseBrowserVideoCapture();
+            throw error;
+        });
+        return this.browserCaptureReady;
+    }
+
+    public static releaseBrowserVideoCapture(): void {
+        const capture = this.browserCaptureVideo;
+        this.browserCaptureVideo = null;
+        this.browserCaptureReady = null;
+        this.browserCaptureSource = '';
+        if (capture) releaseBrowserVideoDecoder(capture);
+    }
+
 
     // ── helpers ──────────────────────────────────────────────
 
@@ -135,8 +164,8 @@ export class SmartAnnotationActions {
      * and negative points. Bbox is sent as a separate prompt if present.
      */
     // eslint-disable-next-line complexity
-    public static async runAllPrompts(modelIndex?: number, modelCount?: number): Promise<void> {
-        const imageData = LabelsSelector.getActiveImageData();
+    public static async runAllPrompts(modelIndex?: number, modelCount?: number,
+        imageData = LabelsSelector.getActiveImageData(), isCancelled = () => false): Promise<void> {
         if (!imageData) {
             this.notifyError('No active image');
             return;
@@ -148,8 +177,19 @@ export class SmartAnnotationActions {
         const {points, bbox, request} = this.buildPromptPayload(prompts);
 
         // Progress notification
-        const lang = store.getState().general.language;
+        const initialState = store.getState();
+        const lang = initialState.general.language;
+        const videoId = initialState.video.activeVideo?.id;
         const progressNotification = this.createProgressNotification(points.length, !!bbox, modelIndex, modelCount);
+        const samStages = lang === 'zh'
+            ? {download: '正在下载模型', load: '正在加载模型', prepare: '正在准备模型',
+                encode: '正在编码图像', infer: '正在生成分割结果'}
+            : {download: 'Downloading model', load: 'Loading model', prepare: 'Preparing model',
+                encode: 'Encoding image', infer: 'Generating segmentation'};
+        const onSamStage = (event: Event) => {
+            const stage = (event as CustomEvent<BrowserModelStage>).detail;
+            this.updateProgress(progressNotification, stage === 'encode' || stage === 'infer' ? 2 : 1, samStages[stage]);
+        };
 
         // 开始推理 → 开启闪烁动画；从这里开始的所有退出路径都由 finally 清理。
         const promptWindow = window as Window & {__openSightPromptInferring?: boolean};
@@ -159,14 +199,19 @@ export class SmartAnnotationActions {
             // Step 1: prepare image
             this.updateProgress(progressNotification, 1, lang === 'zh' ? '准备图像帧' : 'Preparing image');
             const blob = await this.resolveImageBlob(imageData);
+            if (isCancelled()) return;
             if (!blob || blob.size === 0) {
-                this.notifyError('Could not obtain image bytes for the active frame');
+                this.notifyError('Could not obtain image bytes for the active frame', progressNotification);
                 return;
             }
 
             // Step 2: SAM inference
-            const inferring = LanguageConfig[lang].aiInference.steps.inferring;
-            this.updateProgress(progressNotification, 2, inferring);
+            if (isDemoMode) {
+                this.updateProgress(progressNotification, 1, samStages.prepare);
+                window.addEventListener(BROWSER_MODEL_STAGE_EVENT, onSamStage);
+            } else {
+                this.updateProgress(progressNotification, 2, LanguageConfig[lang].aiInference.steps.inferring);
+            }
             const results = await SegmentationAPIDetector.predictFromBlob(
                 blob,
                 imageData.fileData?.name || 'image.jpg',
@@ -177,28 +222,40 @@ export class SmartAnnotationActions {
             this.updateProgress(progressNotification, 3, `${lang === 'zh' ? '生成' : 'Generated'} ${results.length} ${lang === 'zh' ? '个多边形' : 'polygon(s)'}`);
 
             // Remove prompt rects first, then apply segmentation results
-            const latestImageData = LabelsSelector.getActiveImageData();
-            if (!latestImageData || latestImageData.id !== imageData.id) {
+            const { AISegmentationActions } = await import('./AISegmentationActions');
+            if (isCancelled()) return;
+            const state = store.getState();
+            const latestImageData = initialState.video.isVideoMode || isDemoMode
+                ? state.labels.imagesData.find(image => image.id === imageData.id)
+                : LabelsSelector.getActiveImageData();
+            if (!latestImageData || latestImageData.id !== imageData.id ||
+                latestImageData.fileData !== imageData.fileData ||
+                state.video.activeVideo?.id !== videoId ||
+                state.queue.activeQueueItemId !== initialState.queue.activeQueueItemId) {
                 throw new Error(lang === 'zh' ? '图像已切换，请重新运行智能标注' : 'Image changed; run smart annotation again');
             }
-            store.dispatch(updateImageDataById(latestImageData.id, {
+            const imageWithoutPrompts = {
                 ...latestImageData,
                 labelRects: latestImageData.labelRects.filter(r => !r.isPrompt),
-            }));
+            };
+            store.dispatch(updateImageDataById(latestImageData.id, imageWithoutPrompts));
 
-            const { AISegmentationActions } = await import('./AISegmentationActions');
-            // Re-read again after clearing prompts
-            const finalImageData = LabelsSelector.getActiveImageData();
-            AISegmentationActions.applySingleResult(finalImageData || imageData, results, 'smart');
+            AISegmentationActions.applySingleResult(imageWithoutPrompts, results, 'smart');
             store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'completed', lang === 'zh' ? `生成 ${results.length} 个分割区域` : `Generated ${results.length} regions`
+                {succeeded: 1, failed: 0, outputCount: results.length}, progressNotification,
             )));
         } catch (err) {
             console.error('[SmartAnnotation] inference failed:', err);
-            this.notifyError((err as Error).message || 'Smart annotation failed');
+            if (!isCancelled()) this.notifyError((err as Error).message || 'Smart annotation failed', progressNotification);
         } finally {
+            window.removeEventListener(BROWSER_MODEL_STAGE_EVENT, onSamStage);
+            this.releaseBrowserVideoCapture();
             promptWindow.__openSightPromptInferring = false;
             store.dispatch(deleteNotificationById(progressNotification.id));
+            if (isCancelled()) {
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    {succeeded: 0, failed: 0, unprocessed: 1}, progressNotification)));
+            }
         }
     }
 
@@ -234,6 +291,7 @@ export class SmartAnnotationActions {
         const base = NotificationUtil.createInferenceProgressNotification({
             inferenceModel: model ? formatModelDisplay(model).replace(/^Meta\//, '') : undefined,
             inferenceTask: 'segment', modelIndex, modelCount,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
         });
         const lang = store.getState().general.language;
         const promptDesc = lang === 'zh'
@@ -257,16 +315,27 @@ export class SmartAnnotationActions {
         }));
     }
 
-    /**
-     * Resolve a non-empty Blob for the active frame.
-     */
+    /** Resolve the requested image or video frame, including selected background frames. */
     // eslint-disable-next-line complexity
-    public static async resolveImageBlob(imageData: ImageData): Promise<Blob | null> {
+    public static async resolveImageBlob(imageData: ImageData, encodeInWorker = false): Promise<Blob | null> {
         const directBlob = imageData.fileData;
-        const videoState = store.getState().video;
-        if (isDemoMode && videoState?.isVideoMode && EditorModel.videoElement) {
-            const video = EditorModel.videoElement;
-            if (video.readyState < 2 || video.seeking) throw new Error('视频帧尚未准备好');
+        const state = store.getState();
+        const videoState = state.video;
+        if (!videoState?.isVideoMode) return directBlob ?? null;
+        const frameIdx = state.labels.imagesData.findIndex(image => image.id === imageData.id);
+        if (frameIdx < 0) return null;
+        const video = EditorModel.videoElement;
+        const fps = videoState.activeVideo?.fps || 30;
+        const canCaptureDisplayedFrame = () => isDemoMode && video && video.paused &&
+            !store.getState().video.activeVideo?.isPlaying &&
+            frameIdx === store.getState().labels.activeImageIndex &&
+            video.readyState >= 2 && !video.seeking &&
+            Math.abs(video.currentTime - frameIdx / fps) <= Math.max(.05, .5 / fps);
+        if (encodeInWorker && canCaptureDisplayedFrame()) {
+            const encoded = await encodeVideoFrameInWorker(video);
+            if (encoded) return encoded;
+        }
+        if (canCaptureDisplayedFrame()) {
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
@@ -276,26 +345,28 @@ export class SmartAnnotationActions {
             return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
         }
         if (directBlob && directBlob.size > 0) return directBlob;
-        if (!videoState?.isVideoMode) return directBlob ?? null;
+        const preExtracted = videoState.activeVideo?.preExtractedFrames?.[frameIdx]
+            || EditorModel.videoFrameFiles?.[frameIdx];
+        if (preExtracted?.size) return preExtracted;
         const sessionId = videoState.activeVideo?.sessionId || EditorModel.videoSessionId;
-        if (!sessionId) {
-            return directBlob ?? null;
+        if (sessionId) {
+            try {
+                const frames = await FrameExtractorService.fetchFrameRange(sessionId, frameIdx, 1);
+                if (frames[0]?.size) return frames[0];
+            } catch (err) {
+                console.warn('[SmartAnnotation] frame extraction failed:', err);
+            }
         }
-        const frameIdx = LabelsSelector.getActiveImageIndex();
-        if (frameIdx === null || frameIdx < 0) {
-            return directBlob ?? null;
-        }
-        try {
-            const frames = await FrameExtractorService.fetchFrameRange(sessionId, frameIdx, 1);
-            return frames[0] || directBlob || null;
-        } catch (err) {
-            console.warn('[SmartAnnotation] frame extraction failed:', err);
-            return directBlob ?? null;
-        }
+        if (!video) return null;
+        const captureVideo = await this.getBrowserCaptureVideo(video);
+        const [captured] = await captureBrowserVideoFrames(captureVideo, [frameIdx], fps,
+            () => false, () => undefined, encodeInWorker);
+        return captured;
     }
 
-    private static notifyError(msg: string): void {
+    private static notifyError(msg: string, model: InferenceModelInfo = {}): void {
         console.error('[SmartAnnotation] error:', msg);
-        store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification('failed', msg)));
+        store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+            {succeeded: 0, failed: 1, reason: msg}, model)));
     }
 }

@@ -8,6 +8,7 @@ const initialState: LabelsState = {
     activeLabelType: LabelType.ALL, // 默认使用全部标签工具
     activeLabelViewType: LabelType.ALL, // 默认显示全部标签视图
     activeLabelId: null,
+    selectedLabelIds: [],
     highlightedLabelId: null,
     imagesData: [],
     firstLabelCreatedFlag: false,
@@ -25,7 +26,8 @@ export function labelsReducer(
             if (state.activeImageIndex === action.payload.activeImageIndex) return state;
             return {
                 ...state,
-                activeImageIndex: action.payload.activeImageIndex
+                activeImageIndex: action.payload.activeImageIndex,
+                selectedLabelIds: [],
             }
         }
         case Action.UPDATE_ACTIVE_LABEL_NAME_ID: {
@@ -37,8 +39,12 @@ export function labelsReducer(
         case Action.UPDATE_ACTIVE_LABEL_ID: {
             return {
                 ...state,
-                activeLabelId: action.payload.activeLabelId
+                activeLabelId: action.payload.activeLabelId,
+                selectedLabelIds: [],
             }
+        }
+        case Action.UPDATE_SELECTED_LABEL_IDS: {
+            return {...state, selectedLabelIds: action.payload.selectedLabelIds};
         }
         case Action.UPDATE_HIGHLIGHTED_LABEL_ID: {
             return {
@@ -63,7 +69,7 @@ export function labelsReducer(
             return {
                 ...state,
                 imagesData: state.imagesData.map((imageData: ImageData) =>
-                    imageData.id === action.payload.id ? nextImageData : imageData
+                    imageData.id === action.payload.id && !imageData.isDeletedFrame ? nextImageData : imageData
                 )
             }
         }
@@ -82,7 +88,8 @@ export function labelsReducer(
         case Action.UPDATE_LABEL_NAMES: {
             return {
                 ...state,
-                labels: action.payload.labels
+                labels: action.payload.labels,
+                legacyLabelNames: action.payload.legacyLabelNames ?? state.legacyLabelNames,
             }
         }
         case Action.UPDATE_FIRST_LABEL_CREATED_FLAG: {
@@ -92,12 +99,13 @@ export function labelsReducer(
             }
         }
         case Action.SELECT_ALL_IMAGES: {
-            if (state.imagesData.every(image => Boolean(image.isSelected) === action.payload.selectAll)) return state;
+            const shouldSelect = (image: ImageData) => action.payload.selectAll && !image.isDeletedFrame;
+            if (state.imagesData.every(image => Boolean(image.isSelected) === shouldSelect(image))) return state;
             return {
                 ...state,
-                imagesData: state.imagesData.map((imageData: ImageData) => Boolean(imageData.isSelected) === action.payload.selectAll ? imageData : ({
+                imagesData: state.imagesData.map((imageData: ImageData) => Boolean(imageData.isSelected) === shouldSelect(imageData) ? imageData : ({
                     ...imageData,
-                    isSelected: action.payload.selectAll
+                    isSelected: shouldSelect(imageData)
                 }))
             }
         }
@@ -115,7 +123,7 @@ export function labelsReducer(
             const { startIndex, endIndex } = action.payload;
             const minIndex = Math.min(startIndex, endIndex);
             const maxIndex = Math.max(startIndex, endIndex);
-            const selected = (index: number) => index >= minIndex && index <= maxIndex;
+            const selected = (index: number) => index >= minIndex && index <= maxIndex && !state.imagesData[index].isDeletedFrame;
             if (state.imagesData.every((image, index) => Boolean(image.isSelected) === selected(index))) return state;
             return {
                 ...state,
@@ -142,23 +150,23 @@ export function labelsReducer(
             }
         }
         case Action.DELETE_SELECTED_IMAGES: {
-            const newImagesData = state.imagesData.filter((img: ImageData) => !img.isSelected);
-            let newActiveIndex = state.activeImageIndex;
-            if (newImagesData.length === 0) {
-                newActiveIndex = null;
-            } else {
-                const activeImage = state.imagesData[state.activeImageIndex];
-                if (activeImage?.isSelected) {
-                    newActiveIndex = Math.min(newImagesData.length - 1, Math.max(0, state.activeImageIndex));
-                } else {
-                    newActiveIndex = newImagesData.findIndex((img: ImageData) => img.id === activeImage?.id);
-                    if (newActiveIndex === -1) newActiveIndex = 0;
-                }
-            }
+            const {videoMode, imageId} = action.payload;
+            const remove = (image: ImageData) => !image.isDeletedFrame &&
+                (imageId === undefined ? image.isSelected : image.id === imageId);
+            if (!state.imagesData.some(remove)) return state;
+            const current = state.activeImageIndex ?? 0;
+            const newImagesData = videoMode
+                ? state.imagesData.map(image => remove(image) ? {...image, isDeletedFrame: true, isSelected: false} : image)
+                : state.imagesData.filter(image => !remove(image));
+            const next = videoMode
+                ? newImagesData.findIndex((image, index) => index >= current && !image.isDeletedFrame)
+                : Math.min(newImagesData.length - 1, state.imagesData.slice(0, current).filter(image => !remove(image)).length);
+            const fallback = videoMode ? newImagesData.reduce((last, image, index) =>
+                image.isDeletedFrame ? last : index, -1) : -1;
             return {
                 ...state,
                 imagesData: newImagesData,
-                activeImageIndex: newActiveIndex
+                activeImageIndex: next >= 0 ? next : fallback >= 0 ? fallback : null,
             }
         }
         default:

@@ -6,12 +6,13 @@ import {ArrayUtil} from './ArrayUtil';
 const DECODE_CHUNK_SIZE = 16;
 
 export class FileUtil {
-    public static loadImageBase64(fileData: File): Promise<string | ArrayBuffer> {
-        return new Promise((resolve, reject) => {
+    public static loadImageBase64(fileData: Blob): Promise<string> {
+        return new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
-            reader.readAsDataURL(fileData);
-            reader.onload = () => resolve(reader.result);
+            reader.onload = () => typeof reader.result === 'string'
+                ? resolve(reader.result) : reject(new Error('Could not read image data URL'));
             reader.onerror = (error) => reject(error);
+            reader.readAsDataURL(fileData);
         });
     }
 

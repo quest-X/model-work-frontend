@@ -34,7 +34,7 @@ export class COCOExporter {
     }
 
     public static async export(mode: ExportMode = 'simple'): Promise<void> {
-        const imagesData: ImageData[] = LabelsSelector.getImagesData();
+        const imagesData: ImageData[] = LabelsSelector.getExportableImages();
         const labelNames: LabelName[] = LabelsSelector.getLabelNames();
         const projectName: string = GeneralSelector.getProjectName();
 

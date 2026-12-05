@@ -1,11 +1,12 @@
 import {useVideoInferenceFlow} from './useVideoInferenceFlow';
-import React, {useState, useEffect, useCallback, useRef} from 'react';
+import React, {useState, useEffect, useCallback, useMemo, useRef} from 'react';
 import {connect} from 'react-redux';
 import {Direction} from '../../../data/enums/Direction';
 import {ISize} from '../../../interfaces/ISize';
 import {Settings} from '../../../settings/Settings';
 import {AppState} from '../../../store';
 import {ImageData} from '../../../store/labels/types';
+import {selectAllImages} from '../../../store/labels/actionCreators';
 import {VideoData} from '../../../store/video/types';
 import ImagesList from '../SideNavigationBar/ImagesList/ImagesList';
 import QueueList from '../SideNavigationBar/QueueList/QueueList';
@@ -30,7 +31,7 @@ import InferenceResultsButton from '../InferenceResultsButton/InferenceResultsBu
 import InferenceResultsView, {InferencePreviewSelection, ResultImagePreview} from '../InferenceResultsView/InferenceResultsView';
 import BatchStatisticsView from '../BatchStatisticsView/BatchStatisticsView';
 import {AutoSaveService} from '../../../services/AutoSaveService';
-import {BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
+import {BrowserTaskOutcome, createDepthPreview} from '../../../logic/actions/BrowserTaskActions';
 import {store} from '../../../index';
 import {submitNewNotification, deleteNotificationById} from '../../../store/notifications/actionCreators';
 import {NotificationUtil} from '../../../utils/NotificationUtil';
@@ -41,6 +42,9 @@ import {PendingImportFiles} from '../../../utils/PendingImportFiles';
 import {isDemoMode} from '../../../demo/DemoMode';
 
 import {EditorViewportContent} from './EditorViewportContent';
+import {LabelActions} from '../../../logic/actions/LabelActions';
+import {ImageActions} from '../../../logic/actions/ImageActions';
+import {UndoActions} from '../../../logic/actions/UndoActions';
 
 import {createDroppedMediaQueueItems, openNewQueueBatch, VideoImportProgress} from './EditorFileImport';
 import {version as appVersion} from '../../../../package.json';
@@ -48,9 +52,10 @@ import {version as appVersion} from '../../../../package.json';
 import {appEdition} from '../../../utils/AppEdition';
 import {SidePanelOpenState, useAutoCollapseSidePanels} from './useAutoCollapseSidePanels';
 
-type LeftPanel = 'images' | 'queue' | 'history';
+type TaskView = 'queue' | 'history';
+type LeftPanel = 'images' | TaskView;
 type BrowserTaskPreview = {queueItemId: string | null; imageId: string;
-    frameIndex: number; outcomes: BrowserTaskOutcome[]};
+    frameIndex: number; annotationClearRevision?: number; outcomes: BrowserTaskOutcome[]};
 
 const visibleBrowserTaskOutcome = (
     preview: BrowserTaskPreview | null, queueItemId: string | null, frameIndex: number,
@@ -97,44 +102,170 @@ const EditorContainer: React.FC<IProps> = (
     const [showInferenceResults, setShowInferenceResults] = useState<boolean>(false);
     const [showBatchStatistics, setShowBatchStatistics] = useState<boolean>(false);
     const [leftPanel, setLeftPanel] = useState<LeftPanel>('images');
+    const [lastTaskView, setLastTaskView] = useState<TaskView>('queue');
     const previewImageId = useVideoInferenceFlow(activeVideo?.id, inferenceInProgress,
         () => { setLeftTabStatus(true); setLeftPanel('images'); setRightTabStatus(true);
             setShowBatchStatistics(false); setShowInferenceResults(true); },
-        () => { setRightTabStatus(true); setShowBatchStatistics(true); setShowInferenceResults(false); }, activeVideo?.fps);
+        () => { setRightTabStatus(true); setShowBatchStatistics(true); setShowInferenceResults(false); });
     const [isWindowDragActive, setIsWindowDragActive] = useState(false);
     const [videoProcessing, setVideoProcessing] = useState<VideoImportProgress | null>(null);
     const [browserTaskPreview, setBrowserTaskPreview] = useState<BrowserTaskPreview | null>(null);
+    const [videoDepthPreview, setVideoDepthPreview] = useState<{videoId: string; open: boolean} | null>(null);
     const [inferencePreview, setInferencePreview] = useState<InferencePreviewSelection | null>(null);
     const [selectedBrowserResult, setSelectedBrowserResult] = useState(0);
     const importInProgress = useRef(false);
+    const previewImageForDelete = useRef<string>();
+
+    useEffect(() => {
+        let allMediaSelection: Set<string> | null = null;
+        const matchesShortcutMedia = (images: ImageData[]) => allMediaSelection?.size === images.length &&
+            images.every(image => allMediaSelection.has(image.id));
+        const allowsShortcut = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || store.getState().general.activePopupType) return false;
+            const target = event.target;
+            return !(target instanceof HTMLElement && (target.isContentEditable ||
+                target.closest('input, textarea, select, [role="textbox"], [aria-modal="true"]')));
+        };
+        const handleSelectAll = (event: KeyboardEvent) => {
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+                event.key.toLowerCase() !== 'a' || !allowsShortcut(event)) return;
+
+            const {labels, video} = store.getState();
+            if (!labels.imagesData.some(image => !image.isDeletedFrame)) return;
+
+            event.preventDefault();
+            if (event.repeat) return;
+            window.getSelection()?.removeAllRanges();
+            const endIndex = labels.imagesData.length - 1;
+            // Clicking the only thumbnail can already select every image.
+            // Toggle off only when a previous shortcut selected this media.
+            const cancelSelection = matchesShortcutMedia(labels.imagesData) &&
+                labels.imagesData.every(image => image.isSelected || image.isDeletedFrame);
+            allMediaSelection = cancelSelection ? null : new Set(labels.imagesData.map(image => image.id));
+            store.dispatch(selectAllImages(!cancelSelection));
+            if (video.isVideoMode) {
+                window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {
+                    detail: cancelSelection ? null : {startIndex: 0, endIndex},
+                }));
+            }
+        };
+        const handleMediaEditing = (event: KeyboardEvent) => {
+            if (!allowsShortcut(event)) return;
+            if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
+                event.key.toLowerCase() === 'z' && UndoActions.canUndo()) {
+                event.preventDefault();
+                event.stopPropagation();
+                UndoActions.undo();
+                return;
+            }
+            const deleteKey = event.key === 'Backspace' || event.key === 'Delete';
+            if (deleteKey && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.repeat) return;
+                allMediaSelection = null;
+                setInferencePreview(null);
+                ImageActions.deleteSelectedMedia();
+                return;
+            }
+            if (!allMediaSelection) return;
+            if (event.key === 'Escape') allMediaSelection = null;
+            // Mac keyboards send Backspace for ⌫ and Delete for Fn + ⌫.
+            if (!deleteKey || event.altKey || event.shiftKey) return;
+
+            const {imagesData: currentImages} = store.getState().labels;
+            if (!matchesShortcutMedia(currentImages) ||
+                !currentImages.some(image => image.isSelected)) {
+                allMediaSelection = null;
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            allMediaSelection = null;
+            setInferencePreview(null);
+            LabelActions.deleteLabelsFromSelectedMedia(previewImageForDelete.current);
+        };
+        window.addEventListener('keydown', handleSelectAll);
+        document.addEventListener('keydown', handleMediaEditing);
+        return () => {
+            window.removeEventListener('keydown', handleSelectAll);
+            document.removeEventListener('keydown', handleMediaEditing);
+        };
+    }, [activeQueueItemId, isVideoMode, activeVideo?.id]);
 
     const handleBrowserTaskOutcome = useCallback((imageId: string, outcome: BrowserTaskOutcome | null) => {
         const state = store.getState();
         const frameIndex = state.labels.activeImageIndex;
+        const videoId = state.video.isVideoMode ? state.video.activeVideo?.id : undefined;
+        if (outcome?.depth && videoId) {
+            setVideoDepthPreview(previous => previous?.videoId === videoId ? previous : {videoId, open: true});
+            if (state.labels.imagesData[frameIndex]?.id === imageId) {
+                setRightTabStatus(true);
+                setShowBatchStatistics(false);
+                setShowInferenceResults(true);
+            }
+            return;
+        }
         if (state.labels.imagesData[frameIndex]?.id !== imageId) return;
         if (!outcome) {
             setBrowserTaskPreview(null);
             setSelectedBrowserResult(0);
             return;
         }
+        if (outcome.digitAnnotation) {
+            setRightTabStatus(true);
+            setShowBatchStatistics(false);
+            setShowInferenceResults(false);
+            return;
+        }
         const queueItemId = state.queue.activeQueueItemId;
+        const annotationClearRevision = state.labels.imagesData[frameIndex]?.annotationClearRevision;
         setBrowserTaskPreview(previous => ({
-            queueItemId, imageId, frameIndex,
-            outcomes: [...(visibleBrowserTaskOutcome(previous, queueItemId, frameIndex, imageId, false) || []), outcome],
+            queueItemId, imageId, frameIndex, annotationClearRevision,
+            outcomes: [...(previous?.annotationClearRevision === annotationClearRevision
+                ? visibleBrowserTaskOutcome(previous, queueItemId, frameIndex, imageId, false) ?? [] : []), outcome],
         }));
-        if (outcome.depth) {
+        if (outcome.depth || outcome.digitClassification) {
             setRightTabStatus(true);
             setShowBatchStatistics(false);
             setShowInferenceResults(true);
         }
     }, []);
 
-    const currentImageId = imagesData[activeImageIndex]?.id;
+    const currentImage = imagesData[activeImageIndex];
+    const currentImageId = currentImage?.id;
     useEffect(() => { setInferencePreview(null); }, [activeQueueItemId, currentImageId]);
+    const videoId = isVideoMode ? activeVideo?.id : undefined;
+    const hasVideoDepth = useMemo(() => isVideoMode &&
+        imagesData.some(image => !image.isDeletedFrame && image.depthEstimate), [imagesData, isVideoMode]);
+    const videoDepthOpen = Boolean(videoId && hasVideoDepth && videoDepthPreview?.videoId === videoId && videoDepthPreview.open);
+    useEffect(() => {
+        setVideoDepthPreview(previous => previous?.videoId === videoId ? previous : null);
+    }, [activeQueueItemId, videoId]);
     const browserTaskOutcomes = visibleBrowserTaskOutcome(browserTaskPreview, activeQueueItemId,
         activeImageIndex, currentImageId, Boolean(activeVideo?.isPlaying));
-    const imageOutcomes = browserTaskOutcomes?.filter(outcome => outcome.preview || outcome.maskOverlay);
-    const browserTaskOutcome = imageOutcomes?.[selectedBrowserResult];
+    const previewCurrent = browserTaskPreview?.annotationClearRevision === currentImage?.annotationClearRevision;
+    const imageOutcomes = previewCurrent ? browserTaskOutcomes?.filter(outcome => outcome.preview || outcome.maskOverlay) : undefined;
+    const browserTaskOutcome = imageOutcomes?.[selectedBrowserResult] ?? imageOutcomes?.[0];
+    previewImageForDelete.current = imageOutcomes?.length ? currentImageId : undefined;
+    const savedDepth = currentImage?.depthEstimate;
+    const openSavedDepth = () => {
+        if (!currentImageId || !savedDepth?.preview) return;
+        if (videoId) {
+            setVideoDepthPreview({videoId, open: true});
+            return;
+        }
+        const existing = imageOutcomes?.findIndex(outcome =>
+            outcome.depth && outcome.preview === savedDepth.preview) ?? -1;
+        if (existing >= 0) {
+            setSelectedBrowserResult(existing);
+        } else {
+            handleBrowserTaskOutcome(currentImageId, createDepthPreview(savedDepth));
+            setSelectedBrowserResult(imageOutcomes?.length ?? 0);
+        }
+    };
 
     useEffect(() => {
         if (browserTaskPreview && !browserTaskOutcomes) {
@@ -355,7 +486,7 @@ const EditorContainer: React.FC<IProps> = (
                 label={language === Language.CHINESE ? '工作任务' : 'Tasks'}
                 image={'/ico/files.png'}
                 imageAlt={'tasks'}
-                onClick={() => selectLeftPanel(leftPanel === 'images' ? 'queue' : leftPanel)}
+                onClick={() => selectLeftPanel(leftPanel === 'images' ? lastTaskView : leftPanel)}
                 isActive={leftTabStatus && leftPanel !== 'images'}
                 style={{top: '167px'}}
             />
@@ -373,17 +504,25 @@ const EditorContainer: React.FC<IProps> = (
                 <div className='QueueHistoryPanel__tabs' role='group'
                     aria-label={zh ? '任务视图' : 'Task views'}>
                     <button type='button' aria-pressed={leftPanel === 'queue'}
-                        onClick={() => setLeftPanel('queue')}>
+                        onClick={() => {
+                            setLastTaskView('queue');
+                            setLeftPanel('queue');
+                        }}>
                         {isDemoMode ? (zh ? '当前队列' : 'Current queue') : currentTexts.queue}
                     </button>
                     <button type='button' aria-pressed={leftPanel === 'history'}
-                        onClick={() => setLeftPanel('history')}>
+                        onClick={() => {
+                            setLastTaskView('history');
+                            setLeftPanel('history');
+                        }}>
                         {isDemoMode ? (zh ? '固定示例' : 'Built-in examples') : (zh ? '历史任务' : 'Task History')}
                     </button>
                 </div>
             </div>
             {leftPanel === 'history' ? <HistoryTasks language={language} embedded
-                activeQueueItemId={activeQueueItemId} imagesData={imagesData}/> : <QueueList/>}
+                activeQueueItemId={activeQueueItemId} queueItems={queueItems} imagesData={imagesData}
+                onImageExampleOpened={() => setLeftPanel(current => current === 'history' ? 'images' : current)}
+            /> : <QueueList/>}
         </div>;
     };
 
@@ -445,7 +584,9 @@ const EditorContainer: React.FC<IProps> = (
         if (showBatchStatistics) return <BatchStatisticsView/>;
         if (showInferenceResults) return <InferenceResultsView previewImageId={previewImageId}
             onPreviewResult={setInferencePreview}
-            depth={browserTaskOutcome?.depth} depthPreview={browserTaskOutcome?.preview}/>;
+            depth={browserTaskOutcome?.depth || savedDepth}
+            depthPreview={browserTaskOutcome?.depth ? browserTaskOutcome.preview : savedDepth?.preview}
+            onOpenDepthPreview={savedDepth?.preview ? openSavedDepth : undefined}/>;
         return <LabelsToolkit/>;
     };
 
@@ -509,6 +650,10 @@ const EditorContainer: React.FC<IProps> = (
                     browserTaskOutcome={browserTaskOutcome}
                     browserTaskOutcomes={imageOutcomes}
                     selectedBrowserResult={selectedBrowserResult}
+                    videoDepthOpen={videoDepthOpen}
+                    onCloseVideoDepth={() => {
+                        if (videoId) setVideoDepthPreview({videoId, open: false});
+                    }}
                     onSelectBrowserResult={setSelectedBrowserResult}
                     onCloseBrowserTaskOutcome={() => {
                         setBrowserTaskPreview(previous => {

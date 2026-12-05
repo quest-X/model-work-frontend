@@ -12,8 +12,10 @@ import {DrawUtil} from '../../../utils/DrawUtil';
 import {GeneralSelector} from '../../../store/selectors/GeneralSelector';
 import {LabelsSelector} from '../../../store/selectors/LabelsSelector';
 import {AllLabelsRenderEngine} from '../AllLabelsRenderEngine';
+import {EditorActions} from '../../actions/EditorActions';
 import {OverlayRenderEngine} from '../OverlayRenderEngine';
 import {RectRenderEngine} from '../RectRenderEngine';
+import {LineRenderEngine} from '../LineRenderEngine';
 import {PolygonRenderEngine} from '../PolygonRenderEngine';
 import {SmartAnnotationActions} from '../../actions/SmartAnnotationActions';
 import {updateCustomCursorStyle} from '../../../store/general/actionCreators';
@@ -35,6 +37,21 @@ const image: ImageData = {
 afterEach(() => {
     jest.restoreAllMocks();
     EditorModel.playbackImageData = null;
+});
+
+it('includes line labels in the all-labels canvas view', () => {
+    EditorModel.playbackImageData = image;
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
+    jest.spyOn(PolygonRenderEngine.prototype, 'drawExistingLabelsAndActiveEdit').mockImplementation(() => undefined);
+    const line = jest.spyOn(LineRenderEngine.prototype, 'drawExistingLabels').mockImplementation(() => undefined);
+
+    new AllLabelsRenderEngine(document.createElement('canvas')).render(data);
+
+    expect(line).toHaveBeenCalledWith(data);
 });
 
 it('preserves dashed and per-arrow colors while rejecting malformed overlay geometry', () => {
@@ -72,7 +89,8 @@ it('preserves label filtering and erases vertices only after dragging', () => {
     const polygon = jest.spyOn(PolygonRenderEngine.prototype, 'drawExistingLabels').mockImplementation(() => undefined);
     const brush = jest.spyOn(PolygonRenderEngine.prototype, 'drawFineEraserBrush').mockImplementation(() => undefined);
     const erase = jest.spyOn(PolygonRenderEngine.prototype, 'eraseVerticesNearPointAll').mockImplementation(() => undefined);
-    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const canvas = document.createElement('canvas');
+    const engine = new AllLabelsRenderEngine(canvas);
     engine.render(data);
     expect(rect).toHaveBeenCalledTimes(1);
     expect(polygon).not.toHaveBeenCalled();
@@ -124,6 +142,25 @@ it('erases a whole shape on click but keeps dragging local', () => {
     expect(rectErase).toHaveBeenCalledTimes(1);
 });
 
+it('shows a normal point and its name in the all-labels view', () => {
+    EditorModel.playbackImageData = {...image, id: 'named-point', labelPoints: [{
+        id: 'point', labelId: 'ship', isVisible: true, isCreatedByAI: false,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '', point: {x: 50, y: 50},
+    }]};
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(LabelsSelector, 'getLabelNameById').mockReturnValue({id: 'ship', name: 'ship', color: '#00ff00'});
+    jest.spyOn(DrawUtil, 'drawCircleWithFill').mockImplementation(() => undefined);
+    jest.spyOn(DrawUtil, 'drawRectWithFill').mockImplementation(() => undefined);
+    const text = jest.spyOn(DrawUtil, 'drawText').mockImplementation(() => undefined);
+
+    new AllLabelsRenderEngine(document.createElement('canvas')).render(data);
+
+    expect(text.mock.calls.map(call => call[1])).toContain('ship');
+});
+
 it('draws grouped Pose joints with their label colors and names without joining different people', () => {
     const point = (id: string, group: string, keypointIndex: number, x: number) => ({
         id, labelId: `joint-${keypointIndex}`, isVisible: true, isCreatedByAI: true,
@@ -137,6 +174,7 @@ it('draws grouped Pose joints with their label colors and names without joining 
     jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEnablePerClassColorationStatus').mockReturnValue(true);
     jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
     jest.spyOn(LabelsSelector, 'getLabelNameById').mockImplementation(id => ({
         id, name: `name-${id}`, color: id === 'joint-5' ? '#ff0000' : '#00ff00',
@@ -157,7 +195,33 @@ it('draws grouped Pose joints with their label colors and names without joining 
     expect(circle).toHaveBeenCalledWith(canvas, {x: 10, y: 20}, 3.5, '#ff0000');
     expect(circle).toHaveBeenCalledWith(canvas, {x: 20, y: 20}, 3.5, '#00ff00');
     expect(background).toHaveBeenCalledTimes(4);
+    expect(background).toHaveBeenCalledWith(canvas, expect.any(Object), '#ff0000');
     expect(text).toHaveBeenCalledWith(canvas, 'name-joint-5', 10, expect.any(Object), '#ffffff', false, 'left');
+});
+
+it('uses neutral Pose colors when class coloring is disabled', () => {
+    const point = {
+        id: 'joint', labelId: 'nose', isVisible: true, isCreatedByAI: true,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '', point: {x: 20, y: 20},
+        poseGroupId: 'person-1', keypointIndex: 0,
+    };
+    EditorModel.playbackImageData = {...image, labelPoints: [point]};
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEnablePerClassColorationStatus').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(LabelsSelector, 'getLabelNameById').mockReturnValue({id: 'nose', name: 'nose', color: '#ff0000'});
+    jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
+    jest.spyOn(RenderEngineUtil, 'transferPointFromImageToViewPortContent').mockImplementation(value => value);
+    const circle = jest.spyOn(DrawUtil, 'drawCircleWithFill').mockImplementation(() => undefined);
+    const background = jest.spyOn(DrawUtil, 'drawRectWithFill').mockImplementation(() => undefined);
+    const text = jest.spyOn(DrawUtil, 'drawText').mockImplementation(() => undefined);
+    const canvas = document.createElement('canvas');
+    new AllLabelsRenderEngine(canvas).render(data);
+    expect(circle).toHaveBeenCalledWith(canvas, {x: 20, y: 20}, 3.5, '#ffffff');
+    expect(background).toHaveBeenCalledWith(canvas, expect.any(Object), '#ffffff');
+    expect(text).toHaveBeenCalledWith(canvas, 'nose', 10, expect.any(Object), '#000000', false, 'left');
 });
 
 it('drags an existing Pose joint in the all-label view without panning or creating a point', () => {
@@ -192,8 +256,29 @@ it('drags an existing Pose joint in the all-label view without panning or creati
     expect(pan).not.toHaveBeenCalled();
 });
 
+it('moves a Pose joint from its offset label without jumping to the pointer', () => {
+    const point = {
+        id: 'joint', labelId: 'nose', isVisible: true, isCreatedByAI: true,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '', point: {x: 50, y: 50},
+        poseGroupId: 'person-1', keypointIndex: 0,
+    };
+    store.dispatch(updateImageData([{...image, labelPoints: [point]}]));
+    store.dispatch(updateActiveImageIndex(0));
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(EditorActions, 'getEditorData').mockReturnValue(data);
+    const canvas = document.createElement('canvas');
+    const engine = new AllLabelsRenderEngine(canvas);
+    engine.startPosePointDragFromLabel('joint', 40, 42);
+    engine.update({...data, mousePositionOnViewPortContent: {x: 55, y: 62},
+        event: new MouseEvent('mouseup', {button: 0})});
+    expect(LabelsSelector.getActiveImageData().labelPoints[0].point).toEqual({x: 65, y: 70});
+    expect(EditorModel.viewPortActionsDisabled).toBe(false);
+});
 
-it('adds right-click negative prompts and preserves left-click and drag behavior', () => {
+
+it('keeps SAM point clicks and ignores point-tool drags', () => {
     jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);
     jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(true);
     jest.spyOn(GeneralSelector, 'getSamNegativeMode').mockReturnValue(true);
@@ -218,8 +303,97 @@ it('adds right-click negative prompts and preserves left-click and drag behavior
     expect(point).toHaveBeenCalledWith({x: 10, y: 10}, true);
     engine.mouseDownHandler({...start, event: new MouseEvent('mousedown', {button: 0})});
     engine.mouseUpHandler({...start, mousePositionOnViewPortContent: {x: 20, y: 30}});
-    expect(bbox).toHaveBeenCalledWith({x: 10, y: 10, width: 10, height: 20});
+    expect(bbox).not.toHaveBeenCalled();
+    expect(point).toHaveBeenCalledTimes(1);
     expect(engine.isInProgress()).toBe(false);
+});
+
+it('does not draw the SAM point-tool drag as a dashed rectangle', () => {
+    jest.spyOn(GeneralSelector, 'getImageDragModeStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(true);
+    jest.spyOn(RenderEngineUtil, 'isMouseOverImage').mockReturnValue(true);
+    jest.spyOn(RenderEngineUtil, 'isMouseOverCanvas').mockReturnValue(true);
+    jest.spyOn(LabelsSelector, 'getActiveRectLabel').mockReturnValue(null);
+    EditorModel.playbackImageData = {...image, labelRects: []};
+    const canvas = document.createElement('canvas');
+    const strokeRect = jest.fn();
+    jest.spyOn(canvas, 'getContext').mockReturnValue({strokeRect, save: jest.fn(),
+        restore: jest.fn(), setLineDash: jest.fn()} as never);
+    const engine = new RectRenderEngine(canvas);
+    engine.mouseDownHandler({...data, mousePositionOnViewPortContent: {x: 10, y: 10},
+        event: new MouseEvent('mousedown', {button: 0})});
+    engine.drawRectsAndInProgress({...data, mousePositionOnViewPortContent: {x: 30, y: 30}});
+    expect(strokeRect).not.toHaveBeenCalled();
+});
+
+it('uses an idle drag marquee to select visible labels in the current view', () => {
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(RenderEngineUtil, 'isMouseOverImage').mockReturnValue(true);
+    jest.spyOn(RenderEngineUtil, 'transferPointFromImageToViewPortContent').mockImplementation(point => point);
+    jest.spyOn(RectRenderEngine.prototype, 'getEditableRectUnderMouse').mockReturnValue(null);
+    jest.spyOn(PolygonRenderEngine.prototype, 'getPolygonIdUnderMouse').mockReturnValue(null);
+    const label = (id: string, x: number, isVisible = true) => ({
+        id, labelId: null, isVisible, isCreatedByAI: false,
+        status: LabelStatus.ACCEPTED, suggestedLabel: '', rect: {x, y: 10, width: 12, height: 12},
+    });
+    EditorModel.playbackImageData = {...image, labelRects: [
+        label('first', 10), label('second', 27), label('hidden', 20, false), label('outside', 70),
+    ]};
+    const canvas = document.createElement('canvas');
+    const engine = new AllLabelsRenderEngine(canvas);
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0}),
+    });
+    engine.update(at('mousedown', 4, 4));
+    engine.update(at('mousemove', 45, 28));
+    expect(engine.isInProgress()).toBe(true);
+    const strokeRect = jest.fn();
+    jest.spyOn(canvas, 'getContext')
+        .mockReturnValue({save: jest.fn(), restore: jest.fn(), setLineDash: jest.fn(), strokeRect} as never);
+    jest.spyOn(RectRenderEngine.prototype, 'drawExistingRects').mockImplementation(() => undefined);
+    jest.spyOn(PolygonRenderEngine.prototype, 'drawExistingLabelsAndActiveEdit').mockImplementation(() => undefined);
+    jest.spyOn(PolygonRenderEngine.prototype, 'isPolygonEdgeUnderMouse').mockReturnValue(false);
+    engine.render(at('mousemove', 45, 28));
+    expect(strokeRect).toHaveBeenCalledWith(4, 4, 41, 24);
+    engine.update(at('mouseup', 45, 28));
+    expect(store.getState().labels.selectedLabelIds).toEqual(['first', 'second']);
+    expect(store.getState().labels.activeLabelId).toBe('first');
+    engine.update(at('mousedown', 4, 4));
+    engine.update(at('mouseup', 4, 4));
+    expect(store.getState().labels.selectedLabelIds).toEqual([]);
+});
+
+it('includes polygon and Pose points in a marquee while respecting the label view', () => {
+    jest.spyOn(GeneralSelector, 'getSmartAnnotationActiveStatus').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getTrackingMode').mockReturnValue(false);
+    jest.spyOn(GeneralSelector, 'getEraserMode').mockReturnValue(false);
+    const view = jest.spyOn(LabelsSelector, 'getActiveLabelViewType').mockReturnValue(LabelType.ALL);
+    jest.spyOn(RenderEngineUtil, 'isMouseOverImage').mockReturnValue(true);
+    jest.spyOn(RenderEngineUtil, 'transferPointFromImageToViewPortContent').mockImplementation(point => point);
+    jest.spyOn(RectRenderEngine.prototype, 'getEditableRectUnderMouse').mockReturnValue(null);
+    jest.spyOn(PolygonRenderEngine.prototype, 'getPolygonIdUnderMouse').mockReturnValue(null);
+    EditorModel.playbackImageData = {...image,
+        labelPolygons: [{id: 'polygon', labelId: null, isVisible: true, isCreatedByAI: true,
+            status: LabelStatus.ACCEPTED, suggestedLabel: '',
+            vertices: [{x: 10, y: 10}, {x: 20, y: 10}, {x: 20, y: 20}]}],
+        labelPoints: [{id: 'joint', labelId: null, isVisible: true, isCreatedByAI: true,
+            status: LabelStatus.ACCEPTED, suggestedLabel: '', point: {x: 30, y: 20},
+            poseGroupId: 'person', keypointIndex: 0}],
+    };
+    const engine = new AllLabelsRenderEngine(document.createElement('canvas'));
+    const at = (type: string, x: number, y: number) => ({...data,
+        mousePositionOnViewPortContent: {x, y}, event: new MouseEvent(type, {button: 0}),
+    });
+    engine.update(at('mousedown', 2, 2));
+    engine.update(at('mouseup', 40, 30));
+    expect(store.getState().labels.selectedLabelIds).toEqual(['polygon', 'joint']);
+    view.mockReturnValue(LabelType.POINT);
+    engine.update(at('mousedown', 2, 2));
+    engine.update(at('mouseup', 40, 30));
+    expect(store.getState().labels.selectedLabelIds).toEqual(['joint']);
 });
 
 

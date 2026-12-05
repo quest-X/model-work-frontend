@@ -18,7 +18,6 @@ import {CustomCursorStyle} from '../../data/enums/CustomCursorStyle';
 import {LabelsSelector} from '../../store/selectors/LabelsSelector';
 import {EditorData} from '../../data/EditorData';
 import {BaseRenderEngine} from './BaseRenderEngine';
-import {isDemoMode} from '../../demo/DemoMode';
 import {RenderEngineUtil} from '../../utils/RenderEngineUtil';
 import {LabelType} from '../../data/enums/LabelType';
 import {EditorActions} from '../actions/EditorActions';
@@ -33,6 +32,7 @@ import {LabelActions} from '../actions/LabelActions';
 import {publishRectLabelOverlayPosition} from '../../utils/RectLabelOverlayPositionBus';
 import {VideoSelector} from '../../store/selectors/VideoSelector';
 import {PosePointRenderUtil} from './PosePointRenderUtil';
+import {Language, LanguageConfig} from '../../data/LanguageConfig';
 
 export class RectRenderEngine extends BaseRenderEngine {
 
@@ -128,7 +128,7 @@ export class RectRenderEngine extends BaseRenderEngine {
             const mousePositionSnapped: IPoint = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
             const activeLabelRect: LabelRect = LabelsSelector.getActiveRectLabel();
 
-            // ── 智能标注劫持：click → SAM 单点 prompt；drag → SAM bbox prompt ──
+            // 智能标注点工具只接受点击；拖拽框选由无工具模式处理。
             // 注意：如果 mouseDown 命中了已有 prompt rect，会进入 startRectMove 路径，
             // 由下方「处理矩形框移动」分支自动完成拖拽/删除。
             if (GeneralSelector.getSmartAnnotationActiveStatus() && !!this.startCreateRectPoint) {
@@ -251,17 +251,17 @@ export class RectRenderEngine extends BaseRenderEngine {
         if (!data.viewPortContentImageRect || !data.realImageSize) return;
         const imageData: ImageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
         if (!imageData || !imageData.labelRects) return;
-        let aiLabelsVisible = true;
         const aiState = store.getState().ai.imageAIStates.get(imageData.id);
-        if (aiState) aiLabelsVisible = aiState.aiLabelsVisible;
-        if (!aiLabelsVisible) return;
+        const aiLabelsVisible = aiState?.aiLabelsVisible ?? true;
+        const segmentationLabelsVisible = aiState?.segmentationLabelsVisible ?? true;
         const activeLabelId: string = LabelsSelector.getActiveLabelId();
         imageData.labelRects.forEach((labelRect: LabelRect) => {
             if (!labelRect.isVisible) return;
             if (labelRect.isPrompt) {
-                this.drawPromptRect(labelRect, data);
+                if (segmentationLabelsVisible) this.drawPromptRect(labelRect, data);
                 return;
             }
+            if (!aiLabelsVisible) return;
             if (labelRect.status === LabelStatus.ACCEPTED && labelRect.id === activeLabelId) {
                 this.drawActiveRect(labelRect, data);
             } else {
@@ -282,18 +282,21 @@ export class RectRenderEngine extends BaseRenderEngine {
         
         // 获取当前图片的AI标签显示状态（默认可见）
         let aiLabelsVisible = true;
+        let segmentationLabelsVisible = true;
         let currentImageAIState = null;
         if (imageData) {
             const imageAIStates = store.getState().ai.imageAIStates;
             currentImageAIState = imageAIStates.get(imageData.id);
             aiLabelsVisible = currentImageAIState ? currentImageAIState.aiLabelsVisible : true;
+            segmentationLabelsVisible = currentImageAIState ? currentImageAIState.segmentationLabelsVisible : true;
         }
 
         // 渲染矩形框标签
         if (imageData && imageData.labelRects) {
             imageData.labelRects.forEach((labelRect: LabelRect) => {
-                // 显示/隐藏标签开关：aiLabelsVisible 为 false 时隐藏所有矩形框（不分 AI 或手动）
-                const shouldShow = labelRect.isVisible && aiLabelsVisible;
+                // SAM prompt 属于分割标注，跟随分割可见性；普通矩形跟随检测可见性。
+                const shouldShow = labelRect.isVisible &&
+                    (labelRect.isPrompt ? segmentationLabelsVisible : aiLabelsVisible);
 
                 if (shouldShow) {
                     if (labelRect.isPrompt) {
@@ -331,6 +334,7 @@ export class RectRenderEngine extends BaseRenderEngine {
                         const transformedPoint = RenderEngineUtil.transferPointFromImageToViewPortContent(labelPoint.point, data);
                         const standardizedPoint = RenderEngineUtil.setPointBetweenPixels(transformedPoint);
                         DrawUtil.drawCircleWithFill(this.canvas, standardizedPoint, Settings.RESIZE_HANDLE_DIMENSION_PX/2, pointColor);
+                        PosePointRenderUtil.drawLabel(this.canvas, labelPoint, data);
                     }
                 });
             }
@@ -358,6 +362,7 @@ export class RectRenderEngine extends BaseRenderEngine {
 
     private drawCurrentlyCreatedRect(mousePosition: IPoint, imageRect: IRect) {
         if (this.startCreateRectPoint) {
+            if (GeneralSelector.getSmartAnnotationActiveStatus()) return;
             const mousePositionSnapped: IPoint = RectUtil.snapPointToRect(mousePosition, imageRect);
             const activeRect: IRect = {
                 x: this.startCreateRectPoint.x,
@@ -367,24 +372,8 @@ export class RectRenderEngine extends BaseRenderEngine {
             };
             const activeRectBetweenPixels = RenderEngineUtil.setRectBetweenPixels(activeRect);
 
-            if (GeneralSelector.getSmartAnnotationActiveStatus()) {
-                // 智能标注模式 → 白色虚线框
-                const ctx = this.canvas.getContext('2d');
-                if (ctx) {
-                    ctx.save();
-                    ctx.strokeStyle = '#ffffff';
-                    ctx.lineWidth = 2;
-                    ctx.setLineDash([6, 4]);
-                    ctx.strokeRect(
-                        activeRectBetweenPixels.x, activeRectBetweenPixels.y,
-                        activeRectBetweenPixels.width, activeRectBetweenPixels.height
-                    );
-                    ctx.restore();
-                }
-            } else {
-                const lineColor: string = BaseRenderEngine.resolveLabelLineColor(null)
-                DrawUtil.drawRect(this.canvas, activeRectBetweenPixels, lineColor, RenderEngineSettings.LINE_THICKNESS);
-            }
+            const lineColor: string = BaseRenderEngine.resolveLabelLineColor(null)
+            DrawUtil.drawRect(this.canvas, activeRectBetweenPixels, lineColor, RenderEngineSettings.LINE_THICKNESS);
         }
     }
 
@@ -441,6 +430,19 @@ export class RectRenderEngine extends BaseRenderEngine {
             ctx.beginPath();
             ctx.arc(vp.x, vp.y, 11, 0, Math.PI * 2);
             ctx.stroke();
+            const texts = LanguageConfig[store.getState().general?.language || Language.CHINESE].labelTypes;
+            const name = labelRect.promptLabel === 'negative'
+                ? texts.negativePointPrompt : texts.positivePointPrompt;
+            const textWidth = this.estimateTextWidth(name, 12);
+            const labelBg = {
+                x: Math.max(2, Math.min(vp.x + 14, data.viewPortContentSize.width - textWidth - 10)),
+                y: Math.max(2, Math.min(vp.y + 5, data.viewPortContentSize.height - 18)),
+                width: textWidth + 8,
+                height: 16,
+            };
+            DrawUtil.drawRectWithFill(this.canvas, labelBg, 'rgba(24, 24, 24, 0.85)');
+            DrawUtil.drawText(this.canvas, name, 12,
+                {x: labelBg.x + 4, y: labelBg.y + labelBg.height / 2}, color, true, 'left');
         } else {
             // ── bbox prompt → 白色虚线框 ──
             const tl = RenderEngineUtil.transferPointFromImageToViewPortContent(
@@ -580,7 +582,6 @@ export class RectRenderEngine extends BaseRenderEngine {
 
     private finishSmartPrompt(data: EditorData, mousePositionSnapped: IPoint): void {
         const startInImage: IPoint = RenderEngineUtil.transferPointFromViewPortContentToImage(this.startCreateRectPoint, data);
-        const endInImage: IPoint = RenderEngineUtil.transferPointFromViewPortContentToImage(mousePositionSnapped, data);
         // 容差判断：起止点在视口空间内小于 5px 的位移视为点击（避免 1-2px 鼠标抖动被当成拖框）
         const dxView = this.startCreateRectPoint.x - mousePositionSnapped.x;
         const dyView = this.startCreateRectPoint.y - mousePositionSnapped.y;
@@ -588,14 +589,6 @@ export class RectRenderEngine extends BaseRenderEngine {
         if (isClick) {
             const isNegative = GeneralSelector.getSamNegativeMode();
             SmartAnnotationActions.addPoint(startInImage, isNegative);
-        } else if (!isDemoMode) {
-            const rectInImage: IRect = {
-                x: Math.min(startInImage.x, endInImage.x),
-                y: Math.min(startInImage.y, endInImage.y),
-                width: Math.abs(endInImage.x - startInImage.x),
-                height: Math.abs(endInImage.y - startInImage.y),
-            };
-            SmartAnnotationActions.addBbox(rectInImage);
         }
         this.endRectTransformation();
     }

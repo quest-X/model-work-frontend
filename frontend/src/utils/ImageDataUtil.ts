@@ -25,7 +25,8 @@ export class ImageDataUtil {
             labelPoints: [],
             labelLines: [],
             labelPolygons: [],
-            labelNameIds: []
+            labelNameIds: [],
+            depthEstimate: undefined
         }
     }
 
@@ -100,7 +101,9 @@ export class ImageDataUtil {
                     labelRects: [...target.labelRects, ...remappedRects],
                     labelPoints: [...target.labelPoints, ...remappedPoints],
                     labelLines: [...target.labelLines, ...remappedLines],
-                    labelPolygons: [...target.labelPolygons, ...remappedPolygons]
+                    labelPolygons: [...target.labelPolygons, ...remappedPolygons],
+                    depthEstimate: inc.depthEstimate || target.depthEstimate,
+                    digitClassification: inc.digitClassification || target.digitClassification,
                 };
                 mergedIds.push(target.id);
             } else {

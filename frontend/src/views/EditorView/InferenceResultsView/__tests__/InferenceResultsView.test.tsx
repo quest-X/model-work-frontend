@@ -17,6 +17,7 @@ import {Language} from '../../../../data/LanguageConfig';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {LabelUtil} from '../../../../utils/LabelUtil';
 import {inferenceThumbnailCache} from '../../../../utils/InferenceThumbnailCache';
+import {BROWSER_DIGIT_MODEL} from '../../../../demo/DemoInferenceCatalog';
 import InferenceResultsView from '../InferenceResultsView';
 
 jest.mock('../../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
@@ -50,6 +51,27 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.restoreAllMocks());
+
+it('shows the empty state for a standalone digit classification', () => {
+    testStore.dispatch(updateImageData([{...image(), digitClassification: {digit: 0, confidence: .9876}}]));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+    expect(screen.queryByRole('heading', {name: 'Handwritten digit classification'})).not.toBeInTheDocument();
+    expect(screen.getByText('No inference results')).toBeInTheDocument();
+});
+
+it('shows the MNIST digit and confidence once when the inference has a target card', () => {
+    const rect = {...LabelUtil.createLabelRect('digit', {x: 4, y: 3, width: 18, height: 22}),
+        isCreatedByAI: true, annotationModel: BROWSER_DIGIT_MODEL, confidence: .9876};
+    testStore.dispatch(updateLabelNames([{id: 'digit', name: '0'}]));
+    testStore.dispatch(updateImageData([{...image(), labelRects: [rect],
+        digitClassification: {digit: 0, confidence: .9876}}]));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    expect(screen.queryByRole('heading', {name: 'Handwritten digit classification'})).not.toBeInTheDocument();
+    expect(screen.getByText('0', {selector: '.ClassName'})).toBeInTheDocument();
+    expect(screen.getByText('98.8%')).toBeInTheDocument();
+    expect(screen.getByText('18 × 22')).toBeInTheDocument();
+});
 
 it('deletes the selected cached result after class filtering, preserving hidden results and other images', () => {
     const active = {...image(), labelPolygons: [polygon('selected'), polygon('neighbor', 20)]};
@@ -110,10 +132,11 @@ it('shows the external model source when an AI detection has no confidence', () 
     expect(screen.getByTitle('deepseek-v4.1-flash-1017')).toBeInTheDocument();
 });
 
-it('keeps existing detection cards below a depth inference card', () => {
+it('shows depth and detection cards without a saved digit classification card', () => {
     const rect = {...LabelUtil.createLabelRect('person', {x: 30, y: 0, width: 10, height: 10}),
         id: 'rect-before-depth', isCreatedByAI: true, confidence: .93};
-    testStore.dispatch(updateImageData([{...image(), labelRects: [rect]}]));
+    testStore.dispatch(updateImageData([{...image(), labelRects: [rect],
+        digitClassification: {digit: 5, confidence: .4307}}]));
     render(<Provider store={testStore}><InferenceResultsView
         depth={{modelName: 'yolo26n-depth.onnx', range: [.59, 2.36],
             sourceWidth: 640, sourceHeight: 428, resultWidth: 640, resultHeight: 428,
@@ -122,6 +145,7 @@ it('keeps existing detection cards below a depth inference card', () => {
 
     expect(screen.getByRole('region', {name: 'Depth estimation result'})).toBeInTheDocument();
     expect(screen.getByRole('img', {name: 'Depth estimation result'})).toBeInTheDocument();
+    expect(screen.queryByRole('heading', {name: 'Handwritten digit classification'})).not.toBeInTheDocument();
     expect(screen.getByText('person')).toBeInTheDocument();
     expect(screen.getByText('93.0%')).toBeInTheDocument();
 });
@@ -145,6 +169,37 @@ it('shows OBB geometry and numbers two targets of the same class separately', ()
     expect(screen.getAllByText('Corners:')).toHaveLength(2);
     expect(screen.getByText(/\(10, 20\).*\(50, 40\)/)).toBeInTheDocument();
     expect(screen.getByText('800 px²')).toBeInTheDocument();
+});
+
+it('keeps earlier saved OBB results visible after another segmentation model updates the cache', () => {
+    const latest = polygon('latest-segment');
+    const earlier = {...polygon('earlier-obb', 30),
+        extra: {obb: {classId: 0, modelName: 'yolo26n-obb.onnx'}}};
+    const active = {...image(), labelPolygons: [latest, earlier]};
+    testStore.dispatch(updateImageData([active]));
+    testStore.dispatch(updateSegmentationResults([result('person')], active.id));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    expect(screen.getAllByTitle('删除此推理结果')).toHaveLength(2);
+    expect(screen.getAllByText('yolo26n-obb.onnx')).toHaveLength(2);
+    fireEvent.click(screen.getAllByTitle('删除此推理结果')[1]);
+    expect(testStore.getState().labels.imagesData[0].labelPolygons.map(p => p.id)).toEqual(['latest-segment']);
+    expect(testStore.getState().ai.imageSegmentationResults.get(active.id)).toHaveLength(1);
+});
+
+it('deletes the cached model polygon when two models predict the same class at the same position', () => {
+    const older = {...polygon('obb'), extra: {obb: {classId: 0, modelName: 'yolo26n-obb.onnx'}}};
+    const newer = {...polygon('segment'), extra: {browserSegmentationModel: 'yolo26n-seg.onnx'}};
+    const active = {...image(), labelPolygons: [older, newer]};
+    testStore.dispatch(updateImageData([active]));
+    testStore.dispatch(updateSegmentationResults([
+        {...result('person'), modelName: 'yolo26n-seg.onnx'},
+    ], active.id));
+    render(<Provider store={testStore}><InferenceResultsView/></Provider>);
+
+    expect(screen.getAllByTitle('删除此推理结果')).toHaveLength(2);
+    fireEvent.click(screen.getAllByTitle('删除此推理结果')[0]);
+    expect(testStore.getState().labels.imagesData[0].labelPolygons.map(p => p.id)).toEqual(['obb']);
 });
 
 it('shows the stored Pose keypoint coordinates and confidence, including low scores', () => {

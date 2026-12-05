@@ -37,6 +37,11 @@ export interface SegmentationResult {
     obb?: ObbResultMetadata;
 }
 
+export type InferenceResultsPatch = {
+    byImage: ReadonlyMap<string, SegmentationResult[] | null>;
+    latest?: SegmentationResult[];
+};
+
 export type RoboflowAPIDetails = {
     status: boolean,
     model: string,
@@ -144,6 +149,7 @@ interface RemoveSegmentationResultsByClassNames {
     type: typeof Action.REMOVE_SEGMENTATION_RESULTS_BY_CLASS_NAMES;
     payload: {
         classNames: string[];
+        imageIds: string[];
     }
 }
 

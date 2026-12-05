@@ -5,7 +5,6 @@ import {PosePointRenderUtil} from '../../../logic/render/PosePointRenderUtil';
 import {LabelName, LabelPoint} from '../../../store/labels/types';
 
 interface IProps {
-    canvas: HTMLCanvasElement;
     editorData: EditorData;
     labelPoints: LabelPoint[];
     labelNames: LabelName[];
@@ -13,13 +12,16 @@ interface IProps {
     onChange: (pointId: string, labelId: string) => void;
     onActivate: (pointId: string) => void;
     onInteractionChange: (active: boolean) => void;
+    onDragStart: (pointId: string, clientX: number, clientY: number) => void;
 }
 
 export const PosePointLabelSelectOverlay: React.FC<IProps> = ({
-    canvas, editorData, labelPoints, labelNames, visible, onChange, onActivate, onInteractionChange,
+    editorData, labelPoints, labelNames, visible, onChange, onActivate, onInteractionChange, onDragStart,
 }) => {
     const [openPointId, setOpenPointId] = useState<string | null>(null);
     const layerRef = useRef<HTMLDivElement>(null);
+    const pendingDrag = useRef<{pointId: string; x: number; y: number; started: boolean} | null>(null);
+    const suppressClick = useRef(false);
 
     useEffect(() => {
         const close = (event: MouseEvent) => {
@@ -34,38 +36,59 @@ export const PosePointLabelSelectOverlay: React.FC<IProps> = ({
                 onInteractionChange(false);
             }
         };
+        const move = (event: MouseEvent) => {
+            const pending = pendingDrag.current;
+            if (!pending || pending.started || Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 4) return;
+            pending.started = true;
+            suppressClick.current = true;
+            setOpenPointId(null);
+            onDragStart(pending.pointId, pending.x, pending.y);
+        };
+        const release = () => { pendingDrag.current = null; };
         document.addEventListener('mousedown', close);
         document.addEventListener('keydown', escape);
+        document.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', release);
         return () => {
             document.removeEventListener('mousedown', close);
             document.removeEventListener('keydown', escape);
+            document.removeEventListener('mousemove', move);
+            window.removeEventListener('mouseup', release);
         };
-    }, [onInteractionChange]);
+    }, [onInteractionChange, onDragStart]);
 
-    if (!visible || !canvas || !editorData?.viewPortContentImageRect || !editorData?.realImageSize) return null;
+    if (!visible || !editorData?.viewPortContentImageRect || !editorData?.realImageSize) return null;
 
     return <div className='PosePointLabelLayer' ref={layerRef}>
         {labelPoints.filter(point => point.poseGroupId && point.keypointIndex !== undefined &&
             point.isVisible && point.status === LabelStatus.ACCEPTED).map(point => {
-            const bounds = PosePointRenderUtil.getLabelBounds(canvas, point, editorData);
+            const bounds = PosePointRenderUtil.getLabelBounds(point, editorData);
             if (!bounds) return null;
             const name = PosePointRenderUtil.getLabelText(point);
             const isOpen = openPointId === point.id;
             const menuStyle: React.CSSProperties = {
-                ...(bounds.y + bounds.height + 210 > canvas.height ? {bottom: '100%', top: 'auto'} : {}),
-                ...(bounds.x + 130 > canvas.width ? {right: 0, left: 'auto'} : {}),
+                ...(bounds.y + bounds.height + 210 > editorData.viewPortContentSize.height ?
+                    {bottom: '100%', top: 'auto'} : {}),
+                ...(bounds.x + 130 > editorData.viewPortContentSize.width ?
+                    {right: 0, left: 'auto'} : {}),
             };
             return <div className={`PosePointLabel${isOpen ? ' is-open' : ''}`} key={point.id}
                 style={{left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height}}
                 onMouseEnter={() => onInteractionChange(true)}
                 onMouseLeave={() => onInteractionChange(false)}
                 onMouseDown={event => event.stopPropagation()}
-                onMouseUp={event => event.stopPropagation()}
                 onClick={event => event.stopPropagation()}>
                 <button className='PosePointLabel__trigger' type='button'
                     aria-label={`修改 ${name} 标签`} aria-haspopup='listbox' aria-expanded={isOpen}
                     title='点击切换关键点标签'
+                    onMouseDown={event => {
+                        if (event.button === 0) {
+                            pendingDrag.current = {pointId: point.id, x: event.clientX, y: event.clientY, started: false};
+                            suppressClick.current = false;
+                        }
+                    }}
                     onClick={() => {
+                        if (suppressClick.current) { suppressClick.current = false; return; }
                         onActivate(point.id);
                         onInteractionChange(true);
                         setOpenPointId(isOpen ? null : point.id);

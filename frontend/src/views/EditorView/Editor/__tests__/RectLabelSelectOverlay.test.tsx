@@ -4,6 +4,7 @@ import {RectLabelSelectOverlay} from '../RectLabelSelectOverlay';
 import {LabelStatus} from '../../../../data/enums/LabelStatus';
 import {EditorData} from '../../../../data/EditorData';
 import {publishRectLabelOverlayPosition} from '../../../../utils/RectLabelOverlayPositionBus';
+import {Language} from '../../../../data/LanguageConfig';
 
 jest.mock('../../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
 
@@ -25,6 +26,16 @@ const labelNames = [
 ];
 
 describe('RectLabelSelectOverlay', () => {
+    it('uses the localized selection prompt for a rectangle without a class', () => {
+        render(<RectLabelSelectOverlay editorData={editorData}
+            labelRects={[{id: 'unnamed', labelId: null,
+                rect: {x: 100, y: 50, width: 40, height: 20}, isCreatedByAI: false,
+                isVisible: true, status: LabelStatus.ACCEPTED, suggestedLabel: null}]}
+            labelNames={labelNames} language={Language.CHINESE} visible
+            onChange={jest.fn()} onActivate={jest.fn()} onInteractionChange={jest.fn()}/>);
+        expect(screen.getByRole('button', {name: '修改 选择标签 标签'})).toBeInTheDocument();
+        expect(screen.queryByText('none')).not.toBeInTheDocument();
+    });
     it.each([[0.2582, '25.8%'], [0, '0.0%'], [undefined, null], [NaN, null], [1.1, null]])(
         'shows only a recorded valid confidence beside the class (%s)', (confidence, expected) => {
             const {container} = render(<RectLabelSelectOverlay editorData={editorData}

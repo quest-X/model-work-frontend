@@ -14,10 +14,15 @@ import {EditorModel} from '../../../staticModels/EditorModel';
 import {SegmentationAPIDetector, SegmentationResult} from '../../../ai/SegmentationAPIDetector';
 import {AISegmentationActions} from '../AISegmentationActions';
 import {SmartAnnotationActions} from '../SmartAnnotationActions';
+import {FrameExtractorService} from '../../../services/FrameExtractorService';
+import {captureBrowserVideoFrames} from '../BrowserVideoFrameCapture';
 
 jest.mock('../../../demo/DemoMode', () => ({...jest.requireActual('../../../demo/DemoMode'), isDemoMode: false}));
 jest.mock('../../../index', () => ({store: {dispatch: jest.fn(), getState: jest.fn()}}));
 jest.mock('../AISegmentationActions', () => ({AISegmentationActions: {applySingleResult: jest.fn()}}));
+jest.mock('../BrowserVideoFrameCapture', () => ({
+    ...jest.requireActual('../BrowserVideoFrameCapture'), captureBrowserVideoFrames: jest.fn(),
+}));
 
 const promptWindow = window as Window & {__openSightPromptInferring?: boolean};
 let testStore: ReturnType<typeof configureStore>;
@@ -45,9 +50,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    SmartAnnotationActions.releaseBrowserVideoCapture();
     jest.restoreAllMocks();
     delete promptWindow.__openSightPromptInferring;
     EditorModel.videoSessionId = null;
+    EditorModel.videoElement = null;
 });
 
 it('releases the inference flag when a real zero-byte frame has no video session', async () => {
@@ -62,8 +69,48 @@ it('releases the inference flag when a real zero-byte frame has no video session
     expect(AISegmentationActions.applySingleResult).not.toHaveBeenCalled();
     expect(testStore.getState().labels.imagesData[0].labelRects.map(rect => rect.id)).toEqual(['manual', 'prompt']);
     expect(testStore.getState().notifications.queue).toEqual([
-        expect.objectContaining({type: NotificationType.ERROR, description: 'Could not obtain image bytes for the active frame'}),
+        expect.objectContaining({type: NotificationType.ERROR, inferenceResult: expect.objectContaining({succeeded: 0, failed: 1, reason: 'Could not obtain image bytes for the active frame'})}),
     ]);
+});
+
+it('extracts the requested video frame even when another frame is active', async () => {
+    const frames = [0, 1].map(index => ImageDataUtil.createImageDataFromFileData(
+        new File([], `frame_${index}.jpg`)));
+    testStore.dispatch(updateImageData(frames));
+    testStore.dispatch(updateActiveImageIndex(0));
+    testStore.dispatch(updateVideoMode(true));
+    EditorModel.videoSessionId = 'video-session';
+    const frame = new File(['second-frame'], 'frame_000001.jpg', {type: 'image/jpeg'});
+    const fetch = jest.spyOn(FrameExtractorService, 'fetchFrameRange').mockResolvedValue([frame]);
+
+    expect(await SmartAnnotationActions.resolveImageBlob(frames[1])).toBe(frame);
+    expect(fetch).toHaveBeenCalledWith('video-session', 1, 1);
+});
+
+it('uses a separate decoder for selected video frames without seeking the displayed player', async () => {
+    const frames = [0, 1].map(index => ImageDataUtil.createImageDataFromFileData(
+        new File([], `frame_${index}.jpg`)));
+    testStore.dispatch(updateImageData(frames));
+    testStore.dispatch(updateActiveImageIndex(0));
+    testStore.dispatch(updateVideoMode(true));
+    const player = document.createElement('video');
+    player.src = 'https://example.test/dog.mp4';
+    player.currentTime = 0;
+    EditorModel.videoElement = player;
+    jest.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    jest.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(2);
+    const frame = new Blob(['second-frame'], {type: 'image/jpeg'});
+    jest.mocked(captureBrowserVideoFrames).mockResolvedValue([frame]);
+
+    expect(await SmartAnnotationActions.resolveImageBlob(frames[1])).toBe(frame);
+    expect(captureBrowserVideoFrames).toHaveBeenCalledWith(expect.any(HTMLVideoElement), [1], 30,
+        expect.any(Function), expect.any(Function), false);
+    expect(jest.mocked(captureBrowserVideoFrames).mock.calls[0][0]).not.toBe(player);
+    expect(player.currentTime).toBe(0);
+    expect(await SmartAnnotationActions.resolveImageBlob(frames[1], true)).toBe(frame);
+    expect(captureBrowserVideoFrames).toHaveBeenLastCalledWith(expect.any(HTMLVideoElement), [1], 30,
+        expect.any(Function), expect.any(Function), true);
 });
 
 it('holds the flag during inference, preserves all progress steps and clears only prompts on success', async () => {
@@ -86,7 +133,7 @@ it('holds the flag during inference, preserves all progress steps and clears onl
         labelRects: [expect.objectContaining({id: 'manual'})]}), [], 'smart');
     expect(testStore.getState().notifications.queue).toEqual([
         expect.objectContaining({type: NotificationType.SUCCESS, i18nHeader: 'aiInference.completed',
-            description: '生成 0 个分割区域'}),
+            inferenceResult: expect.objectContaining({succeeded: 1, failed: 0, outputCount: 0})}),
     ]);
     const actions = jest.mocked(store.dispatch).mock.calls.map(([action]) => action);
     expect(actions.flatMap(action => action.type === Action.UPDATE_NOTIFICATION_BY_ID
@@ -95,8 +142,8 @@ it('holds the flag during inference, preserves all progress steps and clears onl
 });
 
 it.each([
-    [true, Language.CHINESE, '推理中'],
-    [true, Language.ENGLISH, 'Inferring'],
+    [true, Language.CHINESE, '正在生成分割结果'],
+    [true, Language.ENGLISH, 'Generating segmentation'],
     [false, Language.CHINESE, '推理中'],
     [false, Language.ENGLISH, 'Inferring'],
 ])('reports the actual model when available (demo=%s, %s)', async (isDemoMode, language, stepDescription) => {
@@ -105,16 +152,28 @@ it.each([
     try {
         usePromptImage();
         testStore.dispatch(updateLanguage(language));
-        jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockResolvedValue([]);
+        const {reportBrowserModelStage} = await import('../../../demo/BrowserModelStage');
+        jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockImplementation(async () => {
+            if (isDemoMode) {
+                reportBrowserModelStage('download');
+                reportBrowserModelStage('load');
+                reportBrowserModelStage('encode');
+                reportBrowserModelStage('infer');
+            }
+            return [];
+        });
 
         await SmartAnnotationActions.runAllPrompts();
 
         const updates = jest.mocked(store.dispatch).mock.calls.flatMap(([action]) =>
             action.type === Action.UPDATE_NOTIFICATION_BY_ID ? [action.payload.notification] : []);
-        expect(updates[1]).toMatchObject({
+        expect(updates.at(-2)).toMatchObject({
             currentStep: 2, stepDescription, i18nHeader: 'aiInference.inProgress',
             inferenceModel: isDemoMode ? 'SAM ViT-B' : undefined, inferenceTask: 'segment',
         });
+        if (isDemoMode) expect(updates.find(update =>
+            update.stepDescription === (language === Language.CHINESE ? '正在编码图像' : 'Encoding image'),
+        )).toMatchObject({currentStep: 2});
     } finally {
         demo.isDemoMode = false;
     }
@@ -128,7 +187,7 @@ it('releases the flag and progress notification after a thrown request while ret
     expect(AISegmentationActions.applySingleResult).not.toHaveBeenCalled();
     expect(testStore.getState().labels.imagesData[0].labelRects.map(rect => rect.id)).toEqual(['manual', 'prompt']);
     expect(testStore.getState().notifications.queue).toEqual([
-        expect.objectContaining({type: NotificationType.ERROR, description: 'SAM unavailable'}),
+        expect.objectContaining({type: NotificationType.ERROR, inferenceResult: expect.objectContaining({succeeded: 0, failed: 1, reason: 'SAM unavailable'})}),
     ]);
 });
 

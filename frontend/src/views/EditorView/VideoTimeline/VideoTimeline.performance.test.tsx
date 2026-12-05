@@ -1,7 +1,9 @@
 import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react';
-import {VideoTimeline} from './VideoTimeline';
+import {VideoTimeline, getTimelineRange} from './VideoTimeline';
 import {Language} from '../../../data/LanguageConfig';
+import {store} from '../../../index';
+import {selectAllImages, selectImageRange} from '../../../store/labels/actionCreators';
 
 jest.mock('../../../index', () => ({store: {dispatch: jest.fn()}}));
 
@@ -35,6 +37,38 @@ describe('timeline drawing', () => {
         expect(context.drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 0, 0);
         fireEvent.keyDown(window, {key: 'ArrowRight'});
         expect(props.onFrameChange).toHaveBeenLastCalledWith(43);
+    });
+
+    it('moves the playhead between state updates and stops repainting at pause', () => {
+        const callbacks: FrameRequestCallback[] = [];
+        jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => callbacks.push(callback));
+        const cancel = jest.spyOn(window, 'cancelAnimationFrame');
+        const readPlaybackTime = jest.fn().mockReturnValue(1);
+        const {rerender} = render(<VideoTimeline {...props} isPlaying readPlaybackTime={readPlaybackTime}/>);
+
+        act(() => callbacks[0](0));
+        const firstWidth = context.fillRect.mock.calls.at(-1)[2];
+        readPlaybackTime.mockReturnValue(1.02);
+        act(() => callbacks[1](16));
+        expect(context.fillRect.mock.calls.at(-1)[2]).toBeGreaterThan(firstWidth);
+        const drawCount = context.drawImage.mock.calls.length;
+        act(() => callbacks[2](32));
+        expect(context.drawImage).toHaveBeenCalledTimes(drawCount);
+
+        rerender(<VideoTimeline {...props} currentFrame={31} currentTime={31 / 30}
+            readPlaybackTime={readPlaybackTime}/>);
+        expect(cancel).toHaveBeenLastCalledWith(4);
+        expect(context.fillRect.mock.calls.at(-1)[2]).toBeCloseTo(900 * 31 / 299);
+    });
+
+    it('accumulates rapid arrow repeats and reversals before the timeline rerenders', () => {
+        render(<VideoTimeline {...props} currentFrame={17}/>);
+        act(() => {
+            for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+                fireEvent.keyDown(window, {key, repeat: true});
+            }
+        });
+        expect(props.onFrameChange.mock.calls.map(([frame]) => frame)).toEqual([18, 19, 20, 19, 20, 21, 20]);
     });
 
     it('refreshes markers after annotation changes and handles a single frame', () => {
@@ -82,6 +116,20 @@ describe('timeline drawing', () => {
         expect(props.onFrameChange).toHaveBeenCalledTimes(2);
     });
 
+    it('tracks the latest pointer frame before React paints the start of a fast drag', () => {
+        const scrubFrameRef = {current: null as number | null};
+        const {container} = render(<VideoTimeline {...props} isPlaying scrubFrameRef={scrubFrameRef}/>);
+        const canvas = container.querySelector('canvas');
+        act(() => {
+            fireEvent.mouseDown(canvas, {clientX: 90});
+            fireEvent.mouseMove(canvas, {clientX: 360});
+        });
+        expect(scrubFrameRef.current).toBe(120);
+        fireEvent.mouseUp(canvas, {clientX: 180});
+        expect(scrubFrameRef.current).toBeNull();
+        expect(props.onFrameChange).toHaveBeenLastCalledWith(60, true);
+    });
+
     it('flushes when leaving the timeline and cancels queued seeks on unmount', () => {
         const callbacks: FrameRequestCallback[] = [];
         jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => callbacks.push(callback));
@@ -98,6 +146,35 @@ describe('timeline drawing', () => {
         unmount();
         expect(cancel).toHaveBeenLastCalledWith(2);
         expect(props.onFrameChange).not.toHaveBeenCalled();
+    });
+
+    it('clears a range created by image selection when the video timeline unmounts', () => {
+        const {unmount} = render(<VideoTimeline {...props}/>);
+        act(() => { window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {
+            detail: {startIndex: 0, endIndex: 299},
+        })); });
+        expect(getTimelineRange()).toEqual({startFrame: 0, endFrame: 299});
+        unmount();
+        expect(getTimelineRange()).toBeNull();
+    });
+
+    it('keeps the full-video selection on mount, then clears an explicit range on Escape', () => {
+        const {container} = render(<React.StrictMode><VideoTimeline {...props}/></React.StrictMode>);
+        expect(store.dispatch).not.toHaveBeenCalledWith(selectAllImages(false));
+        fireEvent.mouseDown(container.querySelector('canvas'), {clientX: 180, shiftKey: true});
+        expect(store.dispatch).toHaveBeenCalledWith(selectImageRange(0, 60));
+        fireEvent.keyDown(window, {key: 'Escape'});
+        expect(store.dispatch).toHaveBeenCalledWith(selectAllImages(false));
+    });
+
+    it('can select and clear the full range of a one-frame video', () => {
+        render(<VideoTimeline {...props} frames={1}/>);
+        act(() => { window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {
+            detail: {startIndex: 0, endIndex: 0},
+        })); });
+        expect(getTimelineRange()).toEqual({startFrame: 0, endFrame: 0});
+        act(() => { window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {detail: null})); });
+        expect(getTimelineRange()).toBeNull();
     });
 
     it('drops a pending move when dragging back to the current frame and preserves Shift selection', () => {

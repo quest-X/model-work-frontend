@@ -11,10 +11,12 @@ export function notificationsReducer(
 ): NotificationsState {
     switch (action.type) {
         case Action.SUBMIT_NEW_NOTIFICATION: {
-            // 新通知直接替换所有旧通知，避免堆叠
+            // Let each model's result finish displaying before the next notification takes its place.
+            const pendingResults = state.queue.filter(notification =>
+                (notification.modelCount ?? 0) > 1 && !notification.isInferenceProgress);
             return {
                 ...state,
-                queue: [action.payload.notification]
+                queue: [...pendingResults, action.payload.notification]
             }
         }
         case Action.DELETE_NOTIFICATION_BY_ID: {

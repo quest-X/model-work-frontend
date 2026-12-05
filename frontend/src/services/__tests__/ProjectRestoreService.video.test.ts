@@ -117,10 +117,42 @@ describe('ProjectRestoreService video durability', () => {
         jest.restoreAllMocks();
     });
 
+    it('migrates a shared label list by dataset without assigning unrelated legacy labels', async () => {
+        const {MNIST160_EXAMPLE_ID} = await import('../../demo/DemoInferenceCatalog');
+        const digit = {id: 'zero', name: '0'};
+        const ocr = {id: 'hot', name: 'OCR text'};
+        const unassigned = {id: 'unknown', name: 'Unused old class'};
+        const sample = {
+            id: MNIST160_EXAMPLE_ID, name: 'mnist160', type: QueueItemType.FOLDER,
+            files: [new File(['pixels'], '0.png')], status: QueueItemStatus.COMPLETED, uploadedAt: 2,
+        };
+        const project = videoProject(new File(['video'], 'coil.mp4', {type: 'video/mp4'}));
+        jest.spyOn(IndexedDBManager, 'loadProject').mockResolvedValue({
+            ...project,
+            queueItems: [...project.queueItems, sample],
+            labelNames: [digit, ocr, unassigned],
+        });
+        await expect(ProjectRestoreService.restoreProject()).resolves.toBe(true);
+
+        const {items} = dispatchedAction(Action.ADD_QUEUE_ITEMS).payload;
+        expect(items.find(item => item.id === project.activeQueueItemId)?.labelNames).toEqual([ocr]);
+        const digits = items.find(item => item.id === sample.id)?.labelNames;
+        expect(digits?.map(label => label.name)).toEqual('0123456789'.split(''));
+        expect(digits?.[0]).toEqual(digit);
+        expect(dispatchedAction(Action.UPDATE_LABEL_NAMES).payload).toEqual({
+            labels: [ocr], legacyLabelNames: [unassigned],
+        });
+    });
+
     it('reopens the original video and preserves sparse frame indices and annotations', async () => {
         const source = new File(['video'], 'coil.mp4', {type: 'video/mp4'});
         const inactiveSource = new File(['image'], 'inactive.jpg', {type: 'image/jpeg'});
         const project = videoProject(source);
+        const depthEstimate = {preview: 'data:image/jpeg;base64,depth', modelName: 'yolo26n-depth.onnx',
+            range: [1, 8] as [number, number], sourceWidth: 640, sourceHeight: 426,
+            resultWidth: 640, resultHeight: 426,
+            visualization: {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65}};
+        project.images[0].depthEstimate = depthEstimate;
         project.queueItems?.push({
             id: 'inactive-image',
             name: 'inactive.jpg',
@@ -142,6 +174,7 @@ describe('ProjectRestoreService video durability', () => {
                 labelLines: [],
                 labelPolygons: [],
                 labelNameIds: ['hot'],
+                depthEstimate,
             }],
         }];
         jest.spyOn(IndexedDBManager, 'loadProject').mockResolvedValue(project);
@@ -160,6 +193,7 @@ describe('ProjectRestoreService video durability', () => {
         expect(imageAction.payload.imageData[2]).toEqual(expect.objectContaining({
             id: 'frame-id-2',
             labelRects: [expect.objectContaining({id: 'rect-2'})],
+            depthEstimate,
         }));
 
         const videoAction = dispatchedAction(Action.ADD_VIDEO_DATA);
@@ -185,6 +219,7 @@ describe('ProjectRestoreService video durability', () => {
                 id: 'inactive-frame',
                 fileData: inactiveSource,
                 labelRects: [expect.objectContaining({id: 'inactive-rect'})],
+                depthEstimate,
             })],
         );
         expect(EditorModel.videoSessionId).toBe('fresh-session');
@@ -218,6 +253,7 @@ describe('ProjectRestoreService video durability', () => {
             expect(restored.sessionId).toBeUndefined();
             const images = dispatchedAction(Action.UPDATE_IMAGES_DATA).payload.imageData;
             expect(images[2].labelRects).toEqual([expect.objectContaining({id: 'rect-2'})]);
+            expect(dispatchedAction(Action.SELECT_ALL_IMAGES).payload.selectAll).toBe(false);
         } finally {
             mockDemo.isDemoMode = false;
         }

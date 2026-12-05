@@ -23,6 +23,7 @@ interface IProps {
     imageData: ImageData;
     updateImageDataByIdAction: typeof updateImageDataById;
     activeLabelId: string;
+    selectedLabelIds: string[];
     highlightedLabelId: string;
     updateActiveLabelNameIdAction: typeof updateActiveLabelNameId;
     labelNames: LabelName[];
@@ -48,6 +49,7 @@ const AllLabelsList: React.FC<IProps> = (
         imageData,
         updateImageDataByIdAction,
         activeLabelId,
+        selectedLabelIds,
         highlightedLabelId,
         updateActiveLabelNameIdAction,
         labelNames,
@@ -63,8 +65,8 @@ const AllLabelsList: React.FC<IProps> = (
         
         // 获取AI标签的可见性状态
         const imageAIState = imageAIStates.get(imageData.id);
-        const aiLabelsVisible = imageAIState ? imageAIState.aiLabelsVisible : false;
-        const segmentationLabelsVisible = imageAIState ? imageAIState.segmentationLabelsVisible : false;
+        const aiLabelsVisible = imageAIState?.aiLabelsVisible ?? true;
+        const segmentationLabelsVisible = imageAIState?.segmentationLabelsVisible ?? true;
         
         // 调试信息已移除
         
@@ -252,9 +254,9 @@ const AllLabelsList: React.FC<IProps> = (
         updateActiveLabelIdAction(null);
     };
 
+    const allLabels = getAllLabels();
+
     const getChildren = () => {
-        const allLabels = getAllLabels();
-        
         return allLabels.map((labelItem: LabelItem) => {
             // 获取当前标签的LabelName对象
             const currentLabelName = labelItem.labelId ? 
@@ -265,7 +267,7 @@ const AllLabelsList: React.FC<IProps> = (
                     width: size.width,
                     height: 40
                 }}
-                isActive={labelItem.id === activeLabelId}
+                isActive={labelItem.id === activeLabelId || selectedLabelIds?.includes(labelItem.id)}
                 isHighlighted={labelItem.id === highlightedLabelId}
                 isVisible={labelItem.isVisible !== undefined ? labelItem.isVisible : getActualVisibility(labelItem)}
                 id={labelItem.id}
@@ -277,11 +279,7 @@ const AllLabelsList: React.FC<IProps> = (
                 onSelectLabel={(labelRectId: string, labelNameId: string) => updateAllLabelById(labelItem, labelNameId)}
                 toggleLabelVisibility={() => toggleAllLabelVisibilityById(labelItem)}
             />
-        })
-    };
-
-    const getAllLabelsCount = (): number => {
-        return getAllLabels().length;
+        });
     };
 
     const listStyle: React.CSSProperties = {
@@ -290,7 +288,7 @@ const AllLabelsList: React.FC<IProps> = (
     };
     const listStyleContent: React.CSSProperties = {
         width: size?.width || 0,
-        height: getAllLabelsCount() * 40
+        height: allLabels.length * 40
     };
 
     return(
@@ -299,7 +297,7 @@ const AllLabelsList: React.FC<IProps> = (
             style={listStyle}
             onClickCapture={onClickHandler}
         >
-            {(!imageData || getAllLabelsCount() === 0) ?
+            {allLabels.length === 0 ?
                 <EmptyLabelList
                     labelBefore={currentTexts?.drawFirstLabel || 'draw your first label'}
                     labelAfter={currentTexts?.noLabelsCreated || 'no labels created for this image yet'}
@@ -325,6 +323,7 @@ const mapDispatchToProps = {
 
 const mapStateToProps = (state: AppState) => ({
     activeLabelId: state.labels.activeLabelId,
+    selectedLabelIds: state.labels.selectedLabelIds,
     highlightedLabelId: state.labels.highlightedLabelId,
     labelNames: state.labels.labels,
     imageAIStates: state.ai.imageAIStates,

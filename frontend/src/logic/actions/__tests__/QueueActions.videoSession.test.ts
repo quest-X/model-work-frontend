@@ -3,7 +3,7 @@ import {createStore} from 'redux';
 import {rootReducer} from '../../../store';
 import {addQueueItem, setActiveQueueItem} from '../../../store/queue/actionCreators';
 import {addVideoData, updateVideoMode} from '../../../store/video/actionCreators';
-import {updateImageData, updateImageDataById} from '../../../store/labels/actionCreators';
+import {updateImageData, updateImageDataById, updateLabelNames} from '../../../store/labels/actionCreators';
 import {LabelUtil} from '../../../utils/LabelUtil';
 import {QueueActions} from '../QueueActions';
 import {EditorModel} from '../../../staticModels/EditorModel';
@@ -305,11 +305,15 @@ describe('QueueActions video session ownership', () => {
         expect(activated?.fileData).toBeInstanceOf(File);
         expect(activated?.preExtractedFrames).toEqual(cached.map(image => image.fileData));
         expect(activated?.sessionId).toBeUndefined();
+        expect(dispatched(Action.SELECT_ALL_IMAGES)).toEqual([{
+            type: Action.SELECT_ALL_IMAGES, payload: {selectAll: false},
+        }]);
         expect(FrameExtractorService.openSession).not.toHaveBeenCalled();
     });
 
     it('saves edits made while a new video session is preparing instead of the invocation snapshot', async () => {
-        const item = makeQueueItem();
+        const nextLabels = [{id: 'next-label', name: 'Next class'}];
+        const item = makeQueueItem({labelNames: nextLabels});
         const previous = makeQueueItem({id: 'video-old'});
         const current = ImageDataUtil.createImageDataFromFileData(new File(['pixels'], 'current.jpg'));
         const liveStore = createStore(rootReducer);
@@ -330,10 +334,16 @@ describe('QueueActions video session ownership', () => {
         const edited = {...current, labelRects: [LabelUtil.createLabelRect(null,
             {x: 1, y: 2, width: 3, height: 4})]};
         liveStore.dispatch(updateImageDataById(current.id, edited));
+        const previousLabels = [{id: 'previous-label', name: 'Late edit'}];
+        liveStore.dispatch(updateLabelNames(previousLabels));
         opening.resolve(makeSessionResult('new-session'));
         await switching;
         expect(ImageRepository.saveFileCache).toHaveBeenCalledWith(previous.id, [edited]);
         expect(liveStore.getState().queue.activeQueueItemId).toBe(item.id);
+        expect(liveStore.getState().labels.labels).toEqual(nextLabels);
+        expect(liveStore.getState().queue.items.find(entry => entry.id === previous.id)?.labelNames).toEqual(previousLabels);
+        liveStore.dispatch(setActiveQueueItem(previous.id));
+        expect(liveStore.getState().labels.labels).toEqual(previousLabels);
     });
 
     it('uses the target queue item session instead of another video global', async () => {

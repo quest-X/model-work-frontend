@@ -22,14 +22,17 @@ export class VideoPrimaryRenderEngine extends PrimaryEditorRenderEngine {
         if (geometry !== this.nativeGeometry || video !== this.nativeVideo || video.style.position !== 'absolute') {
             const canvasBounds = this.canvas.getBoundingClientRect();
             const hostBounds = host.getBoundingClientRect();
-            Object.assign(video.style, {
+            const bounds = {
                 position: 'absolute',
                 left: `${canvasBounds.left - hostBounds.left + imageRect.x}px`,
                 top: `${canvasBounds.top - hostBounds.top + imageRect.y}px`,
                 width: `${imageRect.width}px`,
                 height: `${imageRect.height}px`,
                 maxWidth: 'none', maxHeight: 'none',
-            });
+            };
+            Object.assign(video.style, bounds);
+            const frameCanvas = host.querySelector<HTMLCanvasElement>('.VideoCanvas');
+            if (frameCanvas) Object.assign(frameCanvas.style, bounds);
             this.nativeGeometry = geometry;
             this.nativeVideo = video;
         }
@@ -39,13 +42,14 @@ export class VideoPrimaryRenderEngine extends PrimaryEditorRenderEngine {
     public drawImage(image: HTMLImageElement, imageRect: IRect) {
         if (!imageRect) return;
         const video = EditorModel.videoElement;
+        const capturedFrame = EditorModel.videoFrameCanvas;
         if (video && video.readyState >= 2) {
             if (this.positionNativeVideo(video, imageRect)) return;
             this.canvas.getContext('2d')?.drawImage(video, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
             return;
         }
-        if (video && EditorModel.videoFrameCanvas) {
-            this.canvas.getContext('2d')?.drawImage(EditorModel.videoFrameCanvas, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
+        if (video && capturedFrame) {
+            this.canvas.getContext('2d')?.drawImage(capturedFrame, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
             return;
         }
         const src = VideoSelector.isVideoPlaying()

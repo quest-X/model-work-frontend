@@ -1,5 +1,6 @@
 import {store} from '../../index';
 import {OverlayRenderEngine} from './OverlayRenderEngine';
+import {PolygonLabelRenderUtil} from './PolygonLabelRenderUtil';
 import {RectUtil} from '../../utils/RectUtil';
 import {updateCustomCursorStyle} from '../../store/general/actionCreators';
 import {CustomCursorStyle} from '../../data/enums/CustomCursorStyle';
@@ -274,34 +275,14 @@ export class PolygonRenderEngine extends BaseRenderEngine {
     private _overlayEngine: OverlayRenderEngine | null = null;
 
     private drawLabelText(labelPolygon: LabelPolygon, pathOnCanvas: IPoint[]): void {
-        let labelText = '';
-        if (labelPolygon.labelId) {
-            const labelName = LabelsSelector.getLabelNameById(labelPolygon.labelId);
-            if (labelName) labelText = labelName.name;
-        } else if (labelPolygon.suggestedLabel) {
-            labelText = labelPolygon.suggestedLabel;
-        }
-        if (!labelText || pathOnCanvas.length === 0) return;
-
-        const center: IPoint = pathOnCanvas.reduce(
-            (acc: IPoint, p: IPoint) => ({x: acc.x + p.x, y: acc.y + p.y}),
-            {x: 0, y: 0}
-        );
-        center.x /= pathOnCanvas.length;
-        center.y /= pathOnCanvas.length;
-
+        const labelText = PolygonLabelRenderUtil.getLabelText(labelPolygon, LabelsSelector.getLabelNames(),
+            store.getState().general?.language);
+        const labelBg = PolygonLabelRenderUtil.getLabelBounds(pathOnCanvas, labelText);
+        if (!labelBg) return;
         const fontSize = 12;
-        const textWidth = labelText.length * fontSize * 0.6;
-        const bgWidth = textWidth + 8;
-        const bgHeight = 16;
-        const labelBg: IRect = {
-            x: center.x - bgWidth / 2,
-            y: center.y - bgHeight / 2,
-            width: bgWidth,
-            height: bgHeight
-        };
 
         let bgColor = 'rgba(255, 255, 255, 0.8)';
+        let hasClassColor = false;
         const perClassColor = GeneralSelector.getEnablePerClassColorationStatus();
         if (perClassColor && labelPolygon.labelId) {
             const labelName = LabelsSelector.getLabelNameById(labelPolygon.labelId);
@@ -311,6 +292,7 @@ export class PolygonRenderEngine extends BaseRenderEngine {
                 const g = parseInt(hex.substring(2, 4), 16);
                 const b = parseInt(hex.substring(4, 6), 16);
                 bgColor = `rgba(${r}, ${g}, ${b}, 0.8)`;
+                hasClassColor = true;
             }
         }
 
@@ -320,7 +302,7 @@ export class PolygonRenderEngine extends BaseRenderEngine {
             labelText,
             fontSize,
             {x: labelBg.x + labelBg.width / 2, y: labelBg.y + labelBg.height / 2},
-            perClassColor ? '#FFFFFF' : '#000000',
+            hasClassColor ? '#FFFFFF' : '#000000',
             true,
             'center'
         );

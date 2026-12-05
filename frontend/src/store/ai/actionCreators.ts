@@ -65,11 +65,12 @@ export function updateSegmentationResults(segmentationResults: SegmentationResul
     }
 }
 
-export function removeSegmentationResultsByClassNames(classNames: string[]): AIActionTypes {
+export function removeSegmentationResultsByClassNames(classNames: string[], imageIds: string[]): AIActionTypes {
     return {
         type: Action.REMOVE_SEGMENTATION_RESULTS_BY_CLASS_NAMES,
         payload: {
-            classNames
+            classNames,
+            imageIds,
         }
     }
 }

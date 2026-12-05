@@ -6,9 +6,10 @@ import {store} from '../../../../index';
 import {LabelType} from '../../../../data/enums/LabelType';
 import {SmartAnnotationActions} from '../../../../logic/actions/SmartAnnotationActions';
 import {updateSmartAnnotationActiveStatus} from '../../../../store/general/actionCreators';
-import {updateActiveImageIndex, updateImageData, updateLabelNames} from '../../../../store/labels/actionCreators';
+import {updateActiveImageIndex, updateActiveLabelViewType, updateImageData, updateLabelNames} from '../../../../store/labels/actionCreators';
 import {ImageDataUtil} from '../../../../utils/ImageDataUtil';
 import {LabelUtil} from '../../../../utils/LabelUtil';
+import AllLabelsList from '../AllLabelsList/AllLabelsList';
 
 it('lists saved points and SAM prompts under point labels and leaves detection labels separate', () => {
     const pointName = {id: 'landmark', name: '关键点', color: '#ffffff'};
@@ -48,4 +49,45 @@ it('lists saved points and SAM prompts under point labels and leaves detection l
     expect(within(pointList).queryByText('SAM 负点')).not.toBeInTheDocument();
     expect(within(allList).queryByText('SAM 负点')).not.toBeInTheDocument();
     expect(SmartAnnotationActions.getPromptRects()).toHaveLength(1);
+});
+
+it('shows saved AI label eyes as visible when no visibility override exists', () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['image'], 'visibility-default.jpg'));
+    image.id = 'visibility-default-image';
+    image.labelRects = [{...LabelUtil.createLabelRect('cat', {x: 1, y: 1, width: 4, height: 4}),
+        isCreatedByAI: true}];
+    image.labelPolygons = [{...LabelUtil.createLabelPolygon('cat', [
+        {x: 1, y: 1}, {x: 5, y: 1}, {x: 5, y: 5},
+    ]), isCreatedByAI: true}];
+    store.dispatch(updateLabelNames([{id: 'cat', name: '猫', color: '#ff8800'}]));
+    expect(store.getState().ai.imageAIStates.has(image.id)).toBe(false);
+
+    const {container} = render(<Provider store={store}>
+        <AllLabelsList size={{width: 320, height: 300}} imageData={image}/>
+    </Provider>);
+    const eyes = container.querySelectorAll('.AllLabelsList img[alt="label is hidden"]');
+    expect(eyes).toHaveLength(2);
+    expect(Array.from(eyes, eye => eye.getAttribute('src'))).toEqual(['ico/eye.png', 'ico/eye.png']);
+});
+
+it('folds the open group into its next neighbor, or its previous neighbor at the end', () => {
+    store.dispatch(updateSmartAnnotationActiveStatus(false));
+    store.dispatch(updateActiveLabelViewType(LabelType.ALL));
+    render(<Provider store={store}><LabelsToolkit/></Provider>);
+    const all = screen.getByRole('button', {name: '查看全部'});
+    const point = screen.getByRole('button', {name: '点标签'});
+    const detection = screen.getByRole('button', {name: '检测标签'});
+    const segmentation = screen.getByRole('button', {name: '分割标签'});
+
+    fireEvent.click(all);
+    expect(all).toHaveAttribute('aria-expanded', 'false');
+    expect(point).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(point);
+    expect(detection).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(detection);
+    expect(segmentation).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(segmentation);
+    expect(segmentation).toHaveAttribute('aria-expanded', 'false');
+    expect(detection).toHaveAttribute('aria-expanded', 'true');
+    expect(store.getState().labels.activeLabelType).toBe(LabelType.RECT);
 });

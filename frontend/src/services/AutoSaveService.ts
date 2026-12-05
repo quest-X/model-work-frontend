@@ -16,7 +16,7 @@ import { TaskTracker } from './TaskTracker';
 import { TaskType } from '../store/tasks/types';
 import { LanguageConfig } from '../data/LanguageConfig';
 import {QueueItem, QueueItemType} from '../store/queue/types';
-import {ImageData} from '../store/labels/types';
+import {DepthEstimate, ImageData} from '../store/labels/types';
 import type {AppState} from '../store';
 import type {VideoData} from '../store/video/types';
 
@@ -98,6 +98,9 @@ const annotationFrameFor = (
     labelLines: image.labelLines || [],
     labelPolygons: image.labelPolygons || [],
     labelNameIds: image.labelNameIds || [],
+    isDeletedFrame: image.isDeletedFrame,
+    depthEstimate: image.depthEstimate,
+    digitClassification: image.digitClassification,
 });
 
 const queueAnnotationSnapshotsFor = (state: AppState): StoredQueueAnnotationSnapshot[] => {
@@ -125,7 +128,22 @@ const activeVideoQueueItemFor = (state: AppState, activeVideo: VideoData | null)
     );
 };
 
-/** Exact signature of every state field written by AutoSaveService. */
+const publishedDepthArrays = new WeakMap<Readonly<Uint16Array>, number>();
+let nextDepthArrayId = 0;
+
+const depthSignature = (depth: DepthEstimate | undefined) => {
+    if (!depth?.depthSamples) return depth;
+    // Inference publishes a fresh buffer for each result. Only the signature uses its identity.
+    const {depthSamples, ...estimate} = depth;
+    let sampleId = publishedDepthArrays.get(depthSamples);
+    if (sampleId === undefined) {
+        sampleId = ++nextDepthArrayId;
+        publishedDepthArrays.set(depthSamples, sampleId);
+    }
+    return {...estimate, depthSamples: sampleId};
+};
+
+/** Equality signature of every state field written by AutoSaveService. */
 export const buildPersistenceSignature = (state: AppState): string => {
     const activeVideo = state.video?.activeVideo;
     const activeVideoQueueItem = activeVideoQueueItemFor(state, activeVideo);
@@ -140,6 +158,7 @@ export const buildPersistenceSignature = (state: AppState): string => {
             activeLabelType: state.labels?.activeLabelType,
         },
         labels: state.labels?.labels || [],
+        legacyLabelNames: state.labels?.legacyLabelNames,
         images: (state.labels?.imagesData || []).map((image: ImageData, frameIndex: number) => ({
             frameIndex,
             id: image.id,
@@ -149,6 +168,9 @@ export const buildPersistenceSignature = (state: AppState): string => {
             labelLines: image.labelLines || [],
             labelPolygons: image.labelPolygons || [],
             labelNameIds: image.labelNameIds || [],
+            isDeletedFrame: image.isDeletedFrame,
+            depthEstimate: depthSignature(image.depthEstimate),
+            digitClassification: image.digitClassification,
         })),
         video: {
             isVideoMode: state.video?.isVideoMode || false,
@@ -169,7 +191,10 @@ export const buildPersistenceSignature = (state: AppState): string => {
         queue: {
             activeQueueItemId: state.queue?.activeQueueItemId || null,
             items: (state.queue?.items || []).map(normalizeQueueItem),
-            annotationSnapshots: queueAnnotationSnapshotsFor(state),
+            annotationSnapshots: queueAnnotationSnapshotsFor(state).map(snapshot => ({
+                ...snapshot,
+                frames: snapshot.frames.map(frame => ({...frame, depthEstimate: depthSignature(frame.depthEstimate)})),
+            })),
         },
         ai: {
             segmentationResults: state.ai?.segmentationResults || [],
@@ -460,6 +485,9 @@ export class AutoSaveService {
             labelLines: image.labelLines || [],
             labelPolygons: image.labelPolygons || [],
             labelNameIds: image.labelNameIds || [],
+            isDeletedFrame: image.isDeletedFrame,
+            depthEstimate: image.depthEstimate,
+            digitClassification: image.digitClassification,
         };
     }
 
@@ -486,6 +514,7 @@ export class AutoSaveService {
             projectName: state.general.projectData.name,
             images: storedImages,
             labelNames: state.labels.labels || [],
+            legacyLabelNames: state.labels.legacyLabelNames,
             currentImageIndex: state.labels.activeImageIndex,
             lastModified: Date.now(),
             version: '3.0.0-recovery',

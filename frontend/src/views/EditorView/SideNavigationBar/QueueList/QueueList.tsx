@@ -5,7 +5,6 @@ import { useDropzone } from 'react-dropzone';
 import { AppState } from '../../../../store';
 import {
     QueueItem,
-    QueueItemType,
     QueueItemStatus,
 } from '../../../../store/queue/types';
 import { ImageData } from '../../../../store/labels/types';
@@ -19,6 +18,8 @@ import {getQueueItemDisplayName} from '../../../../utils/QueueDisplayNameUtil';
 import {store} from '../../../../index';
 import {isDemoMode} from '../../../../demo/DemoMode';
 import {getDemoExampleName, getDemoExampleThumbnail, seedDemoExamples} from '../../../../demo/DemoExamples';
+import {TaskCardDetails} from '../TaskCardDetails';
+import {TaskEditTime} from '../TaskEditTime';
 import './QueueList.scss';
 
 // ============ QueueItemCard ============
@@ -30,16 +31,9 @@ interface CardProps {
     onSelect: (item: QueueItem) => void;
     onDelete?: (itemId: string) => void;
     nameOverride?: string;
-    statusOverride?: string;
 }
 
-const typeIconMap: Record<QueueItemType, string> = {
-    [QueueItemType.VIDEO]: '/ico/pictures.png',
-    [QueueItemType.IMAGE]: '/ico/camera.png',
-    [QueueItemType.FOLDER]: '/ico/files.png',
-};
-
-const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete, nameOverride, statusOverride }: CardProps) {
+const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ item, isActive, language, onSelect, onDelete, nameOverride }: CardProps) {
     const texts = LanguageConfig[language];
     const displayName = getQueueItemDisplayName(nameOverride ? {...item, name: nameOverride} : item, texts);
     const statusLabels: Record<QueueItemStatus, { className: string; label: string }> = {
@@ -57,31 +51,10 @@ const QueueItemCard: React.FC<CardProps> = React.memo(function QueueItemCard({ i
             onClick={() => onSelect(item)}
             title={item.error || displayName}
         >
-            <div className='card-thumbnail'>
-                {item.thumbnail ? (
-                    <img src={item.thumbnail} alt={displayName} draggable={false} />
-                ) : (
-                    <img
-                        className='type-icon-fallback'
-                        src={typeIconMap[item.type]}
-                        alt={item.type}
-                        draggable={false}
-                    />
-                )}
-                <img
-                    className='type-badge'
-                    src={typeIconMap[item.type]}
-                    alt={item.type}
-                    draggable={false}
-                />
-            </div>
-
-            <div className='card-info'>
-                <span className='card-name'>{displayName}</span>
-                <span className={classNames('card-status', statusInfo.className)}>
-                    {statusOverride || statusInfo.label}
-                </span>
-            </div>
+            <TaskCardDetails name={displayName} type={item.type} thumbnail={item.thumbnail}
+                statusClassName={statusInfo.className}
+                status={item.status !== QueueItemStatus.COMPLETED ? statusInfo.label :
+                    <TaskEditTime lastEditedAt={item.lastEditedAt} language={language}/>}/>
 
             {onDelete && <div
                 className='card-delete-btn'

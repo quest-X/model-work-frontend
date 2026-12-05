@@ -200,6 +200,7 @@ export const CallModelPopup: React.FC<IProps> = ({
         {renderDemoModelGroup('ultralytics/', 'Ultralytics')}
         {renderDemoModelGroup('Meta/', 'Meta')}
         {renderDemoModelGroup('PP-OCR', 'Baidu')}
+        {renderDemoModelGroup('MNIST-', 'ONNX Model Zoo')}
     </div>;
 
     // Existing model-family rendering intentionally keeps all platform branches together.

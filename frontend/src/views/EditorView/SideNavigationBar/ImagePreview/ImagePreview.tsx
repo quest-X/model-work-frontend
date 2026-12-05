@@ -6,7 +6,8 @@ import { ImageLoadManager } from "../../../../logic/imageRepository/ImageLoadMan
 import { IRect } from "../../../../interfaces/IRect";
 import { ISize } from "../../../../interfaces/ISize";
 import { ImageRepository } from "../../../../logic/imageRepository/ImageRepository";
-import { updateImageDataById, deleteImageById, deleteSelectedImages } from "../../../../store/labels/actionCreators";
+import {updateImageDataById} from "../../../../store/labels/actionCreators";
+import {ImageActions} from '../../../../logic/actions/ImageActions';
 import { ImageData } from "../../../../store/labels/types";
 import { FileUtil } from "../../../../utils/FileUtil";
 import { RectUtil } from "../../../../utils/RectUtil";
@@ -33,8 +34,6 @@ interface IProps {
     isMultiSelected?: boolean;
     isFirstSelected?: boolean;
     updateImageDataById: typeof updateImageDataById;
-    deleteImageById: typeof deleteImageById;
-    deleteSelectedImages: typeof deleteSelectedImages;
     language?: Language;
 }
 
@@ -387,13 +386,13 @@ export class ImagePreview extends React.Component<IProps, IState> {
                             />
                             <div
                                 className="DeleteButton"
+                                title={this.props.language === Language.CHINESE
+                                    ? '删除素材（⌘⇧⌫ / Ctrl+Shift+Backspace）'
+                                    : 'Remove media (⌘⇧⌫ / Ctrl+Shift+Backspace)'}
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    if (this.props.isMultiSelected && this.props.isFirstSelected) {
-                                        this.props.deleteSelectedImages();
-                                    } else {
-                                        this.props.deleteImageById(this.props.imageData.id);
-                                    }
+                                    ImageActions.deleteSelectedMedia(this.props.isMultiSelected && this.props.isFirstSelected
+                                        ? undefined : this.props.imageData.id);
                                 }}
                             >
                                 ✕
@@ -427,8 +426,6 @@ export class ImagePreview extends React.Component<IProps, IState> {
 
 const mapDispatchToProps = {
     updateImageDataById,
-    deleteImageById,
-    deleteSelectedImages
 };
 
 const mapStateToProps = (state: AppState) => ({language: state.general.language});

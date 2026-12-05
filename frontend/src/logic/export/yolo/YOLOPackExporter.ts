@@ -77,7 +77,7 @@ const buildLabelFileContent = (
 
 export class YOLOPackExporter {
     public static export(mode: 'simple' | 'complete' = 'complete'): void {
-        const allImagesData: ImageData[] = LabelsSelector.getImagesData();
+        const allImagesData: ImageData[] = LabelsSelector.getExportableImages();
         const labelNames: LabelName[] = LabelsSelector.getLabelNames();
 
         const hasPolygons = allImagesData.some(img => img.labelPolygons.length > 0);
@@ -114,7 +114,7 @@ export class YOLOPackExporter {
         }
 
         const folderName = ExporterUtil.getExportFileName('yolo_train');
-        resolveExportImageFiles(allImagesData, activeVideo)
+        resolveExportImageFiles(LabelsSelector.getImagesData(), activeVideo)
             .then(imageFileMap => {
                 const missing = allImagesData.filter(img =>
                     (img.labelRects.length > 0 || img.labelPolygons.length > 0) &&

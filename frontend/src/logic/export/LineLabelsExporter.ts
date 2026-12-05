@@ -17,7 +17,7 @@ export class LineLabelsExporter {
     }
 
     private static exportAsCSV(): void {
-        const content: string = LabelsSelector.getImagesData()
+        const content: string = LabelsSelector.getExportableImages()
             .map((imageData: ImageData) => {
                 return LineLabelsExporter.wrapLineLabelsIntoCSV(imageData)})
             .filter((imageLabelData: string) => {

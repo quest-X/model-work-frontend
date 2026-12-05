@@ -31,9 +31,13 @@ import {VideoSelector} from '../../../store/selectors/VideoSelector';
 import {ImageActions} from '../../../logic/actions/ImageActions';
 import {RectLabelSelectOverlay} from './RectLabelSelectOverlay';
 import {PosePointLabelSelectOverlay} from './PosePointLabelSelectOverlay';
+import {PolygonLabelSelectOverlay} from './PolygonLabelSelectOverlay';
+import {Language} from '../../../data/LanguageConfig';
+import {AllLabelsRenderEngine} from '../../../logic/render/AllLabelsRenderEngine';
 import {GeneralSelector} from '../../../store/selectors/GeneralSelector';
 import {updatePreventCustomCursorStatus} from '../../../store/general/actionCreators';
 import {AIState} from '../../../store/ai/types';
+import {BROWSER_DIGIT_MODEL} from '../../../demo/DemoInferenceCatalog';
 
 interface IProps {
     size: ISize;
@@ -46,6 +50,7 @@ interface IProps {
     imageDragMode: boolean;
     zoom: number;
     labelNames?: LabelName[];
+    language?: Language;
     activeLabelViewType?: LabelType;
     imageAIStates?: AIState['imageAIStates'];
     enablePerClassColoration?: boolean;
@@ -440,36 +445,79 @@ export class Editor extends React.Component<IProps, IState> {
             // labelId 为空表示选择 none：清除已指定标签和 AI 建议标签。
             labelRects: this.props.imageData.labelRects.map(labelRect =>
                 labelRect.id === rectId
-                    ? {...labelRect, labelId: labelId || null, suggestedLabel: null}
+                    ? {...labelRect, labelId: labelId || null, suggestedLabel: null,
+                        confidence: labelRect.annotationModel === BROWSER_DIGIT_MODEL && labelRect.labelId !== (labelId || null)
+                            ? undefined : labelRect.confidence}
                     : labelRect
             )
         };
         this.props.updateImageDataById(this.props.imageData.id, newImageData);
+        if (EditorModel.playbackImageData?.id === newImageData.id) {
+            EditorModel.playbackImageData = newImageData;
+        }
+        EditorActions.fullRender();
         this.props.updateActiveLabelId?.(rectId);
     };
 
     private onPosePointLabelChange = (pointId: string, labelId: string) => {
         const imageData = this.props.imageData;
         if (!this.props.labelNames?.some(label => label.id === labelId)) return;
-        this.props.updateImageDataById(imageData.id, {
+        const updated: ImageData = {
             ...imageData,
             labelPoints: imageData.labelPoints.map(point => point.id === pointId
                 ? {...point, labelId, suggestedLabel: null}
                 : point),
-        });
+        };
+        this.props.updateImageDataById(imageData.id, updated);
+        if (EditorModel.playbackImageData?.id === imageData.id) {
+            EditorModel.playbackImageData = updated;
+        }
+        EditorActions.fullRender();
         this.props.updateActiveLabelId?.(pointId);
+    };
+
+    private onPolygonLabelChange = (polygonId: string, labelId: string) => {
+        if (labelId && !this.props.labelNames?.some(label => label.id === labelId)) return;
+        const imageData = this.props.imageData;
+        const updated = {
+            ...imageData,
+            labelPolygons: imageData.labelPolygons.map(polygon => polygon.id === polygonId
+                ? {...polygon, labelId: labelId || null, suggestedLabel: null}
+                : polygon),
+        };
+        this.props.updateImageDataById(imageData.id, updated);
+        if (EditorModel.playbackImageData?.id === imageData.id) EditorModel.playbackImageData = updated;
+        this.props.updateActiveLabelId?.(polygonId);
+    };
+
+    private getPolygonLabelSelectOverlay = () => {
+        const viewType = this.props.activeLabelViewType ?? this.props.activeLabelType;
+        const visible = (GeneralSelector.getSmartAnnotationActiveStatus() ||
+            viewType === LabelType.ALL || viewType === LabelType.POLYGON) &&
+            (this.props.imageAIStates?.get(this.props.imageData.id)?.segmentationLabelsVisible ?? true) &&
+            !GeneralSelector.getEraserMode() && !GeneralSelector.getTrackingMode() &&
+            !this.props.imageDragMode;
+        return <PolygonLabelSelectOverlay
+            editorData={EditorActions.getEditorData()}
+            labelPolygons={this.props.imageData.labelPolygons || []}
+            labelNames={this.props.labelNames || []}
+            language={this.props.language}
+            visible={visible}
+            onChange={this.onPolygonLabelChange}
+            onActivate={polygonId => this.props.updateActiveLabelId?.(polygonId)}
+            onInteractionChange={active => this.props.updatePreventCustomCursorStatus?.(active)}
+        />;
     };
 
     private getPosePointLabelSelectOverlay = () => {
         const viewType = this.props.activeLabelViewType ?? this.props.activeLabelType;
-        const visible = (viewType === LabelType.ALL || viewType === LabelType.POINT) &&
+        const visible = (GeneralSelector.getSmartAnnotationActiveStatus() ||
+            viewType === LabelType.ALL || viewType === LabelType.POINT) &&
             (this.props.imageAIStates?.get(this.props.imageData.id)?.aiLabelsVisible ?? true) &&
-            !GeneralSelector.getSmartAnnotationActiveStatus() &&
             !GeneralSelector.getEraserMode() &&
             !GeneralSelector.getTrackingMode() &&
             !this.props.imageDragMode;
         return <PosePointLabelSelectOverlay
-            canvas={EditorModel.canvas}
             editorData={EditorActions.getEditorData()}
             labelPoints={this.props.imageData.labelPoints || []}
             labelNames={this.props.labelNames || []}
@@ -477,6 +525,12 @@ export class Editor extends React.Component<IProps, IState> {
             onChange={this.onPosePointLabelChange}
             onActivate={pointId => this.props.updateActiveLabelId?.(pointId)}
             onInteractionChange={active => this.props.updatePreventCustomCursorStatus?.(active)}
+            onDragStart={(pointId, clientX, clientY) => {
+                const engine = EditorModel.supportRenderingEngine;
+                if (engine instanceof AllLabelsRenderEngine) {
+                    engine.startPosePointDragFromLabel(pointId, clientX, clientY);
+                }
+            }}
         />;
     };
 
@@ -484,8 +538,11 @@ export class Editor extends React.Component<IProps, IState> {
         const activeLabelViewType = this.props.activeLabelViewType ?? this.props.activeLabelType;
         const aiState = this.props.imageAIStates?.get(this.props.imageData.id);
         const visible =
-            (activeLabelViewType === LabelType.RECT || activeLabelViewType === LabelType.ALL) &&
-            (aiState?.aiLabelsVisible ?? true);
+            (GeneralSelector.getSmartAnnotationActiveStatus() ||
+                activeLabelViewType === LabelType.RECT || activeLabelViewType === LabelType.ALL) &&
+            (aiState?.aiLabelsVisible ?? true) &&
+            !GeneralSelector.getEraserMode() && !GeneralSelector.getTrackingMode() &&
+            !this.props.imageDragMode;
 
         // Keep both visual variants in RectLabelSelectOverlay. style 2 is primary;
         // change only this prop to 'style-1' when the transparent variant is requested.
@@ -494,6 +551,7 @@ export class Editor extends React.Component<IProps, IState> {
                 editorData={EditorActions.getEditorData()}
                 labelRects={this.props.imageData.labelRects || []}
                 labelNames={this.props.labelNames || []}
+                language={this.props.language}
                 enablePerClassColoration={this.props.enablePerClassColoration}
                 styleVariant='style-2'
                 visible={visible}
@@ -537,6 +595,7 @@ export class Editor extends React.Component<IProps, IState> {
                                     }}
                                 />
                                 {this.getRectLabelSelectOverlay()}
+                                {this.getPolygonLabelSelectOverlay()}
                                 {this.getPosePointLabelSelectOverlay()}
                                 {this.getOptionsPanels()}
                             </div>
@@ -577,6 +636,7 @@ const mapStateToProps = (state: AppState) => ({
     imageDragMode: state.general.imageDragMode,
     zoom: state.general.zoom,
     labelNames: state.labels.labels,
+    language: state.general.language,
     activeLabelViewType: state.labels.activeLabelViewType,
     imageAIStates: state.ai.imageAIStates,
     enablePerClassColoration: state.general.enablePerClassColoration

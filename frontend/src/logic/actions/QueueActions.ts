@@ -2,7 +2,7 @@ import { store } from '../../index';
 import { QueueItem, QueueItemType, QueueItemStatus } from '../../store/queue/types';
 import { ImageData } from '../../store/labels/types';
 import { setActiveQueueItem, updateQueueItem } from '../../store/queue/actionCreators';
-import { updateImageData, updateActiveImageIndex } from '../../store/labels/actionCreators';
+import { updateImageData, updateActiveImageIndex, selectAllImages } from '../../store/labels/actionCreators';
 import {
     addVideoData,
     removeVideoData,
@@ -21,6 +21,7 @@ import { FrameExtractorService } from '../../services/FrameExtractorService';
 import { getEngineBaseUrl } from '../../utils/DefaultBackendUrl';
 import {updateProjectData} from '../../store/general/actionCreators';
 import {isDemoMode} from '../../demo/DemoMode';
+import {RestoreFlag, UndoStack} from '../undo/UndoStack';
 
 type VideoRuntime = {
     sessionId?: string;
@@ -58,6 +59,7 @@ export class QueueActions {
         EditorModel.preloadedImageCache = new Map();
         EditorModel.videoFrameImage = null;
         EditorModel.playbackImageData = null;
+        EditorModel.latestImagesData = null;
     }
 
     private static async reopenVideoRuntime(targetItem: QueueItem): Promise<VideoRuntime> {
@@ -297,6 +299,7 @@ export class QueueActions {
         QueueActions.activateVideoData(videoData, store.getState().video);
         ImageRepository.setActiveFileId(targetItem.id);
         QueueActions.restoreVideoImages(targetItem, cachedData);
+        store.dispatch(selectAllImages(false));
     }
 
     private static prepareNonVideoSwitch(targetItem: QueueItem, cachedData: ImageData[] | null): PreparedQueueSwitch {
@@ -313,7 +316,8 @@ export class QueueActions {
         store.dispatch(updateVideoMode(false));
         ImageRepository.setActiveFileId(targetItem.id);
         store.dispatch(updateImageData(imagesData));
-        store.dispatch(updateActiveImageIndex(0));
+        store.dispatch(selectAllImages(false));
+        store.dispatch(updateActiveImageIndex(imagesData.length ? 0 : null));
     }
 
     private static updateProjectName(targetItem: QueueItem): void {
@@ -361,25 +365,31 @@ export class QueueActions {
                 const imagesToSave = commitState.queue.activeQueueItemId === currentFileId
                     ? commitState.labels.imagesData
                     : currentImagesData;
-                if (imagesToSave.length > 0) {
+                if (imagesToSave.length > 0 || commitState.queue.activeQueueItemId === currentFileId) {
                     ImageRepository.saveFileCache(currentFileId, imagesToSave);
                 }
             }
 
             // No await is allowed inside this commit block: the old editor remains
             // intact until every resource needed by the new target is ready.
-            ImageRepository.clearCurrentDisplay();
-            store.dispatch(updateImageData([]));
-            store.dispatch(updateActiveImageIndex(0));
-            store.dispatch(setActiveQueueItem(targetItem.id));
-            store.dispatch(updateQueueItem(targetItem.id, {status: QueueItemStatus.PROCESSING}));
+            const wasRestoring = RestoreFlag.get();
+            RestoreFlag.set(true);
+            if (store.getState().queue.activeQueueItemId !== targetItem.id) UndoStack.clear();
+            try {
+                ImageRepository.clearCurrentDisplay();
+                store.dispatch(updateImageData([]));
+                store.dispatch(updateActiveImageIndex(0));
+                store.dispatch(setActiveQueueItem(targetItem.id));
+                store.dispatch(updateQueueItem(targetItem.id, {status: QueueItemStatus.PROCESSING}));
 
-            const cachedData = ImageRepository.restoreFileCache(targetItem.id);
-
-            if (prepared.kind === 'video') {
-                QueueActions.commitVideoSwitch(prepared.video, cachedData);
-            } else {
-                QueueActions.switchToNonVideo(targetItem, cachedData || prepared.images);
+                const cachedData = ImageRepository.restoreFileCache(targetItem.id);
+                if (prepared.kind === 'video') {
+                    QueueActions.commitVideoSwitch(prepared.video, cachedData);
+                } else {
+                    QueueActions.switchToNonVideo(targetItem, cachedData || prepared.images);
+                }
+            } finally {
+                RestoreFlag.set(wasRestoring);
             }
 
             QueueActions.updateProjectName(targetItem);

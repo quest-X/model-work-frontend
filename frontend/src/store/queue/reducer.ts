@@ -12,7 +12,10 @@ const initialState: QueueState = {
 
 const prependQueueItems = (incoming: QueueItem[], current: QueueItem[]): QueueItem[] => {
     const items = new Map<string, QueueItem>();
-    for (const item of incoming) items.set(item.id, item);
+    const previous = new Map(current.map(item => [item.id, item]));
+    for (const item of incoming) {
+        items.set(item.id, {...item, labelNames: item.labelNames ?? previous.get(item.id)?.labelNames});
+    }
     for (const item of current) {
         if (!items.has(item.id)) items.set(item.id, item);
     }

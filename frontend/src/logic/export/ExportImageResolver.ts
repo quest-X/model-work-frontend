@@ -19,7 +19,7 @@ export const resolveExportImageFiles = async (
     if (preExtractedFrames?.length) {
         allImagesData.forEach((img, idx) => {
             const f = preExtractedFrames[idx];
-            if (f) map.set(img.id, f);
+            if (f && !img.isDeletedFrame) map.set(img.id, f);
         });
         return map;
     }
@@ -27,7 +27,7 @@ export const resolveExportImageFiles = async (
     if (activeVideo.sessionId) {
         const annotated = allImagesData
             .map((img, idx) => ({img, idx}))
-            .filter(({img}) => img.labelRects.length > 0 || img.labelPolygons.length > 0);
+            .filter(({img}) => !img.isDeletedFrame && (img.labelRects.length > 0 || img.labelPolygons.length > 0));
 
         const ranges: {start: number; end: number; indices: Set<number>}[] = [];
         for (const {idx} of annotated) {

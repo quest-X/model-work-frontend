@@ -1,8 +1,11 @@
 import {ImageData, LabelName} from '../../store/labels/types';
+import type {InferenceResultsPatch} from '../../store/ai/types';
 
 export interface UndoSnapshot {
     imagesData: ImageData[];
     labels: LabelName[];
+    activeImageIndex?: number | null;
+    inferenceResultsPatch?: InferenceResultsPatch;
 }
 
 const MAX_STACK_SIZE = 100;

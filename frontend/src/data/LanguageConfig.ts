@@ -272,9 +272,13 @@ export interface LanguageTexts {
         context: string;
         editor: string;
         popup: string;
+        video: string;
         polygonAutocomplete: string;
         cancelPolygonDrawing: string;
         deleteSelectedLabel: string;
+        clearSelectedMediaAnnotations: string;
+        deleteSelectedMedia: string;
+        undo: string;
         loadPreviousImage: string;
         loadNextImage: string;
         zoomIn: string;
@@ -282,6 +286,8 @@ export interface LanguageTexts {
         moveImage: string;
         switchImage: string;
         selectAll: string;
+        playPauseVideo: string;
+        stepVideoTenFrames: string;
         save: string;
         selectLabel: string;
         exitPopup: string;
@@ -458,8 +464,11 @@ export interface LanguageTexts {
     aiInference: {
         inProgress: string;
         completed: string;
+        partial: string;
         failed: string;
         cancelled: string;
+        modelUnavailable: string;
+        serviceUnavailable: string;
         preparingModel: string;
         processing: string;
         modelProgress: string;
@@ -793,16 +802,22 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
             context: '环境',
             editor: '编辑器',
             popup: '弹窗',
+            video: '视频',
             polygonAutocomplete: '多边形自动完成',
             cancelPolygonDrawing: '取消多边形绘制',
             deleteSelectedLabel: '删除选中的标签',
+            clearSelectedMediaAnnotations: '清除所选素材的标签与推理结果',
+            deleteSelectedMedia: '删除选中的图片或视频帧',
+            undo: '撤销上一次编辑',
             loadPreviousImage: '加载上一张图像',
             loadNextImage: '加载下一张图像',
             zoomIn: '放大',
             zoomOut: '缩小',
             moveImage: '移动画布',
-            switchImage: '切换上/下一张',
-            selectAll: '全选图片',
+            switchImage: '切换上一张／下一张图片或视频帧',
+            selectAll: '全选图片或视频帧',
+            playPauseVideo: '播放／暂停',
+            stepVideoTenFrames: '后退／前进 10 帧',
             save: '保存项目',
             selectLabel: '选择标签',
             exitPopup: '退出弹窗'
@@ -979,8 +994,11 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         aiInference: {
             inProgress: 'AI 推理中',
             completed: '推理完成',
+            partial: '推理部分完成',
             failed: '推理失败',
-            cancelled: '已取消',
+            cancelled: '推理已停止',
+            modelUnavailable: '模型加载失败',
+            serviceUnavailable: '推理服务不可用',
             preparingModel: '正在准备模型',
             processing: '正在处理',
             modelProgress: '模型 {current}/{total}',
@@ -1310,16 +1328,22 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
             context: 'Context',
             editor: 'Editor',
             popup: 'Popup',
+            video: 'Video',
             polygonAutocomplete: 'Polygon autocomplete',
             cancelPolygonDrawing: 'Cancel polygon drawing',
             deleteSelectedLabel: 'Delete currently selected label',
+            clearSelectedMediaAnnotations: 'Clear labels and inference results from selected media',
+            deleteSelectedMedia: 'Remove selected images or video frames',
+            undo: 'Undo last edit',
             loadPreviousImage: 'Load previous image',
             loadNextImage: 'Load next image',
             zoomIn: 'Zoom in',
             zoomOut: 'Zoom out',
             moveImage: 'Pan canvas',
-            switchImage: 'Previous / next image',
-            selectAll: 'Select all images',
+            switchImage: 'Previous / next image or video frame',
+            selectAll: 'Select all images or video frames',
+            playPauseVideo: 'Play / pause',
+            stepVideoTenFrames: 'Step backward / forward 10 frames',
             save: 'Save project',
             selectLabel: 'Select Label',
             exitPopup: 'Exit popup'
@@ -1496,8 +1520,11 @@ export const LanguageConfig: Record<Language, LanguageTexts> = {
         aiInference: {
             inProgress: 'AI Inference in Progress',
             completed: 'Inference Completed',
+            partial: 'Inference Partially Completed',
             failed: 'Inference Failed',
-            cancelled: 'Cancelled',
+            cancelled: 'Inference Stopped',
+            modelUnavailable: 'could not load the model',
+            serviceUnavailable: 'inference service unavailable',
             preparingModel: 'Preparing model',
             processing: 'Processing',
             modelProgress: 'Model {current}/{total}',

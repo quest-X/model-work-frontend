@@ -51,7 +51,7 @@ export class RectLabelsExporter {
 
     private static async exportAsYOLO(mode: ExportMode): Promise<void> {
         const zip = new JSZip();
-        const imagesData = LabelsSelector.getImagesData();
+        const imagesData = LabelsSelector.getExportableImages();
 
         if (mode === 'complete') {
             const split = DatasetSplitUtil.split(imagesData);
@@ -178,7 +178,7 @@ export class RectLabelsExporter {
 
     private static async exportAsVOC(mode: ExportMode): Promise<void> {
         const zip = new JSZip();
-        const imagesData = LabelsSelector.getImagesData();
+        const imagesData = LabelsSelector.getExportableImages();
 
         if (mode === 'complete') {
             const split = DatasetSplitUtil.split(imagesData);
@@ -282,7 +282,7 @@ export class RectLabelsExporter {
 
 
     private static async exportAsCSV(mode: ExportMode): Promise<void> {
-        const imagesData = LabelsSelector.getImagesData();
+        const imagesData = LabelsSelector.getExportableImages();
 
         if (mode === 'complete') {
             const zip = new JSZip();

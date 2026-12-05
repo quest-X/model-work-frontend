@@ -9,7 +9,7 @@ import {LabelType} from "../../data/enums/LabelType";
 import {updateFullImageInferenceStatus, addInferenceHistory, toggleImageAILabelsVisibility, updateSegmentationResults} from "../../store/ai/actionCreators";
 import {submitNewNotification, deleteNotificationById, updateNotificationById} from "../../store/notifications/actionCreators";
 import {updatePerClassColorationStatus} from "../../store/general/actionCreators";
-import {NotificationUtil} from "../../utils/NotificationUtil";
+import {InferenceModelInfo, NotificationUtil} from "../../utils/NotificationUtil";
 import {LabelUtil} from "../../utils/LabelUtil";
 import {IRect} from "../../interfaces/IRect";
 import {LanguageConfig} from "../../data/LanguageConfig";
@@ -18,13 +18,12 @@ import {EditorActions} from "./EditorActions";
 import {EditorModel} from "../../staticModels/EditorModel";
 import {TaskTracker} from "../../services/TaskTracker";
 import {TaskType} from "../../store/tasks/types";
-import {captureBrowserVideoFrames} from "./BrowserVideoFrameCapture";
+import {captureVideoFramesInBackground} from "./BrowserVideoFrameCapture";
 import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
 import {isDemoMode} from '../../demo/DemoMode';
 import {getBrowserDetector} from '../../demo/BrowserObjectDetector';
 
-const detectionProgressModel = (): string | undefined => {
-    const model = isDemoMode ? getBrowserDetector() : ActiveModel.getDetection();
+const detectionProgressModel = (model = isDemoMode ? getBrowserDetector() : ActiveModel.getDetection()): string | undefined => {
     return model ? formatModelDisplay(model) : undefined;
 };
 
@@ -68,7 +67,7 @@ function flushPendingImageUpdates(): void {
     let modified = false;
     for (let i = 0; i < current.length; i++) {
         const next = pendingImageUpdates.get(current[i].id);
-        if (next) {
+        if (next && !current[i].isDeletedFrame) {
             current[i] = next;
             modified = true;
         }
@@ -104,13 +103,6 @@ export class AIDetectionActions {
         }
     }
 
-    private static restoreCapturedVideo(video: HTMLVideoElement, originalTime: number, capturedTime?: number): void {
-        if (video && video === EditorModel.videoElement && capturedTime !== undefined
-            && video.currentTime === capturedTime && Math.abs(video.currentTime - originalTime) > 0.001) {
-            video.currentTime = originalTime;
-        }
-    }
-
     /** Flush hook for callers that finish a streaming batch. */
     public static flushPendingImageUpdates(): void {
         forceFlushPendingImageUpdates();
@@ -120,11 +112,17 @@ export class AIDetectionActions {
      * 执行全图目标检测
      * @param imageData 当前图片数据
      */
-    public static detectObjects(imageData: ImageData, modelIndex?: number, modelCount?: number): void {
-        // 检测功能独立运行，不受分割功能开关状态影响
+    public static detectObjects(imageData: ImageData, modelIndex?: number, modelCount?: number, modelName?: string): void {
+        const model: InferenceModelInfo = {
+            inferenceModel: detectionProgressModel(modelName), inferenceTask: 'detect', modelIndex, modelCount,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
+        };
 
-        // 检查检测API是否可用
         if (!DetectionAPIDetector.isEnabled()) {
+            const reason = LanguageConfig[store.getState().general.language].aiInference.serviceUnavailable;
+            store.dispatch(updateFullImageInferenceStatus(false));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                {succeeded: 0, failed: 1, reason}, model)));
             window.dispatchEvent(new CustomEvent('singleInferenceComplete', {
                 detail: {imageId: imageData.id, success: false, count: 0}
             }));
@@ -132,9 +130,7 @@ export class AIDetectionActions {
         }
 
         // 创建检测进度通知
-        const progressNotification = NotificationUtil.createInferenceProgressNotification({
-            inferenceModel: detectionProgressModel(), inferenceTask: 'detect', modelIndex, modelCount,
-        });
+        const progressNotification = NotificationUtil.createInferenceProgressNotification(model);
         store.dispatch(submitNewNotification(progressNotification));
 
         // 获取国际化文本
@@ -187,24 +183,14 @@ export class AIDetectionActions {
                             results.length
                         );
                         store.dispatch(updateNotificationById(progressNotification.id, completedNotification));
+                        const successNotification = NotificationUtil.createInferenceResultNotification(
+                            {succeeded: 1, failed: 0, outputCount: results.length}, progressNotification);
 
                         // 延迟显示成功通知，但缩短时间
                         setTimeout(() => {
                             // 删除进度通知
                             store.dispatch(deleteNotificationById(progressNotification.id));
 
-                            const totalTime = ((Date.now() - progressNotification.startTime) / 1000).toFixed(2);
-
-                            // 显示成功通知（重新读语言 — 推理期间用户可能切换了）
-                            const langNow = store.getState().general.language;
-                            const textsNow = LanguageConfig[langNow];
-                            const successNotification = NotificationUtil.createInferenceResultNotification(
-                                'completed', textsNow.notifications.detectionCompletedMessage
-                                    .replace('{count}', String(results.length))
-                                    .replace('{time}', totalTime)
-                            );
-                            successNotification.i18nDescription = 'notifications.detectionCompletedMessage';
-                            successNotification.i18nParams = { count: String(results.length), time: totalTime };
                             store.dispatch(submitNewNotification(successNotification));
                         }, 800); // 减少延迟时间
                     });
@@ -234,7 +220,8 @@ export class AIDetectionActions {
                     const langNow = store.getState().general.language;
                     const textsNow = LanguageConfig[langNow];
                     const errorNotification = NotificationUtil.createInferenceResultNotification(
-                        'failed', error.message || textsNow.notifications.detectionFailedMessage
+                        {succeeded: 0, failed: 1, reason: error.message || textsNow.notifications.detectionFailedMessage},
+                        progressNotification
                     );
                     store.dispatch(submitNewNotification(errorNotification));
 
@@ -273,8 +260,9 @@ export class AIDetectionActions {
             processedUnits?: number, totalUnits?: number) => void;
         t: () => typeof LanguageConfig[keyof typeof LanguageConfig];
         counters: { success: number; fail: number; objects: number };
+        finishedFrames: Set<number>;
     }): Promise<boolean> {
-        const { sessionId, frameQueue, notify, t, counters } = args;
+        const { sessionId, frameQueue, notify, t, counters, finishedFrames } = args;
         if (frameQueue.length === 0) return true;
 
         const byIdx = new Map(frameQueue.map(q => [q.frameIdx, q.imageData]));
@@ -309,9 +297,10 @@ export class AIDetectionActions {
                                 resolve(true);
                                 return;
                             }
-                            done++;
                             const img = byIdx.get(f.frame_idx);
-                            if (!img) return;
+                            if (!img || finishedFrames.has(f.frame_idx)) return;
+                            finishedFrames.add(f.frame_idx);
+                            done++;
                             if (f.error || !f.detections) {
                                 counters.fail++;
                                 store.dispatch(addInferenceHistory(img.id, 0, false, 'detection'));
@@ -386,23 +375,24 @@ export class AIDetectionActions {
      *     - fast_ffmpeg_mode (full-load): uses preExtractedFrames JPEGs directly as Blobs
      *     - fast_ffmpeg_mode (on-demand): fetches frame batches from backend via sessionId
      *     - raw_browser_mode fallback: seek + capture from <video> element one by one
-     *   Phase 2: 4-way concurrent inference (withConcurrency, verified safe)
-     *   Phase 3: Single Redux dispatch to batch-write all results
+     *   Phase 2: Infer the captured frames before starting the next batch
      *
      * Image mode:
      *   4-way concurrent inference -> batch write
      */
-    private static async validateBatchRequest(images: ImageData[]): Promise<boolean> {
-        if (!DetectionAPIDetector.isEnabled() || images.length === 0) return false;
+    private static async validateBatchRequest(images: ImageData[], model: InferenceModelInfo): Promise<boolean> {
+        if (images.length === 0) return false;
         try {
+            if (!DetectionAPIDetector.isEnabled()) {
+                throw new Error(LanguageConfig[store.getState().general.language].aiInference.serviceUnavailable);
+            }
             await DetectionAPIDetector.validateAnnotationTargets();
             return true;
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             store.dispatch(updateFullImageInferenceStatus(false));
-            store.dispatch(submitNewNotification(NotificationUtil.createErrorNotification({
-                header: '无法开始推理', description: reason,
-            })));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                {succeeded: 0, failed: images.length, reason}, model)));
             window.dispatchEvent(new CustomEvent('batchInferenceComplete', {detail: {
                 count: 0, failed: images.length, total: images.length, boxes: 0, cancelled: false, reason,
             }}));
@@ -412,8 +402,11 @@ export class AIDetectionActions {
 
     // eslint-disable-next-line complexity
     public static async detectBatch(imagesToDetect: ImageData[], isBatch: boolean = true,
-        modelIndex?: number, modelCount?: number): Promise<void> {
-        if (!await this.validateBatchRequest(imagesToDetect)) return;
+        modelIndex?: number, modelCount?: number, modelName?: string): Promise<void> {
+        const model: InferenceModelInfo = {inferenceModel: detectionProgressModel(modelName), modelIndex, modelCount,
+            inferenceTask: 'detect', inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
+            startTime: Date.now()};
+        if (!await this.validateBatchRequest(imagesToDetect, model)) return;
         const replaceAI = DetectionAPIDetector.hasAnnotationTargets();
 
         const startTime = Date.now();
@@ -422,11 +415,12 @@ export class AIDetectionActions {
         let totalObjects = 0;
         let successCount = 0;
         let failCount = 0;
+        let skipped = 0;
 
         console.log('[BatchDetect] Starting', { total });
 
         const progressNotification = NotificationUtil.createInferenceProgressNotification({
-            inferenceModel: detectionProgressModel(), inferenceTask: 'detect', modelIndex, modelCount,
+            ...model, inferenceTask: 'detect',
             inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
         });
         store.dispatch(submitNewNotification(progressNotification));
@@ -487,11 +481,11 @@ export class AIDetectionActions {
             const imageQueue = isBatch && !replaceAI
                 ? imagesToDetect.filter(img => !img.labelRects.some((r: LabelRect) => r.isCreatedByAI))
                 : imagesToDetect;
-            successCount = total - imageQueue.length;
+            successCount = skipped = total - imageQueue.length;
 
             this.showDetectionLabels();
 
-            const BATCH_SIZE = 8;
+            const BATCH_SIZE = isDemoMode ? 1 : 8;
             let processed = 0;
             for (let chunkStart = 0; chunkStart < imageQueue.length; chunkStart += BATCH_SIZE) {
                 if (this.isCancelled()) break;
@@ -500,6 +494,7 @@ export class AIDetectionActions {
                 const filenames = chunk.map(img => img.fileData?.name || 'image.jpg');
                 try {
                     const batchResults = await DetectionAPIDetector.predictBatchFromBlobs(blobs, filenames);
+                    if (isDemoMode && this.isCancelled()) break;
                     // 逐张落地结果，保持和原路径相同的 Redux 写入语义
                     for (let i = 0; i < chunk.length; i++) {
                         const imageData = chunk[i];
@@ -541,7 +536,7 @@ export class AIDetectionActions {
                 return frameQueue;
             };
             const frameQueue = selectFrames();
-            successCount = total - frameQueue.length;
+            successCount = skipped = total - frameQueue.length;
 
             const captureTotal = frameQueue.length;
             console.log('[BatchDetect] Frame queue:', { captureTotal, skipped: total - captureTotal });
@@ -550,6 +545,8 @@ export class AIDetectionActions {
                 store.dispatch(deleteNotificationById(progressNotification.id));
                 store.dispatch(updateFullImageInferenceStatus(false));
                 task.complete();
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    {succeeded: 0, failed: 0, skipped}, progressNotification)));
                 return;
             }
 
@@ -558,7 +555,8 @@ export class AIDetectionActions {
             let pending = frameQueue;
             if (sessionId) {
                 const counters = { success: successCount, fail: failCount, objects: totalObjects };
-                const handled = await this.streamDetectViaSession({ sessionId, frameQueue, notify, t, counters });
+                const finishedFrames = new Set<number>();
+                const handled = await this.streamDetectViaSession({ sessionId, frameQueue, notify, t, counters, finishedFrames });
                 successCount = counters.success;
                 failCount = counters.fail;
                 totalObjects = counters.objects;
@@ -567,17 +565,15 @@ export class AIDetectionActions {
                 } else {
                     console.warn('[BatchDetect] detect-session 流不可用，回退逐帧 blob 路径');
                     forceFlushPendingImageUpdates();
-                    const latest = store.getState().labels.imagesData;
-                    const doneIds = new Set(
-                        latest.filter(im => !replaceAI && im.labelRects.some((r: LabelRect) => r.isCreatedByAI)).map(im => im.id)
-                    );
-                    pending = frameQueue.filter(q => !doneIds.has(q.imageData.id));
+                    pending = frameQueue.filter(q => !finishedFrames.has(q.frameIdx));
                 }
             }
             const allPending = pending;
             const overallTotal = allPending.length;
-            for (let offset = 0; offset < overallTotal && !this.isCancelled(); offset += 4) {
-                const batch = allPending.slice(offset, offset + 4);
+            // Short clips finish capture before inference; longer videos retain at most 128 JPEG blobs.
+            const videoCaptureBatchSize = 128;
+            for (let offset = 0; offset < overallTotal && !this.isCancelled(); offset += videoCaptureBatchSize) {
+                const batch = allPending.slice(offset, offset + videoCaptureBatchSize);
                 const pendingTotal = batch.length;
 
                 const capturePendingFrames = async (): Promise<Array<Blob | null>> => {
@@ -592,9 +588,9 @@ export class AIDetectionActions {
                         for (let i = 0; i < pendingTotal; i++) {
                             if (this.isCancelled()) { console.log('[Capture] 用户取消,中止按需取帧'); break; }
                             const { frameIdx } = batch[i];
-                            const pct = Math.round((i / pendingTotal) * 33);
+                            const pct = Math.round(((offset + i) / overallTotal) * 33);
                             notify(1,
-                                `${t().aiInference.steps.captureFrame} (${i + 1}/${pendingTotal})`,
+                                `${t().aiInference.steps.captureFrame} (${offset + i + 1}/${overallTotal})`,
                                 `${pct}% — frame ${frameIdx}`
                             );
                             try {
@@ -608,7 +604,7 @@ export class AIDetectionActions {
                     };
 
                     const captureBrowserFrames = async () => {
-                        capturedBlobs = await captureBrowserVideoFrames(
+                        capturedBlobs = await captureVideoFramesInBackground(
                             EditorModel.videoElement,
                             batch.map(({frameIdx}) => frameIdx),
                             fps,
@@ -657,6 +653,7 @@ export class AIDetectionActions {
                             const results = await DetectionAPIDetector.predictFromBlob(
                                 blob, `frame_${batch[i].frameIdx}.jpg`
                             );
+                            if (isDemoMode && this.isCancelled()) return null;
                             // 立即写入 Redux
                             this.applySingleResult(batch[i].imageData, results, batch[i].frameIdx);
                             totalObjects += results.length;
@@ -672,7 +669,7 @@ export class AIDetectionActions {
                 });
 
                 const videoSize = store.getState().video?.activeVideo?.videoSize;
-                const concurrency = computeBatchConcurrency(videoSize?.width || 0, videoSize?.height || 0);
+                const concurrency = isDemoMode ? 1 : computeBatchConcurrency(videoSize?.width || 0, videoSize?.height || 0);
                 console.log(`[Inference] concurrency=${concurrency} (videoSize=${videoSize?.width}x${videoSize?.height})`);
                 await this.withConcurrency(tasks, concurrency, (done, ttl) => {
                     const pct = Math.round(((offset + done) / overallTotal) * 100);
@@ -704,7 +701,8 @@ export class AIDetectionActions {
             // （wasCancelled=true 时面板那边已经 dispatch 过 TASK_CANCEL，下面这次也是
             // 幂等的 — reducer 只是覆盖 status，cancelled 优先级高于 completed 的语义
             // 取决于谁后到。为避免被 complete() 反向覆盖成 completed，这里区分一下。）
-            const allFailed = !wasCancelled && failCount > 0 && successCount === 0;
+            const succeeded = successCount - skipped;
+            const allFailed = !wasCancelled && failCount > 0 && succeeded === 0;
             if (wasCancelled) {
                 // 由 panel × 触发的取消已经 dispatch TASK_CANCEL；非 panel 路径下也走 cancel。
                 task.cancel();
@@ -717,16 +715,11 @@ export class AIDetectionActions {
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
             console.log(`[BatchDetect] ${wasCancelled ? 'Cancelled' : 'Complete'}`, { totalTime: totalTime + 's', successCount, failCount, totalObjects });
 
-            const doneTexts = t();
-            const completionNotification = wasCancelled
-                ? NotificationUtil.createInferenceResultNotification('cancelled', doneTexts.taskManager.types.batchDetect)
-                : allFailed
-                ? NotificationUtil.createInferenceResultNotification('failed', doneTexts.notifications.modelInferenceError.description)
-                : NotificationUtil.createInferenceResultNotification('completed',
-                    store.getState().general.language === 'zh'
-                        ? `已处理 ${successCount} ${isVideo ? '帧' : '张'}，生成 ${totalObjects} 个检测框，耗时 ${totalTime} 秒`
-                        : `Processed ${successCount} ${isVideo ? 'frames' : 'images'}, generated ${totalObjects} boxes in ${totalTime}s`
-                );
+            const completionNotification = NotificationUtil.createInferenceResultNotification({
+                succeeded, failed: failCount, skipped, outputCount: totalObjects,
+                unprocessed: wasCancelled ? Math.max(0, total - successCount - failCount) : undefined,
+                reason: allFailed ? t().notifications.modelInferenceError.description : undefined,
+            }, progressNotification);
             store.dispatch(submitNewNotification(completionNotification));
 
             if (!store.getState().general.enablePerClassColoration) {
@@ -782,10 +775,6 @@ export class AIDetectionActions {
     ): void {
         if (!results || (results.length === 0 && !DetectionAPIDetector.hasAnnotationTargets())) return;
 
-        // 创建缺失标签
-        this.createMissingLabelsIfNeeded(results);
-
-        const updatedLabels: LabelName[] = store.getState().labels.labels;
         // 重新读取最新的 imageData（可能已被其他并发写入更新）。
         // 视频模式 frameIdx 即数组下标 — O(1)；find() 在 1.5 万帧视频上是 O(N)/帧。
         const currentImagesData: ImageData[] = store.getState().labels.imagesData;
@@ -794,6 +783,8 @@ export class AIDetectionActions {
             ? byIdx
             : currentImagesData.find(img => img.id === imageData.id);
         if (!currentImg) return;
+        this.createMissingLabelsIfNeeded(results);
+        const updatedLabels: LabelName[] = store.getState().labels.labels;
 
         // 保持原生推理结果：不做任何去重/过滤，所有模型输出的框原样入库。
         // 重复框（包括同帧高 IOU 重叠、手动框被覆盖、多次推理叠加）由用户自行决定如何处理。
@@ -880,11 +871,13 @@ export class AIDetectionActions {
         frameQueue: { frameIdx: number; imageData: ImageData }[],
         inferenceResults: Array<DetectionResult[] | null>
     ): void {
+        const currentImagesData: ImageData[] = [...store.getState().labels.imagesData];
+        const idToIdx = new Map(currentImagesData.map((image, index) => [image.id, index]));
         // 预先创建所有缺失的标签（合并所有结果中的类别名，一次性创建）
         const allClassNames = new Set<string>();
-        for (const results of inferenceResults) {
-            if (results) results.forEach(r => allClassNames.add(r.info.name));
-        }
+        frameQueue.forEach(({imageData}, index) => {
+            if (idToIdx.has(imageData.id)) inferenceResults[index]?.forEach(r => allClassNames.add(r.info.name));
+        });
         const existingLabels: LabelName[] = store.getState().labels.labels;
         const missingNames = [...allClassNames].filter(
             name => !existingLabels.some(e => e.name.toLowerCase() === name.toLowerCase())
@@ -895,11 +888,6 @@ export class AIDetectionActions {
 
         // 用最新的标签列表生成 LabelRects
         const updatedLabels: LabelName[] = store.getState().labels.labels;
-        const currentImagesData: ImageData[] = [...store.getState().labels.imagesData];
-
-        // 构建 imageId → imagesData 索引的 map 加速查找
-        const idToIdx = new Map<string, number>();
-        currentImagesData.forEach((img, idx) => idToIdx.set(img.id, idx));
 
         let modified = false;
 
@@ -972,7 +960,6 @@ export class AIDetectionActions {
      * 将检测结果转换为可编辑的标注框（异步版，单张检测用）
      */
     private static convertDetectionResultsToLabelRects(imageData: ImageData, results: DetectionResult[]): void {
-        this.createMissingLabelsIfNeeded(results);
         // 同步写入:调用方紧接着会 addInferenceHistory + fullRender,
         // 若用 queueMicrotask 会导致 fullRender 时 rects 还没进 store,出现渲染竞态。
         this.batchApplyResults(

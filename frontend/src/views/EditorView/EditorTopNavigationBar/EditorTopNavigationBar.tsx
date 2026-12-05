@@ -6,7 +6,7 @@ import classNames from 'classnames';
 import { AppState } from '../../../store';
 import { store } from '../../../index';
 import { connect } from 'react-redux';
-import { updateSmartAnnotationActiveStatus, updateCrossHairVisible, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateTrackingModeStatus, updateSamNegativeMode } from '../../../store/general/actionCreators';
+import { updateSmartAnnotationActiveStatus, updateCrossHairVisible, updateImageDragModeStatus, updateActivePopupType, updateCustomCursorStyle, updateEraserMode, updateTrackingModeStatus, updateSamNegativeMode, updateActiveDemoModelName } from '../../../store/general/actionCreators';
 import { PopupWindowType } from '../../../data/enums/PopupWindowType';
 import { CustomCursorStyle } from '../../../data/enums/CustomCursorStyle';
 import { ImageButton } from '../../Common/ImageButton/ImageButton';
@@ -26,7 +26,7 @@ import { AIDetectionActions } from '../../../logic/actions/AIDetectionActions';
 import { AISegmentationActions } from '../../../logic/actions/AISegmentationActions';
 import { DetectionAPIDetector } from '../../../ai/DetectionAPIDetector';
 import { getEngineBaseUrl } from '../../../utils/DefaultBackendUrl';
-import { ActiveModel } from '../../../ai/ActiveModel';
+import { ActiveModel, formatModelDisplay } from '../../../ai/ActiveModel';
 import { SmartAnnotationActions } from '../../../logic/actions/SmartAnnotationActions';
 import {recognizeCurrentImage} from '../../../logic/actions/BrowserOcrActions';
 import { AIModelsSelector } from '../../../store/selectors/AIModelsSelector';
@@ -38,14 +38,13 @@ import { getTimelineRange, FrameRange } from '../VideoTimeline/VideoTimeline';
 import { NotificationUtil } from '../../../utils/NotificationUtil';
 import { inferModelTaskFromName } from '../../../utils/ModelTaskUtil';
 import { isDemoMode } from '../../../demo/DemoMode';
-import {selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
-import {BROWSER_MODEL_STAGE_EVENT, BrowserModelStage} from '../../../demo/BrowserModelStage';
+import {BROWSER_DETECTION_MODEL, selectBrowserDetector} from '../../../demo/BrowserObjectDetector';
+import {BROWSER_MODEL_STAGE_EVENT, BrowserModelStage, yieldToBrowser} from '../../../demo/BrowserModelStage';
 import {BROWSER_SAM_MODEL} from '../../../demo/BrowserSam';
-import {DEMO_MODEL_SELECTED, demoInferenceModels, formatDemoModelName} from '../../../demo/DemoInferenceCatalog';
-import {runBrowserTask, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
-const imageHasLabels = (image: ImageData | null): boolean =>
-    (image?.labelRects?.length || 0) > 0 || (image?.labelPolygons?.length || 0) > 0;
-
+import {BROWSER_DIGIT_MODEL, BROWSER_OCR_MODEL, DEMO_MODEL_SELECTED, demoInferenceModels, formatDemoModelName, formatDemoModelSize, recommendedDemoModel} from '../../../demo/DemoInferenceCatalog';
+import {prepareDepthImage, runBrowserTask, BrowserTaskOutcome} from '../../../logic/actions/BrowserTaskActions';
+import {IndexedDBManager} from '../../../utils/IndexedDBManager';
+import type {PreparedBrowserImage} from '../../../demo/BrowserImagePreparation';
 const BUTTON_SIZE: ISize = { width: 30, height: 30 };
 const BUTTON_PADDING: number = 10;
 
@@ -131,6 +130,7 @@ interface IProps {
     addInferenceHistory: (imageId: string, detectedCount: number, success?: boolean) => void;
     imageDragMode: boolean;
     smartAnnotationActive: boolean;
+    activeDemoModelName: string;
     crossHairVisible: boolean;
     samNegativeMode: boolean;
     updateSamNegativeModeAction: (v: boolean) => void;
@@ -142,6 +142,7 @@ interface IProps {
     language: Language;
     isAIDisabled: boolean;
     activeImageIndex: number;
+    activeQueueItemId: string | null;
     imagesData: ImageData[];
     hasDetectionModel: boolean;
     hasExtensionEngine: boolean;
@@ -155,24 +156,31 @@ function getLabelToggleState(imageCount: number, imageAIStates: IProps['imageAIS
     const aiState = activeImageData ? imageAIStates.get(activeImageData.id) : null;
     const rectsVisible = aiState?.aiLabelsVisible ?? true;
     const polysVisible = aiState?.segmentationLabelsVisible ?? true;
-    const anyVisible = rectsVisible || polysVisible;
-    const hasAnyLabel = hasImage && (
-        imageHasLabels(activeImageData)
-    );
+    const hasDetection = Boolean(activeImageData?.labelRects?.some(rect => !rect.isPrompt) ||
+        activeImageData?.labelPoints?.length || activeImageData?.labelLines?.length);
+    const hasSegmentation = Boolean(activeImageData?.labelRects?.some(rect => rect.isPrompt) ||
+        activeImageData?.labelPolygons?.length);
+    const hasAnyLabel = hasImage && (hasDetection || hasSegmentation);
+    const allVisible = (!hasDetection || rectsVisible) && (!hasSegmentation || polysVisible);
     const isDisabled = !hasImage || !hasAnyLabel;
     const icon = isDisabled ? 'ico/eye-slash.png'
-        : anyVisible ? 'ico/eye.png' : 'ico/eye-off.png';
-    return {anyVisible, isDisabled, icon};
+        : allVisible ? 'ico/eye.png' : 'ico/eye-off.png';
+    return {allVisible, isDisabled, icon};
 }
 
 function getInferenceTargets(imagesData: ImageData[], activeImageData: ImageData, range: FrameRange | null) {
     const indices = requestedImageIndices(imagesData.length);
-    if (indices) return {isBatchMode: indices.length > 1, targets: indices.map(index => imagesData[index])};
-    const selectedImages = imagesData.filter((img: ImageData) => img.isSelected);
-    const targets = range
+    const allImagesSelected = !store.getState().video.isVideoMode
+        && imagesData.every(image => image.isSelected);
+    const candidates = indices ? indices.map(index => imagesData[index]) : range
         ? imagesData.slice(range.startFrame, range.endFrame + 1)
-        : selectedImages.length > 0 ? selectedImages : [activeImageData];
+        : allImagesSelected ? imagesData : [activeImageData];
+    const targets = candidates.filter(image => image && !image.isDeletedFrame);
     return {isBatchMode: targets.length > 1, targets};
+}
+
+function getActiveInferenceRange(): FrameRange | null {
+    return store.getState().video.isVideoMode ? getTimelineRange() : null;
 }
 
 function getSmartAnnotationTooltip(smartAnnotationActive: boolean, samNegativeMode: boolean, language: Language, canUsePointPrompt: boolean): string {
@@ -194,6 +202,15 @@ function inferenceUnavailable(noImages: boolean, multi: boolean, noModels: boole
 }
 function hasInference(models: unknown[]) { return models.length > 0; }
 
+function selectedModelButtonText(fallback: string, entries: ModelDropdownEntry[],
+    multiSelect: boolean, running: boolean, pointPromptActive: boolean, language: Language) {
+    if (!multiSelect || entries.length <= 1) return {label: fallback, title: fallback};
+    const title = entries.map(entry => entry.displayName).join(language === 'zh' ? '、' : ', ');
+    if (running) return {label: fallback, title};
+    if (pointPromptActive && isDemoMode) return {label: `SAM +${entries.length - 1}`, title};
+    return {label: language === 'zh' ? `已选 ${entries.length} 个模型` : `${entries.length} models selected`, title};
+}
+
 const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNavigationBarView(
     {
         activeContext,
@@ -209,6 +226,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         toggleImageSegmentationLabelsVisibility,
         imageDragMode,
         smartAnnotationActive,
+        activeDemoModelName,
         crossHairVisible,
         samNegativeMode,
         updateSamNegativeModeAction,
@@ -219,6 +237,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         activeLabelType,
         language,
         activeImageIndex,
+        activeQueueItemId,
         imagesData,
         updateActiveLabelType,
         updateActiveLabelViewType,
@@ -280,9 +299,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         const aiState = imageAIStates.get(activeImageData.id);
         const rectsVisible = aiState?.aiLabelsVisible ?? true;
         const polysVisible = aiState?.segmentationLabelsVisible ?? true;
-        const anyVisible = rectsVisible || polysVisible;
-        // 若任一可见 → 全部隐藏；若都不可见 → 全部显示
-        const target = !anyVisible;
+        const {allVisible} = getLabelToggleState(imagesData.length, imageAIStates);
+        // 混合状态下先显示全部，避免眼睛显示开启却有一类标签不可见。
+        const target = !allVisible;
         if (rectsVisible !== target) {
             toggleImageAILabelsVisibility(activeImageData.id);
         }
@@ -290,7 +309,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             toggleImageSegmentationLabelsVisibility(activeImageData.id);
         }
         queueMicrotask(() => { EditorActions.fullRender(); });
-    }, [toggleImageAILabelsVisibility, toggleImageSegmentationLabelsVisibility, imageAIStates]);
+    }, [toggleImageAILabelsVisibility, toggleImageSegmentationLabelsVisibility, imageAIStates, imagesData.length]);
 
     // ── 时间轴选区（Shift+拖拽）──
     const [timelineRange, setTimelineRange] = useState<FrameRange | null>(getTimelineRange());
@@ -382,29 +401,31 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             const progress = store.getState().notifications.queue.find(note => note.id === browserProgressId.current);
             if (!progress) return;
             const lang = store.getState().general.language;
-            const text = stage === 'infer' ? LanguageConfig[lang].aiInference.steps.inference
-                : (lang === 'zh' ? {download: '下载模型', load: '加载模型', prepare: '下载并加载模型'}
-                    : {download: 'Downloading model', load: 'Loading model', prepare: 'Preparing model'})[stage];
+            const text = (lang === 'zh'
+                ? {download: '下载模型', load: '加载模型', prepare: '下载并加载模型', encode: '正在编码图像',
+                    infer: LanguageConfig[lang].aiInference.steps.inference}
+                : {download: 'Downloading model', load: 'Loading model', prepare: 'Preparing model', encode: 'Encoding image',
+                    infer: LanguageConfig[lang].aiInference.steps.inference})[stage];
             store.dispatch(updateNotificationById(progress.id, {
-                ...progress, currentStep: stage === 'infer' ? 2 : 0, stepDescription: text,
+                ...progress, currentStep: stage === 'infer' || stage === 'encode' ? 2 : 0, stepDescription: text,
             }));
         };
         window.addEventListener(BROWSER_MODEL_STAGE_EVENT, onStage);
         return () => window.removeEventListener(BROWSER_MODEL_STAGE_EVENT, onStage);
     }, []);
     const stageLabel = (language === 'zh' ? {
-        download: '下载模型', load: '加载模型', prepare: '下载并加载模型', infer: '推理中',
+        download: '下载模型', load: '加载模型', prepare: '下载并加载模型', encode: '正在编码图像', infer: '推理中',
     } : {
-        download: 'Downloading model', load: 'Loading model', prepare: 'Downloading and loading model', infer: 'Running',
+        download: 'Downloading model', load: 'Loading model', prepare: 'Downloading and loading model', encode: 'Encoding image', infer: 'Running',
     })[browserModelStage];
-    const [browserTaskRunning, setBrowserTaskRunning] = useState(false);
     const [retainedInferenceChoices, setRetainedInferenceChoices] = useState<InferenceChoice[]>([]);
     const multiInferenceCancelledRef = useRef(false);
     const pendingModelSwitchesRef = useRef<Map<string, Promise<boolean>>>(new Map());
     // 用于区分智能标注按钮的单击 vs 双击（延迟单击 200ms）
     // 多模型：后端同时保持多个模型在内存，前端下拉展示所有已加载模型
     const [loadedModels, setLoadedModels] = useState<string[]>([]);
-    const [activeModelName, setActiveModelName] = useState('');
+    const [engineModelName, setEngineModelName] = useState('');
+    const activeModelName = isDemoMode ? activeDemoModelName : engineModelName;
     // 后端返回的每个模型的 task 类型（detect/segment/classify/pose）
     const [modelTasks, setModelTasks] = useState<Record<string, string>>({});
     // 后端两个 slot 的当前占用
@@ -467,7 +488,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ model: samModel }),
                 }).then(r => r.json()).then(() => {
-                    setActiveModelName(samModel);
+                    setEngineModelName(samModel);
                 }).catch(() => { /* Keep the last model state when the engine is unavailable. */ });
             }
         }
@@ -478,23 +499,22 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const initializedRef = useRef(false);
     const switchModel = useCallback((modelName: string): Promise<boolean> => {
         if (isDemoMode) {
-            initializedRef.current = true;
             if (modelName === BROWSER_SAM_MODEL) {
                 ActiveModel.setSegmentation(modelName);
             } else if (demoInferenceModels.find(entry => entry.name === modelName)?.task === 'detect') {
                 selectBrowserDetector(modelName);
             }
-            setActiveModelName(modelName);
+            store.dispatch(updateActiveDemoModelName(modelName));
             return Promise.resolve(true);
         }
         const pendingSwitch = pendingModelSwitchesRef.current.get(modelName);
         if (pendingSwitch) return pendingSwitch;
         if (modelName === detSlotName || modelName === segSlotName) {
-            setActiveModelName(modelName);
+            setEngineModelName(modelName);
             return Promise.resolve(true);
         }
 
-        setActiveModelName(modelName); // 乐观更新，轮询不会覆盖
+        setEngineModelName(modelName); // 乐观更新，轮询不会覆盖
         const url = `${getEngineBaseUrl()}/switch-model`;
         const request = fetch(url, {
             method: 'POST',
@@ -504,7 +524,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             if (!r.ok) throw new Error(`Switch model failed: HTTP ${r.status}`);
             return r.json();
         }).then(data => {
-            if (data.active) setActiveModelName(data.active);
+            if (data.active) setEngineModelName(data.active);
             fetchModelsRef.current?.();
             return true;
         }).catch(() => false).finally(() => {
@@ -563,7 +583,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     // 轮询后端获取已加载模型列表 + 模型类型
     // 注意：health 返回的 "model" 始终是 detection slot，不反映用户的最后选择。
-    // activeModelName 仅在首次加载或用户主动切换时设置，轮询不覆盖。
+    // engineModelName 仅在首次加载或用户主动切换时设置，轮询不覆盖。
     const loadedModelsRef = useRef<string[]>([]);
     const lastConnectedRef = useRef(false);
     useEffect(() => {
@@ -580,8 +600,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
                 // 初次加载也支持仅有分割模型的训练结果。
                 const initialModel = [data.model, data.segmentation_model].find(name => name && name !== 'none');
-                if (!initializedRef.current && initialModel) {
-                    setActiveModelName(initialModel);
+                if (!isDemoMode && !initializedRef.current && initialModel) {
+                    setEngineModelName(initialModel);
                     initializedRef.current = true;
                 }
 
@@ -592,7 +612,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                     if (!isDemoMode && initializedRef.current) {
                         const newModels = curr.filter(m => !prev.includes(m));
                         if (newModels.length > 0) {
-                            setActiveModelName(newModels[newModels.length - 1]);
+                            setEngineModelName(newModels[newModels.length - 1]);
                         }
                     }
                     loadedModelsRef.current = curr;
@@ -756,7 +776,8 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
     const selectedModelEntries = useMemo(() => modelDropdownEntries.filter(
         entry => effectiveSelectedModelNames.includes(entry.name)
     ), [modelDropdownEntries, effectiveSelectedModelNames]);
-    const browserRunsOnCurrentImage = isDemoMode && selectedModelEntries.every(entry => entry.task !== 'detect');
+    const browserRunsOnCurrentImage = isDemoMode && selectedModelEntries.length > 0 &&
+        selectedModelEntries.every(entry => entry.name === BROWSER_SAM_MODEL);
 
     // 当前选中项的显示文本
 
@@ -769,7 +790,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             : useModelMultiSelect ? (language === 'zh' ? '请选择模型' : 'Select models')
                 : loadedModels.length === 0 ? (language === 'zh' ? '未加载模型' : 'No model') : activeModelName);
     };
-    const modelButtonLabel = getModelButtonLabel();
+    const {label: modelButtonLabel, title: modelButtonTitle} = selectedModelButtonText(
+        getModelButtonLabel(), selectedModelEntries, useModelMultiSelect,
+        !!runningModelLabel, pointPromptActive, language);
 
 
     // 判断当前活跃模型是否为分割类型:
@@ -862,34 +885,42 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             if (multiInferenceCancelledRef.current) break;
 
             const model = modelDropdownEntries.find(candidate => candidate.name === entry.name);
-            setRunningModelLabel(model ? `${model.label} (${entry.name})` : entry.name);
+            setRunningModelLabel(model?.displayName ?? entry.name);
+            const startTime = Date.now();
+            const inferenceUnit = store.getState().video.isVideoMode ? 'frame' : 'image';
             updateFullImageInferenceStatus(true);
             const modelReady = await switchModel(entry.name);
-            if (!modelReady) {
-                updateFullImageInferenceStatus(false);
-                continue;
-            }
             if (multiInferenceCancelledRef.current) {
                 updateFullImageInferenceStatus(false);
                 break;
+            }
+            if (!modelReady) {
+                const texts = LanguageConfig[store.getState().general.language].aiInference;
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    {succeeded: 0, failed: targets.length, reason: texts.modelUnavailable},
+                    {inferenceModel: formatModelDisplay(entry.name), inferenceUnit, startTime,
+                        modelIndex: modelOffset + index + 1, modelCount: planModelCount},
+                )));
+                updateFullImageInferenceStatus(false);
+                continue;
             }
 
             if (entry.task === 'segment') {
                 await AISegmentationActions.segmentBatch(
                     targets,
                     isBatchMode && segmentationModelCount === 1,
-                    modelOffset + index + 1, planModelCount,
+                    modelOffset + index + 1, planModelCount, entry.name,
                 );
             } else {
                 // 单模型单帧沿用原来的轻量回调路径；多模型单帧改走可等待的
                 // detectBatch(false)，确保检测完成后再开始下一项推理。
-                if (inferencePlan.length === 1 && !isBatchMode && !forceSerial) {
-                    AIDetectionActions.detectObjects(targets[0], modelOffset + index + 1, planModelCount);
+                if (inferencePlan.length === 1 && !isBatchMode && !forceSerial && !store.getState().video.isVideoMode) {
+                    AIDetectionActions.detectObjects(targets[0], modelOffset + index + 1, planModelCount, entry.name);
                 } else {
                     await AIDetectionActions.detectBatch(
                         targets,
                         isBatchMode && detectionModelCount === 1,
-                        modelOffset + index + 1, planModelCount,
+                        modelOffset + index + 1, planModelCount, entry.name,
                     );
                 }
             }
@@ -898,68 +929,153 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const ocrRequest = useRef<AbortController | null>(null);
 
-    const runBrowserOcr = useCallback(async (activeImageData: ImageData,
+    // eslint-disable-next-line complexity
+    const runBrowserOcr = useCallback(async (targets: ImageData[],
         modelIndex?: number, modelCount?: number) => {
+        const modelName = demoInferenceModels.find(model => model.name === BROWSER_OCR_MODEL)?.displayName;
         const controller = new AbortController();
         ocrRequest.current = controller;
         updateFullImageInferenceStatus(true);
         const note = NotificationUtil.createInferenceProgressNotification({
-            inferenceModel: 'PP-OCRv5 Mobile', inferenceTask: 'ocr', modelIndex, modelCount,
-        });
-        store.dispatch(submitNewNotification(note));
-        controller.signal.addEventListener('abort', () => {
-            if (ocrRequest.current === controller) {
-                ocrRequest.current = null;
-                updateFullImageInferenceStatus(false);
-                store.dispatch(deleteNotificationById(note.id));
-                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                    'cancelled', language === 'zh' ? '文字识别' : 'Text recognition')));
-            }
-        }, {once: true});
-        try {
-            const count = await recognizeCurrentImage(activeImageData, controller.signal);
-            if (!controller.signal.aborted) {
-                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                    'completed', language === 'zh' ? `识别到 ${count} 个文字区域` : `${count} text regions found`)));
-            }
-        } catch (error) {
-            if (!controller.signal.aborted) store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'failed', error instanceof Error ? error.message : String(error))));
-        } finally {
-            if (ocrRequest.current === controller) {
-                ocrRequest.current = null;
-                updateFullImageInferenceStatus(false);
-                store.dispatch(deleteNotificationById(note.id));
-            }
-        }
-    }, [language, updateFullImageInferenceStatus]);
-
-    const runSelectedBrowserTask = useCallback(async (activeImageData: ImageData, modelName: string,
-        modelIndex?: number, modelCount?: number) => {
-        setBrowserTaskRunning(true);
-        updateFullImageInferenceStatus(true);
-        const model = demoInferenceModels.find(entry => entry.name === modelName);
-        const note = NotificationUtil.createInferenceProgressNotification({
-            inferenceModel: model?.displayName.replace(/^(ultralytics|Meta)\//, ''),
-            inferenceTask: model?.task, modelIndex, modelCount,
+            inferenceModel: modelName, inferenceTask: 'ocr', modelIndex, modelCount,
+            processedUnits: 0, totalUnits: targets.length,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
         });
         browserProgressId.current = note.id;
         store.dispatch(submitNewNotification(note));
+        let completed = 0;
+        let failed = 0;
+        let regions = 0;
+        let lastError = '';
         try {
-            const outcome = await runBrowserTask(activeImageData, modelName);
-            onBrowserTaskOutcome?.(activeImageData.id, outcome);
-            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'completed', outcome.detail)));
-        } catch (error) {
-            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'failed', error instanceof Error ? error.message : String(error))));
+            for (const [index, target] of targets.entries()) {
+                await yieldToBrowser();
+                if (controller.signal.aborted || multiInferenceCancelledRef.current) break;
+                try {
+                    regions += await recognizeCurrentImage(target, controller.signal);
+                    if (!controller.signal.aborted) completed++;
+                } catch (error) {
+                    if (controller.signal.aborted) break;
+                    failed++;
+                    lastError = error instanceof Error ? error.message : String(error);
+                }
+                const progress = store.getState().notifications.queue.find(item => item.id === note.id);
+                if (progress) store.dispatch(updateNotificationById(note.id, {
+                    ...progress, processedUnits: index + 1, totalUnits: targets.length,
+                    description: `${index + 1}/${targets.length} · ${target.fileData?.name || target.id}`,
+                }));
+            }
         } finally {
+            if (ocrRequest.current === controller) {
+                ocrRequest.current = null;
+                browserProgressId.current = null;
+                updateFullImageInferenceStatus(false);
+                store.dispatch(deleteNotificationById(note.id));
+            }
+            const cancelled = controller.signal.aborted || multiInferenceCancelledRef.current;
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification({
+                succeeded: completed, failed, outputCount: regions, reason: lastError,
+                unprocessed: cancelled ? targets.length - completed - failed : undefined,
+            }, note)));
+        }
+    }, [updateFullImageInferenceStatus]);
+
+    const runSelectedBrowserTask = useCallback(async (targets: ImageData[], modelName: string,
+        modelIndex?: number, modelCount?: number) => {
+        updateFullImageInferenceStatus(true);
+        const model = demoInferenceModels.find(entry => entry.name === modelName);
+        const isVideo = store.getState().video.isVideoMode;
+        const note = NotificationUtil.createInferenceProgressNotification({
+            inferenceModel: model?.displayName.replace(/^(ultralytics|Meta)\//, '') ?? modelName,
+            inferenceTask: model?.task, modelIndex, modelCount,
+            processedUnits: 0, totalUnits: targets.length, inferenceUnit: isVideo ? 'frame' : 'image',
+        });
+        browserProgressId.current = note.id;
+        store.dispatch(submitNewNotification(note));
+        let completed = 0;
+        let failed = 0;
+        let outputCount = 0;
+        let lastError = '';
+        let lastProgress = -Infinity;
+        const isCancelled = () => multiInferenceCancelledRef.current;
+        const prefetchDepth = isVideo && model?.task === 'depth' && targets.length > 1;
+        const prepareDepthFrame = (index: number) => SmartAnnotationActions.resolveImageBlob(targets[index], true)
+            .then(source => !isCancelled() && source?.size ? prepareDepthImage(source) : null)
+            .then(prepared => ({prepared}), error => ({error}));
+        let prefetched: {index: number; ready: ReturnType<typeof prepareDepthFrame>} | undefined;
+        const readDepthFrame = async (index: number) => {
+            const queued = prefetched;
+            prefetched = undefined;
+            const previous = await queued?.ready;
+            if (isCancelled()) return null;
+            const current = queued?.index === index ? previous : await prepareDepthFrame(index);
+            const nextIndex = index + 1;
+            if (!isCancelled() && nextIndex < targets.length) {
+                prefetched = {index: nextIndex, ready: prepareDepthFrame(nextIndex)};
+            }
+            if ('error' in current) throw current.error;
+            return current.prepared;
+        };
+
+        const startDepthTask = (index: number, previous?: Promise<unknown>) => {
+            let onInferred!: () => void;
+            const inferred = new Promise<void>(resolve => { onInferred = resolve; });
+            const ready = runBrowserTask(targets[index], modelName, isCancelled, () => readDepthFrame(index), {onInferred, previous})
+                .then(outcome => ({outcome}), error => ({error}))
+                .finally(onInferred);
+            return {inferred, ready};
+        };
+        let nextDepthTask: ReturnType<typeof startDepthTask> | undefined;
+        const finishDepthTask = async (index: number): Promise<BrowserTaskOutcome> => {
+            const current = nextDepthTask ?? startDepthTask(index);
+            nextDepthTask = undefined;
+            await current.inferred;
+            if (!isCancelled() && index + 1 < targets.length) {
+                nextDepthTask = startDepthTask(index + 1, current.ready);
+            }
+            const result = await current.ready;
+            if ('error' in result) throw result.error;
+            return result.outcome;
+        };
+
+        try {
+            for (const [index, target] of targets.entries()) {
+                await yieldToBrowser();
+                if (isCancelled()) break;
+                try {
+                    const outcome = await (prefetchDepth
+                        ? finishDepthTask(index)
+                        : runBrowserTask(target, modelName, isCancelled));
+                    if (isCancelled()) break;
+                    onBrowserTaskOutcome?.(target.id, outcome);
+                    outputCount += outcome.outputCount ?? 0;
+                    completed++;
+                } catch (error) {
+                    if (isCancelled()) break;
+                    failed++;
+                    lastError = error instanceof Error ? error.message : String(error);
+                }
+                const now = performance.now();
+                if (index + 1 < targets.length && now - lastProgress < 250) continue;
+                lastProgress = now;
+                const progress = store.getState().notifications.queue.find(item => item.id === note.id);
+                if (progress) store.dispatch(updateNotificationById(note.id, {
+                    ...progress, processedUnits: index + 1, totalUnits: targets.length,
+                    description: `${index + 1}/${targets.length} · ${target.fileData?.name || target.id}`,
+                }));
+            }
+        } finally {
+            await nextDepthTask?.ready;
+            await prefetched?.ready;
             browserProgressId.current = null;
-            setBrowserTaskRunning(false);
             updateFullImageInferenceStatus(false);
             store.dispatch(deleteNotificationById(note.id));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification({
+                succeeded: completed, failed, outputCount, reason: lastError,
+                unprocessed: isCancelled() ? targets.length - completed - failed : undefined,
+            }, note)));
         }
-    }, [language, onBrowserTaskOutcome, updateFullImageInferenceStatus]);
+    }, [onBrowserTaskOutcome, updateFullImageInferenceStatus]);
 
     // eslint-disable-next-line complexity
     const runInference = useCallback(async () => {
@@ -969,7 +1085,11 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             return;
         }
 
-        const activeImageData = LabelsSelector.getActiveImageData();
+        const {isVideoMode, activeVideo} = store.getState().video;
+        const displayedImage = isVideoMode && activeVideo?.isPlaying ? EditorModel.playbackImageData : null;
+        const activeImageData = (displayedImage && imagesData.find(image => image.id === displayedImage.id))
+            || (isVideoMode && activeVideo && imagesData[activeVideo.currentFrame])
+            || LabelsSelector.getActiveImageData();
         if (!activeImageData) {
             console.log('[Infer] skip: no active image data');
             return;
@@ -986,12 +1106,27 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         });
 
         if (isDemoMode) {
+            const {targets, isBatchMode} = getInferenceTargets(imagesData, activeImageData, getActiveInferenceRange());
+            const initialState = store.getState();
+            const workspace = IndexedDBManager.getWorkspaceId();
+            // SAM prompts belong to the current image; other browser tasks use the selected targets.
+            const browserTargets = targets;
             browserPlanRunning.current = true;
+            const stopOnDatasetChange = () => {
+                const current = store.getState();
+                if (multiInferenceCancelledRef.current || (IndexedDBManager.getWorkspaceId() === workspace &&
+                    current.queue.activeQueueItemId === initialState.queue.activeQueueItemId &&
+                    current.video.activeVideo?.id === initialState.video.activeVideo?.id)) return;
+                multiInferenceCancelledRef.current = true;
+                ocrRequest.current?.abort();
+                if (!browserProgressId.current) updateFullImageInferenceStatus(false);
+            };
+            const unsubscribe = store.subscribe(stopOnDatasetChange);
             onBrowserTaskOutcome?.(activeImageData.id, null);
             try {
                 for (const [index, entry] of selectedModelEntries.entries()) {
-                    if (multiInferenceCancelledRef.current ||
-                        LabelsSelector.getActiveImageData()?.id !== activeImageData.id) break;
+                    stopOnDatasetChange();
+                    if (multiInferenceCancelledRef.current) break;
                     setBrowserModelStage(null);
                     setRunningModelLabel(entry.displayName);
                     if (entry.name === BROWSER_SAM_MODEL) {
@@ -1003,18 +1138,22 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                             continue;
                         }
                         await switchModel(entry.name);
-                        await SmartAnnotationActions.runAllPrompts(index + 1, selectedModelEntries.length);
+                        if (multiInferenceCancelledRef.current) break;
+                        await SmartAnnotationActions.runAllPrompts(index + 1, selectedModelEntries.length, activeImageData,
+                            () => multiInferenceCancelledRef.current);
                     } else if (entry.task === 'ocr') {
-                        await runBrowserOcr(activeImageData, index + 1, selectedModelEntries.length);
+                        await runBrowserOcr(browserTargets, index + 1, selectedModelEntries.length);
                     } else if (entry.task === 'detect') {
-                        const {isBatchMode, targets} = getInferenceTargets(imagesData, activeImageData, getTimelineRange());
-                        if (targets.length) await executeInferencePlan(
-                            [entry], targets, isBatchMode, true, index, selectedModelEntries.length);
+                        if (browserTargets.length) await executeInferencePlan(
+                            [entry], browserTargets, isBatchMode, true, index, selectedModelEntries.length);
                     } else {
-                        await runSelectedBrowserTask(activeImageData, entry.name, index + 1, selectedModelEntries.length);
+                        await runSelectedBrowserTask(browserTargets, entry.name, index + 1,
+                            selectedModelEntries.length);
                     }
                 }
             } finally {
+                unsubscribe();
+                SmartAnnotationActions.releaseBrowserVideoCapture();
                 browserPlanRunning.current = false;
                 setBrowserModelStage(null);
                 setRunningModelLabel('');
@@ -1045,7 +1184,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             }];
         try {
             if (hasInference(inferencePlan)) {
-                const {isBatchMode, targets} = getInferenceTargets(imagesData, activeImageData, getTimelineRange());
+                const {isBatchMode, targets} = getInferenceTargets(imagesData, activeImageData, getActiveInferenceRange());
                 if (targets.length === 0) return;
                 await executeInferencePlan(inferencePlan, targets, isBatchMode);
             }
@@ -1161,6 +1300,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         return () => window.removeEventListener(DEMO_MODEL_SELECTED, onModelSelected);
     }, [selectDemoModel]);
 
+    useEffect(() => {
+        if (isDemoMode && recommendedDemoModel(activeQueueItemId) === BROWSER_DIGIT_MODEL) {
+            selectDemoModel(BROWSER_DIGIT_MODEL);
+        }
+    }, [activeQueueItemId, selectDemoModel]);
+
     const toggleModel = (name: string) => {
         setUseModelMultiSelect(true);
         const next = effectiveSelectedModelNames.includes(name)
@@ -1176,6 +1321,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderModelRow = (e: (typeof modelDropdownEntries)[number]) => {
         const isChecked = effectiveSelectedModelNames.includes(e.name);
+        const size = formatDemoModelSize(e.name);
         return (
             <label
                 key={e.name}
@@ -1183,7 +1329,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 data-selected={isChecked}
             >
                 <input type='checkbox' aria-label={e.displayName} checked={isChecked} onChange={() => toggleModel(e.name)}/>
-                {e.displayName}
+                <span className='InferenceMenuModelName'>{e.displayName}</span>
+                {size && <span className='InferenceMenuModelSize' title={language === 'zh'
+                    ? '模型权重大小，不含共享推理运行库' : 'Model weights; shared runtime excluded'}>{size}</span>}
             </label>
         );
     };
@@ -1260,8 +1408,13 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 {summaryChoices.length > 0 ? summaryChoices.map(choice => {
                     const checked = selectedInferenceChoices.some(selected => selected.id === choice.id);
                     return <label key={choice.id} className='InferenceMenuRow' data-selected={checked}>
-                        <input type='checkbox' checked={checked} onChange={() => toggleInferenceChoice(choice)}/>
-                        {choice.label}
+                        <input type='checkbox' aria-label={choice.label} checked={checked}
+                            onChange={() => toggleInferenceChoice(choice)}/>
+                        <span className='InferenceMenuModelName'>{choice.label}</span>
+                        <span className='InferenceMenuModelSize' title={language === 'zh'
+                            ? '模型权重大小，不含共享推理运行库' : 'Model weights; shared runtime excluded'}>
+                            {formatDemoModelSize(choice.name)}
+                        </span>
                     </label>;
                 }) : <div className='InferenceMenuStatus'>{language === 'zh' ? '暂未选择模型' : 'No models selected'}</div>}
             </details>
@@ -1275,6 +1428,9 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 </details>
                 <details open><summary>Baidu</summary>
                     {modelDropdownEntries.filter(entry => entry.task === 'ocr').map(renderModelRow)}
+                </details>
+                <details open><summary>ONNX Model Zoo</summary>
+                    {modelDropdownEntries.filter(entry => entry.task === 'classify').map(renderModelRow)}
                 </details>
             </details>
             <div className='InferenceMenuStatus'>{language === 'zh'
@@ -1319,51 +1475,46 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
         const label = trackingMode
             ? (language === 'zh' ? '检索' : 'Retrieve')
             : (language === 'zh' ? '推理' : 'Infer');
-        if (browserRunsOnCurrentImage && selectedModelEntries.length) return `${label} x1`;
-        if (timelineRange) {
-            const rangeCount = timelineRange.endFrame - timelineRange.startFrame + 1;
-            return `${label} x${rangeCount}`;
+        if (browserRunsOnCurrentImage) {
+            return `${label} x1`;
         }
-        const selected = imagesData.filter((img: ImageData) => img.isSelected);
-        const count = selected.length > 0 ? selected.length : imagesData.length > 0 ? 1 : 0;
+        const activeImageData = LabelsSelector.getActiveImageData();
+        const range = store.getState().video.isVideoMode ? timelineRange : null;
+        const count = activeImageData ? getInferenceTargets(imagesData, activeImageData, range).targets.length : 0;
         return `${label} x${count}`;
     };
 
+    const inferenceRunning = isFullImageInferenceInProgress || browserPlanRunning.current;
     const getInferenceButtonText = () => {
-        if (browserPlanRunning.current && (!isFullImageInferenceInProgress || browserTaskRunning)) {
-            return stageLabel || (language === 'zh' ? '准备推理' : 'Preparing');
-        }
-        if (isFullImageInferenceInProgress) return language === 'zh' ? '停止' : 'Stop';
+        if (inferenceRunning) return language === 'zh' ? '停止' : 'Stop';
         return getInferenceButtonLabel();
     };
 
     const renderInferenceButton = () => (
         <button
             data-action='run-inference'
-            disabled={inferenceDisabled || browserTaskRunning || (browserPlanRunning.current && !isFullImageInferenceInProgress)}
+            disabled={inferenceDisabled && !inferenceRunning}
             title={stageLabel ? `${runningModelLabel} · ${stageLabel}` : undefined}
             onClick={() => {
-                if (browserTaskRunning) return;
-                if (isFullImageInferenceInProgress) {
+                if (inferenceRunning) {
                     multiInferenceCancelledRef.current = true;
                     ocrRequest.current?.abort();
-                    updateFullImageInferenceStatus(false);
+                    // 后端批任务以此状态作为取消信号；浏览器任务按选中目标循环收尾。
+                    if (!isDemoMode || !browserProgressId.current) updateFullImageInferenceStatus(false);
                 } else {
                     void runInference();
                 }
             }}
             style={{
-                background: isFullImageInferenceInProgress && !browserTaskRunning ? '#c62828' : '#333',
-                color: inferenceDisabled
-                    ? '#666'
-                    : isFullImageInferenceInProgress ? '#fff' : '#ccc',
+                background: inferenceRunning ? '#c62828' : '#333',
+                color: inferenceRunning ? '#fff' : inferenceDisabled ? '#666' : '#ccc',
                 border: '1px solid #555',
                 borderRadius: 4,
                 height: 22,
                 lineHeight: '16px',
                 padding: '0 10px',
                 fontSize: 11,
-                cursor: inferenceDisabled || browserTaskRunning
+                cursor: inferenceDisabled && !inferenceRunning
                     ? 'not-allowed'
                     : 'pointer',
                 whiteSpace: 'nowrap',
@@ -1383,7 +1534,12 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             const anchorRect = anchor.getBoundingClientRect();
             const right = document.documentElement.clientWidth - 8;
             menu.style.left = `${Math.max(8 - anchorRect.left, Math.min(0, right - anchorRect.left - menu.offsetWidth))}px`;
-            menu.style.maxHeight = `${Math.max(160, window.innerHeight - anchorRect.bottom - 10)}px`;
+            const spaceBelow = window.innerHeight - anchorRect.bottom - 10;
+            const spaceAbove = anchorRect.top - 10;
+            const openAbove = spaceBelow < menu.scrollHeight && spaceAbove > spaceBelow;
+            menu.style.top = openAbove ? 'auto' : 'calc(100% + 2px)';
+            menu.style.bottom = openAbove ? 'calc(100% + 2px)' : 'auto';
+            menu.style.maxHeight = `${Math.max(0, openAbove ? spaceAbove : spaceBelow)}px`;
         };
         fitViewport();
         const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fitViewport) : null;
@@ -1402,7 +1558,7 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
             width: 186, maxWidth: '100%', minWidth: 0,
         }}>
             <button
-                title={modelButtonLabel}
+                title={modelButtonTitle}
                 data-action='select-inference-model'
                 disabled={isFullImageInferenceInProgress || browserPlanRunning.current}
                 onClick={() => setShowInferenceMenu(v => !v)}
@@ -1462,15 +1618,6 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
                 undefined,
                 eraserOnClick
             )}
-            {isTrackingModelLoaded && getButtonWithTooltip(
-                'object-tracking',
-                language === 'zh' ? '检索' : 'Retrieve',
-                'ico/tracking.png',
-                'object-tracking',
-                trackingMode && !eraserMode,
-                undefined,
-                trackingOnClick,
-            )}
         </>;
     }, [imagesData, activeImageIndex, isTrackingModelLoaded, trackingOnClick, trackingMode, currentTexts, eraserMode, eraserOnClick, language]);
 
@@ -1525,22 +1672,31 @@ const EditorTopNavigationBar: React.FC<IProps> = React.memo(function EditorTopNa
 
     const renderAnnotationTools = (groupRef?: React.Ref<HTMLDivElement>) => (
         <div className='ButtonWrapper' ref={groupRef}>
+            {annotationToolButtons}
             {(() => {
-                const {anyVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
+                const {allVisible, isDisabled, icon} = getLabelToggleState(imagesData.length, imageAIStates);
                 if (isDisabled) return null;
                 return getButtonWithTooltip(
                     'toggle-ai-labels',
-                    anyVisible
+                    allVisible
                         ? (language === 'zh' ? '隐藏标签' : 'Hide labels')
                         : (language === 'zh' ? '显示标签' : 'Show labels'),
                     icon,
                     'toggle-ai-labels',
-                    anyVisible,
+                    allVisible,
                     undefined,
                     toggleAILabelsOnClick,
                 );
             })()}
-            {annotationToolButtons}
+            {isTrackingModelLoaded && getButtonWithTooltip(
+                'object-tracking',
+                language === 'zh' ? '检索' : 'Retrieve',
+                'ico/tracking.png',
+                'object-tracking',
+                trackingMode && !eraserMode,
+                undefined,
+                trackingOnClick,
+            )}
         </div>
     );
 
@@ -1640,8 +1796,10 @@ const mapDispatchToProps = {
 
 const mapStateToProps = (state: AppState) => ({
     activeContext: state.general.activeContext,
+    activeQueueItemId: state.queue.activeQueueItemId,
     imageDragMode: state.general.imageDragMode,
     smartAnnotationActive: state.general.smartAnnotationActive,
+    activeDemoModelName: state.general.activeDemoModelName ?? BROWSER_DETECTION_MODEL,
     crossHairVisible: state.general.crossHairVisible,
     samNegativeMode: state.general.samNegativeMode ?? false,
     trackingMode: !isDemoMode && (state.general.trackingMode ?? false),

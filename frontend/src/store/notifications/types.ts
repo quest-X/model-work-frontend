@@ -3,6 +3,16 @@ import {Action} from '../Actions';
 
 export type InferenceTask = 'detect' | 'segment' | 'pose' | 'obb' | 'depth' | 'ocr' | 'classify' | 'track' | 'retrieve';
 
+export type InferenceResultSummary = {
+    succeeded: number;
+    failed: number;
+    outputCount?: number;
+    skipped?: number;
+    /** Present for stopped runs, including when no inputs remain. */
+    unprocessed?: number;
+    reason?: string;
+};
+
 export interface INotification {
     id: string,
     type: NotificationType,
@@ -16,6 +26,7 @@ export interface INotification {
     isInferenceProgress?: boolean,
     inferenceModel?: string,
     inferenceTask?: InferenceTask,
+    inferenceResult?: InferenceResultSummary & {elapsedMs: number},
     processedUnits?: number,
     totalUnits?: number,
     inferenceUnit?: 'image' | 'frame',

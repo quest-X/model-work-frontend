@@ -6,7 +6,6 @@ import {ImageData} from '../../store/labels/types';
 import {updateImageDataById, updateLabelNames} from '../../store/labels/actionCreators';
 import {addInferenceHistory, toggleImageAILabelsVisibility, updateSegmentationResults} from '../../store/ai/actionCreators';
 import {EditorModel} from '../../staticModels/EditorModel';
-import {VideoSelector} from '../../store/selectors/VideoSelector';
 import {IndexedDBManager} from '../../utils/IndexedDBManager';
 import {LabelUtil} from '../../utils/LabelUtil';
 import {EditorActions} from './EditorActions';
@@ -16,21 +15,19 @@ import {SmartAnnotationActions} from './SmartAnnotationActions';
 export async function recognizeCurrentImage(image: ImageData, signal: AbortSignal): Promise<number> {
     const workspace = IndexedDBManager.getWorkspaceId();
     const initialState = store.getState();
-    const video = initialState.video.isVideoMode;
-    const frameIndex = initialState.labels.activeImageIndex;
-    if (video && VideoSelector.isVideoPlaying()) throw new Error('请先暂停视频，再识别当前帧');
     const frame = await SmartAnnotationActions.resolveImageBlob(image);
     if (!frame?.size) throw new Error('无法读取当前图片或视频帧');
-    if (video && (store.getState().labels.activeImageIndex !== frameIndex || VideoSelector.isVideoPlaying())) {
-        throw new Error('视频帧已变更，请重新推理');
-    }
     const {recognizeBrowserText} = await import('../../demo/BrowserOcr');
     const regions = await recognizeBrowserText(frame, signal);
     if (signal.aborted) return 0;
 
     const state = store.getState();
     const current = state.labels.imagesData.find(item => item.id === image.id);
-    if (workspace !== IndexedDBManager.getWorkspaceId() || !current || current.fileData !== image.fileData) {
+    if (workspace !== IndexedDBManager.getWorkspaceId() ||
+        state.queue.activeQueueItemId !== initialState.queue.activeQueueItemId ||
+        state.video.activeVideo?.id !== initialState.video.activeVideo?.id ||
+        !current || current.isDeletedFrame || current.fileData !== image.fileData ||
+        current.annotationClearRevision !== image.annotationClearRevision) {
         throw new Error('图片或工作任务已变更，请重新推理');
     }
 
@@ -58,7 +55,9 @@ export async function recognizeCurrentImage(image: ImageData, signal: AbortSigna
     });
 
     if (labels.length !== state.labels.labels.length) store.dispatch(updateLabelNames(labels));
-    const updated = {...current, labelRects: [...current.labelRects, ...rects]};
+    const previousRects = current.labelRects.filter(rect =>
+        !(rect.isCreatedByAI && rect.annotationModel === 'PP-OCRv5 Mobile'));
+    const updated = {...current, labelRects: [...previousRects, ...rects]};
     store.dispatch(updateImageDataById(current.id, updated));
     if (state.video.isVideoMode) {
         EditorModel.latestImagesData = store.getState().labels.imagesData;
@@ -70,6 +69,6 @@ export async function recognizeCurrentImage(image: ImageData, signal: AbortSigna
     if (!aiState || !aiState.aiLabelsVisible) store.dispatch(toggleImageAILabelsVisibility(current.id));
     store.dispatch(updateSegmentationResults(DetectionAPIDetector.convertToSegmentationFormat(results), current.id));
     store.dispatch(addInferenceHistory(current.id, results.length, true, 'detection'));
-    EditorActions.fullRender();
+    if (state.labels.imagesData[state.labels.activeImageIndex]?.id === current.id) EditorActions.fullRender();
     return results.length;
 }

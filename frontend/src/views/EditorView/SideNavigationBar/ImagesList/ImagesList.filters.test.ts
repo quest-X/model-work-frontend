@@ -30,3 +30,14 @@ it('matches source and task on the same annotation', () => {
     expect(matchesImageFilters(image, 'manual', 'all', 'ocr')).toBe(false);
     expect(matchesImageFilters(image, 'model', 'all', 'ocr')).toBe(true);
 });
+
+it('finds a saved depth result as a model annotation', () => {
+    const image = ImageDataUtil.createImageDataFromFileData(new File(['x'], 'depth.png'));
+    image.depthEstimate = {preview: 'data:image/jpeg;base64,depth', modelName: 'yolo26n-depth.onnx',
+        range: [1, 8], sourceWidth: 640, sourceHeight: 426,
+        resultWidth: 640, resultHeight: 426,
+        visualization: {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65}};
+    expect(matchesImageFilters(image, 'model', 'annotated', 'depth')).toBe(true);
+    expect(matchesImageFilters(image, 'manual', 'annotated', 'depth')).toBe(false);
+    expect(matchesImageFilters(image, 'all', 'unannotated', 'all')).toBe(false);
+});

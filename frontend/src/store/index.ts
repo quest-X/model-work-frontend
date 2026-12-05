@@ -29,5 +29,21 @@ export const rootReducer = (state: AppState | undefined, action: AnyAction): App
             ai: {...state.ai, segmentationResults: [], imageSegmentationResults: new Map(),
                 isFullImageInferenceInProgress: false}};
     }
-    return appReducer(state, action);
+    const next = appReducer(state, action);
+    const currentId = next.queue.activeQueueItemId;
+    const previousId = state?.queue.activeQueueItemId ?? null;
+    if (previousId !== currentId) {
+        const item = next.queue.items.find(item => item.id === currentId);
+        if (item || !currentId) {
+            return {...next, labels: {...next.labels, labels: item?.labelNames ?? [],
+                activeLabelNameId: null, activeLabelId: null, selectedLabelIds: [], highlightedLabelId: null}};
+        }
+    }
+    if (action.type === Action.UPDATE_LABEL_NAMES && currentId) {
+        const items = next.queue.items.map(item => item.id === currentId
+            ? {...item, labelNames: next.labels.labels}
+            : item);
+        return {...next, queue: {...next.queue, items}};
+    }
+    return next;
 };

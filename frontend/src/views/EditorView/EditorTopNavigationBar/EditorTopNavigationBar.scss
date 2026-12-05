@@ -185,8 +185,8 @@
 .InferenceModelMenu {
     box-sizing: border-box;
     width: max-content;
-    min-width: min(100%, calc(100vw - 16px));
-    max-width: calc(100vw - 16px);
+    min-width: min(300px, calc(100vw - 16px));
+    max-width: min(700px, calc(100vw - 16px));
     color: #ddd;
     font-size: 11px;
     line-height: 1.4;
@@ -195,10 +195,6 @@
     details > details,
     details > div > details {
         margin-inline-start: 12px;
-    }
-
-    > details + details {
-        border-top: 1px solid #444;
     }
 
     summary,
@@ -271,6 +267,20 @@
             margin: 0;
         }
 
+        .InferenceMenuModelName {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .InferenceMenuModelSize {
+            flex: none;
+            margin-inline-start: auto;
+            color: #bbb;
+            font-variant-numeric: tabular-nums;
+            text-align: end;
+            white-space: nowrap;
+        }
+
         > button {
             background: #333;
             color: inherit;
@@ -282,8 +292,16 @@
     }
 
     .InferenceMenuStatus {
-        padding: 4px 10px 4px 22px;
+        box-sizing: border-box;
+        padding: 6px 10px;
         color: #aaa;
+        text-align: left;
+        white-space: nowrap;
+        overflow-x: auto;
+    }
+
+    > details + .InferenceMenuStatus {
+        border-top: 1px solid #444;
     }
 }
 

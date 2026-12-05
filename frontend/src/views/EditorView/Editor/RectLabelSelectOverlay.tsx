@@ -7,6 +7,7 @@ import {RenderEngineSettings} from '../../../settings/RenderEngineSettings';
 import {Settings} from '../../../settings/Settings';
 import {RenderEngineUtil} from '../../../utils/RenderEngineUtil';
 import {subscribeRectLabelOverlayPosition} from '../../../utils/RectLabelOverlayPositionBus';
+import {Language, LanguageConfig} from '../../../data/LanguageConfig';
 
 export type RectLabelStyle = 'style-1' | 'style-2';
 
@@ -14,6 +15,7 @@ interface IProps {
     editorData: EditorData;
     labelRects: LabelRect[];
     labelNames: LabelName[];
+    language?: Language;
     enablePerClassColoration?: boolean;
     styleVariant?: RectLabelStyle;
     visible: boolean;
@@ -105,7 +107,7 @@ const resolveOutlineColors = (labelColor: string | undefined, enablePerClassColo
         : RenderEngineSettings.ACTIVE_ANCHOR_COLOR,
 });
 
-const resolveCurrentLabel = (labelRect: LabelRect, labelNames: LabelName[]) => {
+const resolveCurrentLabel = (labelRect: LabelRect, labelNames: LabelName[], language: Language) => {
     const assignedLabel = labelNames.find(labelName => labelName.id === labelRect.labelId);
     const suggestedLabel = labelNames.find(labelName =>
         labelName.name.toLowerCase() === labelRect.suggestedLabel?.toLowerCase());
@@ -113,7 +115,7 @@ const resolveCurrentLabel = (labelRect: LabelRect, labelNames: LabelName[]) => {
     return {
         currentLabel,
         value: currentLabel?.id || '',
-        displayName: currentLabel?.name || labelRect.suggestedLabel || 'none',
+        displayName: currentLabel?.name || labelRect.suggestedLabel || LanguageConfig[language].selectLabel,
     };
 };
 
@@ -121,6 +123,7 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
     editorData,
     labelRects,
     labelNames,
+    language = Language.CHINESE,
     enablePerClassColoration = true,
     styleVariant = 'style-2',
     visible,
@@ -159,6 +162,7 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
 
         dropdown.style.left = `${position.x}px`;
         dropdown.style.top = `${position.y}px`;
+        dropdown.style.setProperty('--rect-label-x', `${position.x}px`);
     }), []);
 
     if (!visible || !editorData?.viewPortContentImageRect || !editorData?.realImageSize) {
@@ -171,7 +175,7 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
                 && !labelRect.isPrompt
                 && labelRect.status === LabelStatus.ACCEPTED)
             .map(labelRect => {
-                const {currentLabel, value, displayName} = resolveCurrentLabel(labelRect, labelNames);
+                const {currentLabel, value, displayName} = resolveCurrentLabel(labelRect, labelNames, language);
                 const detail = formatModelDetail(labelRect);
                 const position = RenderEngineUtil.transferPointFromImageToViewPortContent(
                     {x: labelRect.rect.x, y: labelRect.rect.y},
@@ -195,7 +199,10 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
                         if (element) dropdownRefs.current.set(labelRect.id, element);
                         else dropdownRefs.current.delete(labelRect.id);
                     }}
-                    style={{top: position.y, left: position.x, width: 'max-content'}}
+                    style={{
+                        top: position.y, left: position.x, width: 'max-content',
+                        '--rect-label-x': `${position.x}px`,
+                    } as React.CSSProperties}
                     onMouseEnter={() => onInteractionChange(true)}
                     // 离开下拉框就恢复自定义光标，即使菜单还开着，避免光标消失。
                     onMouseLeave={() => onInteractionChange(false)}
@@ -250,7 +257,12 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
                         aria-label='选择标注标签'
                         className={`RectLabelDropdown__menu${labelColor ? '' : ' is-unlabeled'}`}
                         role='listbox'
-                        style={menuStyleFor(labelColor)}
+                        style={{
+                            ...menuStyleFor(labelColor),
+                            '--rect-menu-left': `${editorData.absoluteViewPortContentScrollPosition.x}px`,
+                            '--rect-menu-right': `${editorData.absoluteViewPortContentScrollPosition.x + editorData.viewPortSize.width}px`,
+                            '--rect-menu-viewport-width': `${editorData.viewPortSize.width}px`,
+                        } as React.CSSProperties}
                     >
                         {!labelNames.length && <div className='RectLabelDropdown__empty'>
                             暂无标签
@@ -285,6 +297,7 @@ export const RectLabelSelectOverlay: React.FC<IProps> = ({
                                 className={`RectLabelDropdown__option${selected ? ' is-selected' : ''}`}
                                 key={labelName.id}
                                 role='option'
+                                title={labelName.name}
                                 type='button'
                                 onClick={() => {
                                     onChange(labelRect.id, labelName.id);

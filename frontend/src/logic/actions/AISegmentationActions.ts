@@ -16,7 +16,7 @@ import {EditorActions} from "./EditorActions";
 import {EditorModel} from "../../staticModels/EditorModel";
 import {TaskTracker} from "../../services/TaskTracker";
 import {TaskType} from "../../store/tasks/types";
-import {captureBrowserVideoFrames} from "./BrowserVideoFrameCapture";
+import {captureVideoFramesInBackground} from "./BrowserVideoFrameCapture";
 import {ActiveModel, formatModelDisplay} from '../../ai/ActiveModel';
 import {isDemoMode} from '../../demo/DemoMode';
 import {BROWSER_SAM_MODEL} from '../../demo/BrowserSam';
@@ -31,14 +31,6 @@ function computeBatchConcurrency(width: number, height: number): number {
     if (pixels >= 2560 * 1440) return 1; // 1440p 及以上
     if (pixels >= 1920 * 1080) return 2; // 1080p
     return 4;                            // 720p 及以下保持原行为
-}
-
-function segmentResultMessage(successCount: number, regionCount: number, seconds: string,
-    isVideo: boolean, language: string): string {
-    if (language === 'zh') {
-        return `已处理 ${successCount} ${isVideo ? '帧' : '张'}，生成 ${regionCount} 个分割区域，耗时 ${seconds} 秒`;
-    }
-    return `Processed ${successCount} ${isVideo ? 'frames' : 'images'}, generated ${regionCount} regions in ${seconds}s`;
 }
 
 export class AISegmentationActions {
@@ -100,8 +92,21 @@ export class AISegmentationActions {
      *                false = 单图模式,允许对已推理过的图像重复推理。
      */
     public static async segmentBatch(imagesToSegment: ImageData[], isBatch: boolean = true,
-        modelIndex?: number, modelCount?: number): Promise<void> {
-        if (!SegmentationAPIDetector.isEnabled() || imagesToSegment.length === 0) return;
+        modelIndex?: number, modelCount?: number, modelName?: string): Promise<void> {
+        if (imagesToSegment.length === 0) return;
+        const model = modelName ?? (isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation());
+        const modelInfo = {
+            inferenceModel: model ? formatModelDisplay(model).replace(/^Meta\//, '') : undefined,
+            inferenceTask: 'segment' as const, modelIndex, modelCount,
+            inferenceUnit: store.getState().video.isVideoMode ? 'frame' as const : 'image' as const,
+        };
+        if (!SegmentationAPIDetector.isEnabled()) {
+            const reason = LanguageConfig[store.getState().general.language].aiInference.serviceUnavailable;
+            store.dispatch(updateFullImageInferenceStatus(false));
+            store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                {succeeded: 0, failed: imagesToSegment.length, reason}, modelInfo)));
+            return;
+        }
 
         // SAM 自动模式（无 prompt）每图 ~20s 是 grid sampling 的算法特性，不是卡死。
         // 首次告知用户预期，之后不再打扰。
@@ -113,16 +118,12 @@ export class AISegmentationActions {
         let totalObjects = 0;
         let successCount = 0;
         let failCount = 0;
+        let skipped = 0;
 
         console.log('[BatchSegment] Starting', { total });
 
         store.dispatch(updateFullImageInferenceStatus(true));
-        const model = isDemoMode ? BROWSER_SAM_MODEL : ActiveModel.getSegmentation();
-        const progressNotification = NotificationUtil.createInferenceProgressNotification({
-            inferenceModel: model ? formatModelDisplay(model).replace(/^Meta\//, '') : undefined,
-            inferenceTask: 'segment', modelIndex, modelCount,
-            inferenceUnit: store.getState().video.isVideoMode ? 'frame' : 'image',
-        });
+        const progressNotification = NotificationUtil.createInferenceProgressNotification(modelInfo);
         store.dispatch(submitNewNotification(progressNotification));
 
         // P1 Task Manager 行：可取消，onCancel 走现有 isCancelled() 路径。
@@ -169,7 +170,7 @@ export class AISegmentationActions {
             const imageQueue = isBatch
                 ? imagesToSegment.filter(img => !img.labelPolygons.some(p => p.isCreatedByAI))
                 : imagesToSegment;
-            successCount = total - imageQueue.length;
+            successCount = skipped = total - imageQueue.length;
 
             // 批量推理前统一设置标签视图（避免对每帧 dispatch 一次）
             this.showSegmentationLabels();
@@ -213,7 +214,7 @@ export class AISegmentationActions {
                 return frameQueue;
             };
             const frameQueue = selectFrames();
-            successCount = total - frameQueue.length;
+            successCount = skipped = total - frameQueue.length;
 
             const captureTotal = frameQueue.length;
             console.log('[BatchSegment] Frame queue:', { captureTotal });
@@ -222,6 +223,8 @@ export class AISegmentationActions {
                 store.dispatch(deleteNotificationById(progressNotification.id));
                 store.dispatch(updateFullImageInferenceStatus(false));
                 task.complete();
+                store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
+                    {succeeded: 0, failed: 0, skipped}, progressNotification)));
                 return;
             }
 
@@ -255,7 +258,7 @@ export class AISegmentationActions {
                         if (i % 10 === 0 && i > 0) await this.yieldToUI();
                     }
                 } else {
-                    capturedBlobs = await captureBrowserVideoFrames(
+                    capturedBlobs = await captureVideoFramesInBackground(
                         EditorModel.videoElement,
                         frameQueue.map(({frameIdx}) => frameIdx),
                         activeVideo?.fps || 30,
@@ -325,7 +328,8 @@ export class AISegmentationActions {
             const wasCancelled = this.isCancelled();
             store.dispatch(deleteNotificationById(progressNotification.id));
             store.dispatch(updateFullImageInferenceStatus(false));
-            const allFailed = !wasCancelled && failCount > 0 && successCount === 0;
+            const succeeded = successCount - skipped;
+            const allFailed = !wasCancelled && failCount > 0 && succeeded === 0;
             if (wasCancelled) {
                 task.cancel();
             } else if (allFailed) {
@@ -337,14 +341,11 @@ export class AISegmentationActions {
             const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
             console.log('[BatchSegment] Complete', { totalTime: totalTime + 's', successCount, failCount, totalObjects });
 
-            const doneTexts = t();
-            const completionNotification = wasCancelled
-                ? NotificationUtil.createInferenceResultNotification('cancelled', doneTexts.taskManager.types.batchSegment)
-                : allFailed
-                ? NotificationUtil.createInferenceResultNotification('failed', doneTexts.notifications.modelInferenceError.description)
-                : NotificationUtil.createInferenceResultNotification('completed',
-                    segmentResultMessage(successCount, totalObjects, totalTime, isVideo, store.getState().general.language)
-                );
+            const completionNotification = NotificationUtil.createInferenceResultNotification({
+                succeeded, failed: failCount, skipped, outputCount: totalObjects,
+                unprocessed: wasCancelled ? Math.max(0, total - successCount - failCount) : undefined,
+                reason: allFailed ? t().notifications.modelInferenceError.description : undefined,
+            }, progressNotification);
             store.dispatch(submitNewNotification(completionNotification));
 
             if (!store.getState().general.enablePerClassColoration) {
@@ -353,8 +354,10 @@ export class AISegmentationActions {
 
             if (successCount > 2) {
                 EditorModel.lastBatchInferenceImageCount = successCount;
-                window.dispatchEvent(new CustomEvent('batchInferenceComplete', { detail: { count: successCount } }));
             }
+            window.dispatchEvent(new CustomEvent('batchInferenceComplete', {detail: {
+                count: successCount, failed: failCount, total, cancelled: wasCancelled,
+            }}));
 
             EditorActions.fullRender();
         };
@@ -380,6 +383,8 @@ export class AISegmentationActions {
         trackingGroupId?: string,
     ): void {
         if (!results || results.length === 0) return;
+        const currentImg = store.getState().labels.imagesData.find(img => img.id === imageData.id);
+        if (!currentImg) return;
 
         // 创建缺失标签
         const allClassNames = new Set(results.map(r => r.info.name));
@@ -393,9 +398,6 @@ export class AISegmentationActions {
         }
 
         const updatedLabels: LabelName[] = store.getState().labels.labels;
-        const currentImagesData: ImageData[] = store.getState().labels.imagesData;
-        const currentImg = currentImagesData.find(img => img.id === imageData.id);
-        if (!currentImg) return;
 
         // mask → LabelPolygon
         // isFinite 过滤后 vertices 可能 < 3（NaN/Infinity 被剔），下游 DrawUtil.drawPolygonWithFill

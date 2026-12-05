@@ -68,28 +68,28 @@
         }
     }
 
-    .queue-list-scroll {
-        flex: 1;
-        overflow-y: auto;
-        overflow-x: hidden;
-        padding: 4px 0;
-
-        &::-webkit-scrollbar {
-            width: 4px;
-        }
-        &::-webkit-scrollbar-track {
-            background: #1a1a1a;
-        }
-        &::-webkit-scrollbar-thumb {
-            background: #3a3a3a;
-            border-radius: 2px;
-        }
-    }
-
     .queue-list-message {
         margin: 12px 10px;
         color: #bbb;
         font-size: 12px;
+    }
+}
+
+.queue-list-scroll {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 4px 0;
+
+    &::-webkit-scrollbar {
+        width: 4px;
+    }
+    &::-webkit-scrollbar-track {
+        background: #1a1a1a;
+    }
+    &::-webkit-scrollbar-thumb {
+        background: #3a3a3a;
+        border-radius: 2px;
     }
 }
 
@@ -103,6 +103,15 @@
     cursor: pointer;
     border-bottom: solid 1px #1e1e1e;
     transition: background-color 0.15s ease;
+
+    &:is(button) {
+        width: 100%;
+        border: 0;
+        border-bottom: solid 1px #1e1e1e;
+        background-color: transparent;
+        font: inherit;
+        text-align: left;
+    }
 
     &:hover {
         background-color: #2a2a2a;

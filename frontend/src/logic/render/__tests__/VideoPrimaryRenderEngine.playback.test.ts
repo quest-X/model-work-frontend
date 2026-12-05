@@ -38,6 +38,9 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     const host = document.createElement('div');
     const video = document.createElement('video');
     host.appendChild(video);
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.className = 'VideoCanvas';
+    host.appendChild(frameCanvas);
     let paused = false;
     Object.defineProperties(video, {paused: {get: () => paused}, readyState: {value: 4}});
     EditorModel.videoElement = video;
@@ -50,6 +53,7 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     for (let frame = 0; frame < 60; frame++) engine.drawImage(new Image(), rect);
     expect(drawImage).not.toHaveBeenCalled();
     expect(video.style).toMatchObject({position: 'absolute', left: '63px', top: '44px', width: '300px', height: '400px'});
+    expect(frameCanvas.style).toMatchObject({position: 'absolute', left: '63px', top: '44px', width: '300px', height: '400px'});
     expect(canvasBounds).toHaveBeenCalledTimes(1);
     expect(hostBounds).toHaveBeenCalledTimes(1);
 
@@ -63,6 +67,7 @@ it('keeps native playback on the compositor and aligns zoom and scrolling withou
     canvasBounds.mockReturnValue({left: 50, top: 10} as DOMRect);
     engine.drawImage(new Image(), {...rect, width: 600, height: 800});
     expect(video.style).toMatchObject({left: '33px', top: '4px', width: '600px', height: '800px'});
+    expect(frameCanvas.style).toMatchObject({left: '33px', top: '4px', width: '600px', height: '800px'});
     expect(drawImage).not.toHaveBeenCalled();
     video.style.position = 'static';
     engine.drawImage(new Image(), {...rect, width: 600, height: 800});

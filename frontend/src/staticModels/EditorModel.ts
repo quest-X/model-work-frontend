@@ -33,6 +33,15 @@ export class EditorModel {
     public static videoFrameCanvas: HTMLCanvasElement | null = null; // Decoded native paused frame; no JPEG round trip.
     public static playbackImageData: ImageData | null; // During playback: direct ref to current frame ImageData, bypasses Redux selector
     public static latestImagesData: ImageData[] | null = null; // Cache after batchApplyResults dispatch, avoids ref staleness
+
+    public static refreshVideoAnnotations(imagesData: ImageData[]): void {
+        EditorModel.latestImagesData = imagesData;
+        const playbackImageId = EditorModel.playbackImageData?.id;
+        if (playbackImageId) {
+            EditorModel.playbackImageData = imagesData.find(image => image.id === playbackImageId) ?? null;
+        }
+    }
+
     public static videoFrameFiles: (File | undefined)[] = []; // fast_ffmpeg_mode (full-load): global frame file pool. Slot may be undefined after eviction (sparse array).
     public static videoSessionId: string = ''; // fast_ffmpeg_mode (on-demand): backend session ID
     public static preloadedImageCache: Map<number, HTMLImageElement> = new Map(); // Pre-decoded Image cache from parsing phase

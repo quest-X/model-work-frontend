@@ -17,7 +17,7 @@ export class PointLabelsExporter {
     }
 
     private static exportAsCSV(): void {
-        const content: string = LabelsSelector.getImagesData()
+        const content: string = LabelsSelector.getExportableImages()
             .map((imageData: ImageData) => {
                 return PointLabelsExporter.wrapPointLabelsIntoCSV(imageData)})
             .filter((imageLabelData: string) => {

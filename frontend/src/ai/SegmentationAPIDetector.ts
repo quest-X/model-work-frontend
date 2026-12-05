@@ -6,6 +6,7 @@ import type {SegmentationResult as UnifiedSegmentationResult} from '../store/ai/
 import {isObbResultMetadata} from '../store/ai/types';
 import type {LabelPolygon} from '../store/labels/types';
 import {isDemoMode} from '../demo/DemoMode';
+import {PET_PHOTO_EXAMPLE_ID} from '../demo/DemoInferenceCatalog';
 
 export interface SegmentationObjectInfo {
     id: number;
@@ -282,12 +283,13 @@ export class SegmentationAPIDetector {
     ): Promise<SegmentationResult[]> {
         if (isDemoMode) {
             if (!prompt) throw new Error('SAM 请先在目标上放置提示点');
+            const preferWebGpu = store.getState().queue.activeQueueItemId === PET_PHOTO_EXAMPLE_ID;
             const {predictWithBrowserSam} = await import('../demo/BrowserSamClient');
             return predictWithBrowserSam(blob, {
                 points: prompt.points || (prompt.point ? [prompt.point] : undefined),
                 pointLabels: prompt.pointLabels || (prompt.point ? [prompt.pointLabel ?? 1] : undefined),
                 bbox: prompt.bbox,
-            });
+            }, preferWebGpu);
         }
         // 当没有 prompt 时(批量分割路径)才从 store 同步 activeModel;
         // 带 prompt 的 SAM 智能标注保持走 config(由 LoadDetectionModelPopup 设置)。
@@ -370,7 +372,9 @@ export class SegmentationAPIDetector {
                 mask_data: result.mask
             },
             obb: isObbResultMetadata(result.extra?.obb) ? result.extra.obb : undefined,
-            modelName: isObbResultMetadata(result.extra?.obb) ? result.extra.obb.modelName : undefined,
+            modelName: isObbResultMetadata(result.extra?.obb) ? result.extra.obb.modelName
+                : typeof result.extra?.browserSegmentationModel === 'string'
+                    ? result.extra.browserSegmentationModel : undefined,
         }));
     }
 

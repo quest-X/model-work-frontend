@@ -12,6 +12,21 @@
     background: rgba(0, 0, 0, 0.3);
   }
 
+  &__overview { position: relative; }
+
+  &__open {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+
+    &:focus-visible { outline: none; }
+  }
+
+  &__open:focus-visible + &__header h3 { text-decoration: underline; }
+
   &__header {
     display: flex;
     align-items: center;
@@ -62,15 +77,4 @@
   dt { color: #aaa; }
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-  &__details {
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-
-    summary { cursor: pointer; color: #aaa; }
-    dl { margin-top: 10px; }
-  }
-
-  &__model { margin: 10px 0; color: #aaa; overflow-wrap: anywhere; }
-  &__note { margin-bottom: 0; line-height: 1.6; color: #aaa; }
 }

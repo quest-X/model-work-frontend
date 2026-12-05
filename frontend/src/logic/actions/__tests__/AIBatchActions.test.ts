@@ -1,7 +1,7 @@
-import {captureBrowserVideoFrames} from '../BrowserVideoFrameCapture';
+import {captureVideoFramesInBackground} from '../BrowserVideoFrameCapture';
 jest.mock('../BrowserVideoFrameCapture', () => {
     const actual = jest.requireActual('../BrowserVideoFrameCapture');
-    return {...actual, captureBrowserVideoFrames: jest.fn(actual.captureBrowserVideoFrames)};
+    return {...actual, captureVideoFramesInBackground: jest.fn(actual.captureVideoFramesInBackground)};
 });
 import {combineReducers, createStore} from 'redux';
 import axios from 'axios';
@@ -15,7 +15,6 @@ import {updateFullImageInferenceStatus} from '../../../store/ai/actionCreators';
 import {updateEraserMode, updateSmartAnnotationActiveStatus} from '../../../store/general/actionCreators';
 import {addVideoData, updateVideoMode} from '../../../store/video/actionCreators';
 import {LabelStatus} from '../../../data/enums/LabelStatus';
-import {LanguageConfig} from '../../../data/LanguageConfig';
 import {NotificationUtil} from '../../../utils/NotificationUtil';
 import {LabelType} from '../../../data/enums/LabelType';
 import {ImageData, LabelRect} from '../../../store/labels/types';
@@ -35,15 +34,14 @@ jest.mock('../EditorActions', () => ({EditorActions: {fullRender: jest.fn()}}));
 jest.mock('../../../services/FrameExtractorService', () => ({FrameExtractorService: {fetchFrameRange: jest.fn()}}));
 jest.mock('../../../services/TaskTracker', () => ({TaskTracker: {startTask: jest.fn()}}));
 jest.mock('../../../ai/ActiveModel', () => ({
+    ...jest.requireActual('../../../ai/ActiveModel'),
     ActiveModel: {getDetection: () => null, getSegmentation: () => null},
-    formatModelDisplay: () => 'SAM',
 }));
 
 const reducer = combineReducers({labels: labelsReducer, ai: aiReducer, general: generalReducer, video: videoReducer});
 const createTestStore = () => createStore(reducer);
 let testStore: ReturnType<typeof createTestStore>;
 const mockedStore = store as unknown as {dispatch: jest.Mock; getState: jest.Mock};
-const originalCreateImageBitmap = global.createImageBitmap;
 const task = {id: 'batch-test', update: jest.fn(), complete: jest.fn(), fail: jest.fn(), cancel: jest.fn()};
 const detection: DetectionResult = {info: {id: 1, name: 'target', confidence: 0.8}, bbox: [1, 2, 11, 22]};
 const segmentation: SegmentationResult = {info: detection.info, bbox: detection.bbox, mask: [[1, 2], [11, 2], [11, 22]], extra: {tag: 'script-result'}};
@@ -87,7 +85,21 @@ beforeEach(() => {
 afterEach(() => {
     AIDetectionActions.flushPendingImageUpdates();
     jest.restoreAllMocks();
-    global.createImageBitmap = originalCreateImageBitmap;
+});
+
+it.each(['detect', 'segment'] as const)('reports unavailable %s inference with the selected video frame count', async mode => {
+    const images = makeImages(2);
+    useVideo(images);
+    const api = mode === 'detect' ? DetectionAPIDetector : SegmentationAPIDetector;
+    jest.spyOn(api, 'isEnabled').mockReturnValue(false);
+    const notification = jest.spyOn(NotificationUtil, 'createInferenceResultNotification');
+    if (mode === 'detect') await AIDetectionActions.detectBatch(images, true, 1, 1, 'custom-detect.pt');
+    else await AISegmentationActions.segmentBatch(images, true, 1, 1, 'custom-seg.pt');
+    expect(notification).toHaveBeenCalledWith(
+        {succeeded: 0, failed: 2, reason: '推理服务不可用'},
+        expect.objectContaining({inferenceModel: `custom-${mode === 'detect' ? 'detect' : 'seg'}`, inferenceUnit: 'frame'}),
+    );
+    expect(testStore.getState().ai.isFullImageInferenceInProgress).toBe(false);
 });
 
 it.each(['eraser', 'smart annotation'])('shows single-image detection boxes with %s active after a polygon tool restore', async mode => {
@@ -166,7 +178,7 @@ it('stops scheduling detection chunks on cancel and keeps results from the in-fl
     expect(testStore.getState().labels.imagesData.map(image => image.labelRects.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 0]);
 });
 
-it('falls back only for remaining real frame indices and coalesces repeated streamed writes into playback', async () => {
+it('counts repeated stream frames once and falls back only for the remaining frames', async () => {
     const images = makeImages(5);
     images[0].labelRects = [rect('manual', false)];
     images[2].labelRects = [rect('prior-ai', true)];
@@ -183,6 +195,7 @@ it('falls back only for remaining real frame indices and coalesces repeated stre
     });
     (FrameExtractorService.fetchFrameRange as jest.Mock).mockResolvedValue([images[4].fileData]);
     const predict = jest.spyOn(DetectionAPIDetector, 'predictFromBlob').mockResolvedValue([detection]);
+    const resultNotification = jest.spyOn(NotificationUtil, 'createInferenceResultNotification');
     await AIDetectionActions.detectBatch([images[0], images[2], images[4]]);
 
     expect(stream).toHaveBeenCalledTimes(1);
@@ -190,8 +203,11 @@ it('falls back only for remaining real frame indices and coalesces repeated stre
     expect(FrameExtractorService.fetchFrameRange).toHaveBeenCalledTimes(1);
     expect(FrameExtractorService.fetchFrameRange).toHaveBeenCalledWith('video-session', 4, 1);
     expect(predict).toHaveBeenCalledWith(images[4].fileData, 'frame_4.jpg');
-    expect(testStore.getState().labels.imagesData.map(image => image.labelRects.length)).toEqual([3, 0, 1, 0, 1]);
-    expect(EditorModel.playbackImageData.labelRects).toHaveLength(3);
+    expect(testStore.getState().labels.imagesData.map(image => image.labelRects.length)).toEqual([2, 0, 1, 0, 1]);
+    expect(EditorModel.playbackImageData.labelRects).toHaveLength(2);
+    expect(resultNotification).toHaveBeenCalledWith(
+        expect.objectContaining({succeeded: 2, failed: 0, skipped: 1, outputCount: 2}),
+        expect.objectContaining({inferenceUnit: 'frame'}));
     expect(testStore.getState().labels.activeLabelViewType).toBe(LabelType.RECT);
     expect(testStore.getState().labels.activeLabelType).toBe(LabelType.ALL);
     expect(task.complete).toHaveBeenCalledTimes(1);
@@ -255,23 +271,35 @@ it('keeps segmentation cancellation terminal and schedules no later images', asy
 });
 
 
+function setUpBrowserVideoSource(): HTMLVideoElement {
+    const video = document.createElement('video');
+    video.src = 'https://example.test/clip.mp4';
+    EditorModel.videoElement = video;
+    jest.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    jest.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);
+    jest.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(640);
+    jest.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(360);
+    const positions = new WeakMap<HTMLMediaElement, number>();
+    jest.spyOn(HTMLMediaElement.prototype, 'currentTime', 'get').mockImplementation(function (this: HTMLMediaElement) {
+        return positions.get(this) ?? 0.08;
+    });
+    jest.spyOn(HTMLMediaElement.prototype, 'currentTime', 'set').mockImplementation(function (this: HTMLMediaElement, time) {
+        positions.set(this, time);
+        this.dispatchEvent(new Event('seeked'));
+    });
+    return video;
+}
+
 it.each(['detection', 'segmentation'] as const)('retries failed browser frame capture and releases its canvas after %s inference', async engine => {
     const images = makeImages(3);
     useVideo(images);
-    const video = document.createElement('video');
-    Object.defineProperties(video, {
-        videoWidth: {value: 640}, videoHeight: {value: 360}, readyState: {value: 4},
-        currentTime: {get: () => 0.08, set: () => video.dispatchEvent(new Event('seeked'))},
-    });
-    EditorModel.videoElement = video;
-    const drawImage: CanvasRenderingContext2D['drawImage'] = jest.fn();
-    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as CanvasRenderingContext2D);
+    const video = setUpBrowserVideoSource();
+    const drawImage = jest.fn();
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D);
     const blob = new Blob(['captured'], {type: 'image/jpeg'});
     const encode = jest.spyOn(HTMLCanvasElement.prototype, 'toBlob')
         .mockImplementation(callback => callback(blob))
         .mockImplementationOnce(callback => callback(null));
-    const close = jest.fn();
-    global.createImageBitmap = jest.fn().mockResolvedValue({close});
     const predict = engine === 'detection'
         ? jest.spyOn(DetectionAPIDetector, 'predictFromBlob').mockResolvedValue([detection])
         : jest.spyOn(SegmentationAPIDetector, 'predictFromBlob').mockResolvedValue([segmentation]);
@@ -280,8 +308,11 @@ it.each(['detection', 'segmentation'] as const)('retries failed browser frame ca
     else await AISegmentationActions.segmentBatch([images[2]]);
 
     expect(encode).toHaveBeenCalledTimes(2);
+    const decoder = drawImage.mock.calls[0][0] as HTMLVideoElement;
+    expect(decoder).not.toBe(video);
+    expect(decoder.hasAttribute('src')).toBe(false);
+    expect(video.hasAttribute('src')).toBe(true);
     expect(predict).toHaveBeenCalledWith(blob, 'frame_2.jpg');
-    expect(close).toHaveBeenCalledTimes(1);
     expect(encode.mock.instances[0]).toMatchObject({width: 0, height: 0});
     const labels = testStore.getState().labels.imagesData[2];
     expect(engine === 'detection' ? labels.labelRects : labels.labelPolygons).toHaveLength(1);
@@ -303,12 +334,7 @@ it('marks entirely failed segmentation as failed without creating polygons', asy
 it.each(['empty', 'cancel'] as const)('does not report success when browser segmentation capture ends with %s', async outcome => {
     const images = makeImages(3);
     useVideo(images);
-    const video = document.createElement('video');
-    Object.defineProperties(video, {
-        videoWidth: {value: 640}, videoHeight: {value: 360}, readyState: {value: 4},
-        currentTime: {get: () => 0.08, set: () => video.dispatchEvent(new Event('seeked'))},
-    });
-    EditorModel.videoElement = video;
+    setUpBrowserVideoSource();
     const drawImage: CanvasRenderingContext2D['drawImage'] = jest.fn();
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as CanvasRenderingContext2D);
     const blob = new Blob(['captured'], {type: 'image/jpeg'});
@@ -316,13 +342,11 @@ it.each(['empty', 'cancel'] as const)('does not report success when browser segm
         if (outcome === 'cancel') testStore.dispatch(updateFullImageInferenceStatus(false));
         callback(outcome === 'empty' ? null : blob);
     });
-    const close = jest.fn();
-    global.createImageBitmap = jest.fn().mockResolvedValue({close});
     const predict = jest.spyOn(SegmentationAPIDetector, 'predictFromBlob');
     const successNotification = jest.spyOn(NotificationUtil, 'createSuccessNotification');
     const resultNotification = jest.spyOn(NotificationUtil, 'createInferenceResultNotification');
 
-    await AISegmentationActions.segmentBatch([images[2]]);
+    await AISegmentationActions.segmentBatch([images[2]], true, 1, 1, 'sam2.1_b.onnx');
 
     expect(predict).not.toHaveBeenCalled();
     expect(task.complete).not.toHaveBeenCalled();
@@ -330,13 +354,12 @@ it.each(['empty', 'cancel'] as const)('does not report success when browser segm
     if (outcome === 'empty') {
         expect(encode).toHaveBeenCalledTimes(4);
         expect(task.fail).toHaveBeenCalledTimes(1);
-        expect(close).not.toHaveBeenCalled();
     } else {
         expect(encode).toHaveBeenCalledTimes(1);
         expect(task.cancel).toHaveBeenCalledTimes(1);
-        expect(resultNotification).toHaveBeenCalledWith('cancelled',
-            LanguageConfig[testStore.getState().general.language].taskManager.types.batchSegment);
-        expect(close).toHaveBeenCalledTimes(1);
+        expect(resultNotification).toHaveBeenCalledWith(
+            expect.objectContaining({succeeded: 0, failed: 0, unprocessed: 1}),
+            expect.objectContaining({inferenceModel: 'SAM 2 (sam2.1_b)'}));
     }
     expect(encode.mock.instances[0]).toMatchObject({width: 0, height: 0});
     expect(testStore.getState().ai.isFullImageInferenceInProgress).toBe(false);
@@ -489,12 +512,12 @@ it('keeps only cats on scoped reruns and preserves manual work', async () => {
     }
 });
 
-it('detects each browser frame batch before capturing the next and stops between batches', async () => {
+it('captures the short video before inference and stops after cancellation', async () => {
     const images = makeImages(6);
     useVideo(images);
     EditorModel.videoElement = document.createElement('video');
     const events: string[] = [];
-    const capture = captureBrowserVideoFrames as jest.MockedFunction<typeof captureBrowserVideoFrames>;
+    const capture = jest.mocked(captureVideoFramesInBackground);
     capture.mockImplementation(async (_video, indices) => {
             events.push(`capture:${indices.join(',')}`);
             return indices.map(index => images[index].fileData);
@@ -506,8 +529,34 @@ it('detects each browser frame batch before capturing the next and stops between
     });
     await AIDetectionActions.detectBatch(images);
     expect(capture).toHaveBeenCalledTimes(1);
-    expect(events[0]).toBe('capture:0,1,2,3');
+    expect(events[0]).toBe('capture:0,1,2,3,4,5');
     expect(events).toHaveLength(5);
     expect(task.cancel).toHaveBeenCalled();
-    capture.mockImplementation(jest.requireActual('../BrowserVideoFrameCapture').captureBrowserVideoFrames);
+    capture.mockImplementation(jest.requireActual('../BrowserVideoFrameCapture').captureVideoFramesInBackground);
+});
+
+it('captures a full video batch before inference and releases it before the next capture', async () => {
+    const images = makeImages(130);
+    useVideo(images);
+    EditorModel.videoElement = document.createElement('video');
+    const events: string[] = [];
+    const capture = jest.mocked(captureVideoFramesInBackground);
+    capture.mockImplementation(async (_video, indices) => {
+        events.push(`capture:${indices[0]}-${indices[indices.length - 1]}`);
+        return indices.map(index => images[index].fileData);
+    });
+    jest.spyOn(DetectionAPIDetector, 'predictFromBlob').mockImplementation(async (_blob, name) => {
+        events.push(`infer:${name}`);
+        return [detection];
+    });
+    try {
+        await AIDetectionActions.detectBatch(images);
+        expect(capture).toHaveBeenCalledTimes(2);
+        expect(events[0]).toBe('capture:0-127');
+        expect(events[128]).toBe('infer:frame_127.jpg');
+        expect(events[129]).toBe('capture:128-129');
+        expect(events.slice(130)).toEqual(['infer:frame_128.jpg', 'infer:frame_129.jpg']);
+    } finally {
+        capture.mockImplementation(jest.requireActual('../BrowserVideoFrameCapture').captureVideoFramesInBackground);
+    }
 });

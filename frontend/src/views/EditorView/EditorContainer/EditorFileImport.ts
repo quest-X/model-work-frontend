@@ -320,6 +320,7 @@ const legacyQueueItemFor = (state: AppState): QueueItem | null => {
         return {
             id: video.id && !state.queue.items.some(item => item.id === video.id) ? video.id : uuidv4(),
             name: video.fileData.name, type: QueueItemType.VIDEO,
+            labelNames: state.labels.labels,
             file: video.fileData, status: QueueItemStatus.COMPLETED, uploadedAt: Date.now(),
             videoSessionId: video.sessionId,
             extractedFrames: video.preExtractedFrames,
@@ -332,6 +333,7 @@ const legacyQueueItemFor = (state: AppState): QueueItem | null => {
     return {
         id: uuidv4(), name: state.general.projectData.name || files[0].name,
         type: files.length === 1 ? QueueItemType.IMAGE : QueueItemType.FOLDER,
+        labelNames: state.labels.labels,
         ...(files.length === 1 ? {file: files[0]} : {files}),
         status: QueueItemStatus.COMPLETED, uploadedAt: Date.now(),
     };

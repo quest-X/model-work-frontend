@@ -32,11 +32,16 @@ interface IProps {
     frames: number; // 总帧数
     currentFrame: number; // 当前帧
     fps: number; // 帧率
-    onFrameChange: (frame: number) => void; // 跳转到指定帧（point/drag/键盘统一入口）
+    onFrameChange: (frame: number, commit?: boolean) => void;
+    scrubFrameRef?: React.MutableRefObject<number | null>;
+    onFrameStep?: (offset: number) => void;
     size?: ISize; // 时间轴大小
     isPlaying?: boolean; // 是否正在播放
+    readPlaybackTime?: () => number | null;
     keyframes?: number[]; // 关键帧位置数组
     annotatedFrames?: number[]; // 已标注的帧数组
+    deletedFrames?: number[];
+    lastPlayableFrame?: number;
     onPlayPause?: () => void; // 播放/暂停回调
     isMuted?: boolean; // 是否静音
     onToggleMute?: () => void; // 切换静音回调
@@ -50,10 +55,15 @@ export const VideoTimeline: React.FC<IProps> = ({
     currentFrame,
     fps,
     onFrameChange,
+    scrubFrameRef,
+    onFrameStep,
     size,
     isPlaying = false,
+    readPlaybackTime,
     keyframes = EMPTY_FRAME_MARKERS,
     annotatedFrames = EMPTY_FRAME_MARKERS,
+    deletedFrames = EMPTY_FRAME_MARKERS,
+    lastPlayableFrame = frames - 1,
     onPlayPause,
     isMuted = true,
     onToggleMute,
@@ -63,6 +73,7 @@ export const VideoTimeline: React.FC<IProps> = ({
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
+    const draggingRef = useRef(false);
     const [hoverTime, setHoverTime] = useState<number | null>(null);
     const pendingSeekRef = useRef<number | null>(null);
     const seekAnimationRef = useRef<number | null>(null);
@@ -70,23 +81,32 @@ export const VideoTimeline: React.FC<IProps> = ({
     frameChangeRef.current = onFrameChange;
     const currentFrameRef = useRef(currentFrame);
     currentFrameRef.current = currentFrame;
+    const playingRef = useRef(isPlaying);
+    playingRef.current = isPlaying;
 
-    const flushSeek = useCallback(() => {
+    const flushSeek = useCallback((commit = false) => {
         if (seekAnimationRef.current !== null) cancelAnimationFrame(seekAnimationRef.current);
         seekAnimationRef.current = null;
         const frame = pendingSeekRef.current;
         pendingSeekRef.current = null;
-        if (frame !== null && frame !== currentFrameRef.current) frameChangeRef.current(frame);
+        if (frame === null) return;
+        if (playingRef.current && commit) frameChangeRef.current(frame, true);
+        else if (playingRef.current || frame !== currentFrameRef.current) frameChangeRef.current(frame);
     }, []);
 
     useEffect(() => () => {
         if (seekAnimationRef.current !== null) cancelAnimationFrame(seekAnimationRef.current);
-    }, []);
+        if (scrubFrameRef) scrubFrameRef.current = null;
+    }, [scrubFrameRef]);
 
     // ===== Shift+拖拽范围选区 =====
     const [selectionRange, setSelectionRange] = useState<FrameRange | null>(null);
     const [isRangeSelecting, setIsRangeSelecting] = useState(false);
     const rangeAnchorRef = useRef<number | null>(null); // 选区锚点帧
+    const selectTimelineRange = (range: FrameRange | null) => {
+        setSelectionRange(range);
+        store.dispatch(range ? selectImageRange(range.startFrame, range.endFrame) : selectAllImages(false));
+    };
 
     /** 像素 → 帧号 */
     const xToFrame = useCallback((clientX: number): number => {
@@ -112,6 +132,13 @@ export const VideoTimeline: React.FC<IProps> = ({
         // 绘制背景
         ctx.fillStyle = '#1e1e1e';
         ctx.fillRect(0, 0, width, height);
+        if (deletedFrames.length) {
+            const frameWidth = width / Math.max(1, frames - 1);
+            ctx.fillStyle = '#444';
+            deletedFrames.forEach(frame => {
+                ctx.fillRect(Math.max(0, (frame - 0.5) * frameWidth), 0, Math.max(1, frameWidth), height - 30);
+            });
+        }
 
         // ===== 绘制选区高亮 =====
         if (selectionRange) {
@@ -185,10 +212,10 @@ export const VideoTimeline: React.FC<IProps> = ({
             ctx.fill();
         });
 
-    }, [duration, frames, keyframes, annotatedFrames, selectionRange]);
+    }, [duration, frames, keyframes, annotatedFrames, deletedFrames, selectionRange]);
 
     const backgroundRef = useRef<{draw: typeof drawBackground; canvas: HTMLCanvasElement} | null>(null);
-    const drawTimeline = useCallback(() => {
+    const drawTimeline = useCallback((playbackTime?: number | null) => {
         const canvas = canvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (!canvas || !ctx) return;
@@ -210,10 +237,11 @@ export const VideoTimeline: React.FC<IProps> = ({
         ctx.drawImage(background.canvas, 0, 0);
 
         // 绘制播放进度条
-        const displayFrame = currentFrame;
-        const displayTime = currentTime;
+        const pointerTime = (isDragging ? hoverTime : null) ?? playbackTime;
+        const displayTime = pointerTime ?? currentTime;
+        const displayFrame = pointerTime == null ? currentFrame : pointerTime * fps;
         const progress = frames > 1 ? displayFrame / (frames - 1) : 0;
-        const currentX = Math.min(progress * width, width);
+        const currentX = Math.max(0, Math.min(progress * width, width));
         ctx.fillStyle = 'rgba(33, 150, 243, 0.3)';
         ctx.fillRect(0, 0, currentX, height - 30);
 
@@ -268,10 +296,10 @@ export const VideoTimeline: React.FC<IProps> = ({
         const timeText = `${currentMinutes}:${currentSeconds.toString().padStart(2, '0')} / ${Math.floor(duration / 60)}:${Math.floor(duration % 60).toString().padStart(2, '0')}`;
         ctx.fillText(timeText, width - 10, 20);
 
-    }, [drawBackground, duration, currentTime, frames, currentFrame, fps, hoverTime]);
+    }, [drawBackground, duration, currentTime, frames, currentFrame, fps, hoverTime, isDragging]);
 
     // 处理时间跳转
-    const handleSeek = (e: React.MouseEvent<HTMLCanvasElement>, immediate = false) => {
+    const handleSeek = (e: React.MouseEvent<HTMLCanvasElement>, phase: 'press' | 'move' | 'release' = 'move') => {
         const canvas = canvasRef.current;
         if (!canvas) return;
 
@@ -280,29 +308,36 @@ export const VideoTimeline: React.FC<IProps> = ({
         const time = (x / rect.width) * duration;
         const clampedTime = Math.max(0, Math.min(duration, time));
         const frame = Math.min(Math.round(clampedTime * fps), frames - 1);
+        if (scrubFrameRef) scrubFrameRef.current = phase === 'release' ? null : frame;
         pendingSeekRef.current = frame;
-        if (immediate) flushSeek();
-        else if (seekAnimationRef.current === null) seekAnimationRef.current = requestAnimationFrame(flushSeek);
+        if (phase !== 'move') {
+            setHoverTime(clampedTime);
+            flushSeek(phase === 'release');
+        } else if (seekAnimationRef.current === null) {
+            seekAnimationRef.current = requestAnimationFrame(() => flushSeek());
+        }
     };
 
 
     // ===== 鼠标事件 =====
 
     const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (e.button !== 0) return;
         if (e.shiftKey) {
             // Shift+mousedown：以当前播放帧为 startFrame（seed frame），
             // 鼠标点击位置为 endFrame，开始拖拽调整 endFrame。
             const clickedFrame = xToFrame(e.clientX);
             rangeAnchorRef.current = currentFrame; // 锁定 start = 当前帧
             setIsRangeSelecting(true);
-            setSelectionRange({
+            selectTimelineRange({
                 startFrame: Math.min(currentFrame, clickedFrame),
                 endFrame: Math.max(currentFrame, clickedFrame),
             });
             return; // 不触发 seek
         }
+        draggingRef.current = true;
         setIsDragging(true);
-        handleSeek(e, true);
+        handleSeek(e, 'press');
     };
 
     const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -317,14 +352,14 @@ export const VideoTimeline: React.FC<IProps> = ({
         if (isRangeSelecting && rangeAnchorRef.current !== null) {
             const frame = xToFrame(e.clientX);
             const anchor = rangeAnchorRef.current; // = currentFrame (seed frame)
-            setSelectionRange({
+            selectTimelineRange({
                 startFrame: Math.min(anchor, frame),
                 endFrame: Math.max(anchor, frame),
             });
             return;
         }
 
-        if (isDragging) {
+        if (draggingRef.current) {
             handleSeek(e);
         }
     };
@@ -334,12 +369,13 @@ export const VideoTimeline: React.FC<IProps> = ({
             setIsRangeSelecting(false);
             rangeAnchorRef.current = null;
             // 选区太小（<2帧）时清除
-            if (selectionRange && selectionRange.endFrame - selectionRange.startFrame < 2) {
-                setSelectionRange(null);
+            if (selectionRange && selectionRange.endFrame === selectionRange.startFrame) {
+                selectTimelineRange(null);
             }
             return;
         }
-        if (isDragging) handleSeek(e, true);
+        if (draggingRef.current) handleSeek(e, 'release');
+        draggingRef.current = false;
         setIsDragging(false);
     };
 
@@ -348,76 +384,74 @@ export const VideoTimeline: React.FC<IProps> = ({
             setIsRangeSelecting(false);
             rangeAnchorRef.current = null;
         }
-        flushSeek();
+        if (scrubFrameRef) scrubFrameRef.current = null;
+        flushSeek(true);
+        draggingRef.current = false;
         setIsDragging(false);
         setHoverTime(null);
     };
 
     // 键盘快捷键
     useEffect(() => {
+        const step = (e: KeyboardEvent, offset: number) => {
+            e.preventDefault();
+            if (onFrameStep) {
+                onFrameStep(offset);
+            } else {
+                const next = Math.max(0, Math.min(frames - 1, currentFrameRef.current + offset));
+                currentFrameRef.current = next;
+                frameChangeRef.current(next);
+            }
+        };
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+            if (e.ctrlKey || e.metaKey || e.altKey ||
+                e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement ||
+                e.target instanceof HTMLSelectElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) {
                 return;
             }
 
             // Esc 清除选区
             if (e.key === 'Escape' && selectionRange) {
                 e.preventDefault();
-                setSelectionRange(null);
+                selectTimelineRange(null);
                 return;
             }
 
             switch (e.key) {
                 case 'ArrowLeft':
-                    e.preventDefault();
-                    onFrameChange(Math.max(0, currentFrame - 1));
+                    step(e, -1);
                     break;
                 case 'ArrowRight':
-                    e.preventDefault();
-                    onFrameChange(Math.min(frames - 1, currentFrame + 1));
+                    step(e, 1);
                     break;
                 case 'a':
                 case 'A':
                 case ',':
-                    e.preventDefault();
-                    onFrameChange(Math.max(0, currentFrame - 10));
+                    step(e, -10);
                     break;
                 case 'd':
                 case 'D':
                 case '.':
-                    e.preventDefault();
-                    onFrameChange(Math.min(frames - 1, currentFrame + 10));
+                    step(e, 10);
                     break;
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [currentFrame, frames, fps, onFrameChange, selectionRange]);
+    }, [frames, onFrameStep, selectionRange]);
 
-    // 同步选区到全局，让 EditorTopNavigationBar 的推理按钮能读到
-    // 同时同步到图像列表的 multi-selection
-    const syncSourceRef = useRef<'timeline' | 'images' | null>(null);
-    useEffect(() => {
-        setGlobalRange(selectionRange);
-        if (syncSourceRef.current === 'images') { syncSourceRef.current = null; return undefined; }
-        if (selectionRange) {
-            store.dispatch(selectImageRange(selectionRange.startFrame, selectionRange.endFrame));
-        } else {
-            store.dispatch(selectAllImages(false));
-        }
-        return () => { setGlobalRange(null); };
-    }, [selectionRange]);
+    // 工具栏读取同一个选区，推理数量与画布高亮保持一致。
+    useEffect(() => () => { setGlobalRange(null); }, []);
+    useEffect(() => { setGlobalRange(selectionRange); }, [selectionRange]);
 
     // 图像列表选中 → 更新时间线灰色选区
     useEffect(() => {
         const handler = (e: Event) => {
             const detail = (e as CustomEvent).detail;
-            // 始终标记来源为 images，防止 selectionRange useEffect 反向同步回 Redux
-            syncSourceRef.current = 'images';
             if (!detail) { setSelectionRange(null); return; }
             const { startIndex, endIndex } = detail as { startIndex: number; endIndex: number };
-            if (startIndex < 0 || endIndex < 0 || startIndex === endIndex) {
+            if (startIndex < 0 || endIndex < 0 || (startIndex === endIndex && frames !== 1)) {
                 setSelectionRange(null);
                 return;
             }
@@ -428,15 +462,32 @@ export const VideoTimeline: React.FC<IProps> = ({
         };
         window.addEventListener('opensight:image-selection-changed', handler);
         return () => window.removeEventListener('opensight:image-selection-changed', handler);
-    }, []);
-
-    // 重绘时间轴
-    useEffect(() => {
-        drawTimeline();
-    }, [drawTimeline]);
+    }, [frames]);
 
     const drawTimelineRef = useRef(drawTimeline);
     drawTimelineRef.current = drawTimeline;
+
+    useEffect(() => {
+        if (!isPlaying || !readPlaybackTime) drawTimeline();
+    }, [drawTimeline, isPlaying, readPlaybackTime]);
+
+    useEffect(() => {
+        if (!isPlaying || !readPlaybackTime) return undefined;
+        let lastTime: number | null | undefined;
+        let lastDraw: typeof drawTimeline | undefined;
+        const paint = () => {
+            const time = readPlaybackTime();
+            const draw = drawTimelineRef.current;
+            if (time !== lastTime || draw !== lastDraw) {
+                draw(time);
+                lastTime = time;
+                lastDraw = draw;
+            }
+            animation = requestAnimationFrame(paint);
+        };
+        let animation = requestAnimationFrame(paint);
+        return () => cancelAnimationFrame(animation);
+    }, [isPlaying, readPlaybackTime]);
 
     // 设置画布大小
     useEffect(() => {
@@ -450,7 +501,7 @@ export const VideoTimeline: React.FC<IProps> = ({
             const height = size?.height || 60;
             if (canvas.width !== width) canvas.width = width;
             if (canvas.height !== height) canvas.height = height;
-            drawTimelineRef.current();
+            drawTimelineRef.current(isPlaying ? readPlaybackTime?.() : null);
         };
 
         updateSize();
@@ -461,13 +512,18 @@ export const VideoTimeline: React.FC<IProps> = ({
             observer?.disconnect();
             window.removeEventListener('resize', updateSize);
         };
-    }, [size?.width, size?.height]);
+    }, [size?.width, size?.height, isPlaying, readPlaybackTime]);
 
     return (
         <div className="VideoTimeline" ref={containerRef}>
             <canvas
                 ref={canvasRef}
                 className="TimelineCanvas"
+                onPointerDown={event => {
+                    if (event.pointerType === 'mouse' && event.button === 0 && !event.shiftKey) {
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                    }
+                }}
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUp}
@@ -495,7 +551,7 @@ export const VideoTimeline: React.FC<IProps> = ({
                         <button onClick={onPlayPause} className="PlayPauseButton">
                             {isPlaying
                                 ? '⏸ ' + texts.video.pause
-                                : currentFrame >= frames - 1
+                                : currentFrame >= lastPlayableFrame
                                     ? '↺ ' + texts.video.replay
                                     : '▶ ' + texts.video.play}
                         </button>

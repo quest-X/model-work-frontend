@@ -13,6 +13,7 @@ import {PolygonRenderEngine} from "../render/PolygonRenderEngine";
 import {RectRenderEngine} from "../render/RectRenderEngine";
 import {AutoSaveService} from "../../services/AutoSaveService";
 import {UndoActions} from "../actions/UndoActions";
+import {VideoSelector} from "../../store/selectors/VideoSelector";
 
 const forceSave = (event: KeyboardEvent) => {
     event.preventDefault();
@@ -87,6 +88,7 @@ export class EditorContext extends BaseContext {
         {
             keyCombo: ["ArrowRight"],
             action: (event: KeyboardEvent) => {
+                if (VideoSelector.isVideoMode()) return;
                 event.preventDefault();
                 ImageActions.goToNextImage();
             }
@@ -94,6 +96,7 @@ export class EditorContext extends BaseContext {
         {
             keyCombo: ["ArrowLeft"],
             action: (event: KeyboardEvent) => {
+                if (VideoSelector.isVideoMode()) return;
                 event.preventDefault();
                 ImageActions.goToPreviousImage();
             }
@@ -114,14 +117,16 @@ export class EditorContext extends BaseContext {
         },
         {
             keyCombo: ["Backspace"],
-            action: () => {
-                LabelActions.deleteActiveLabel();
+            action: (event: KeyboardEvent) => {
+                event.preventDefault();
+                LabelActions.deleteSelectedLabels();
             }
         },
         {
             keyCombo: ["Delete"],
-            action: () => {
-                LabelActions.deleteActiveLabel();
+            action: (event: KeyboardEvent) => {
+                event.preventDefault();
+                LabelActions.deleteSelectedLabels();
             }
         },
         {

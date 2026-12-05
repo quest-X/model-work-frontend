@@ -20,6 +20,7 @@ it('shows only loaded queue items and keeps deleted examples out of the queue', 
     const sample = {
         id: 'demo-video-ducks', name: 'renamed project', type: QueueItemType.VIDEO,
         status: QueueItemStatus.COMPLETED, uploadedAt: 1,
+        lastEditedAt: Date.parse('2026-12-05T04:39:45.000Z'),
     };
     store.dispatch(addQueueItems([
         {id: 'uploaded', name: '照片.jpg', type: QueueItemType.IMAGE, status: QueueItemStatus.COMPLETED, uploadedAt: 1},
@@ -31,6 +32,9 @@ it('shows only loaded queue items and keeps deleted examples out of the queue', 
     render(<Provider store={store}><QueueList/></Provider>);
     await waitFor(() => expect(seedDemoExamples).toHaveBeenCalledWith());
     expect(screen.getByText('照片.jpg')).toBeInTheDocument();
+    expect(screen.getByText('暂无编辑时间')).toBeInTheDocument();
+    expect(screen.getByText('最近编辑')).toBeInTheDocument();
+    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-12-05T04:39:45.000Z');
     expect(screen.queryByText('renamed project')).not.toBeInTheDocument();
     expect(screen.getByText('示例 · 猫')).toBeInTheDocument();
     const cat = screen.getByText('示例 · 猫').closest('[data-queue-item-id="demo-image-cat"]');

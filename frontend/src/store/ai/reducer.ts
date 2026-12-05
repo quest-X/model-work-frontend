@@ -1,6 +1,7 @@
 import { AIActionTypes, AIState } from './types';
 import { Action } from '../Actions';
 import { AIStateStorageManager, ImageAIState } from '../../utils/AIStateStorageManager';
+import type {LabelsActionTypes} from '../labels/types';
 
 // 防抖结束后保存捕获的最新快照，不再等待第二层闲时回调。
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -53,9 +54,19 @@ const initialState: AIState = {
 
 export function aiReducer(
     state = initialState,
-    action: AIActionTypes
+    action: AIActionTypes | Extract<LabelsActionTypes, {type: typeof Action.UPDATE_IMAGES_DATA}>
 ): AIState {
     switch (action.type) {
+        case Action.UPDATE_IMAGES_DATA: {
+            const patch = action.payload.inferenceResultsPatch;
+            if (!patch) return state;
+            const imageSegmentationResults = new Map(state.imageSegmentationResults);
+            for (const [imageId, results] of patch.byImage) {
+                if (results === null) imageSegmentationResults.delete(imageId);
+                else imageSegmentationResults.set(imageId, results);
+            }
+            return {...state, imageSegmentationResults, segmentationResults: patch.latest ?? state.segmentationResults};
+        }
         case Action.UPDATE_SUGGESTED_LABEL_LIST: {
             return {
                 ...state,
@@ -124,11 +135,12 @@ export function aiReducer(
                 return !removedClassNames.has(className);
             };
             const newSegmentationResults = state.segmentationResults.filter(shouldKeepResult);
-            const newImageSegmentationResults = new Map<string, AIState['segmentationResults']>();
+            const newImageSegmentationResults = new Map(state.imageSegmentationResults);
 
-            state.imageSegmentationResults.forEach((results, imageId) => {
-                newImageSegmentationResults.set(imageId, results.filter(shouldKeepResult));
-            });
+            for (const imageId of action.payload.imageIds) {
+                const results = newImageSegmentationResults.get(imageId);
+                if (results) newImageSegmentationResults.set(imageId, results.filter(shouldKeepResult));
+            }
 
             return {
                 ...state,

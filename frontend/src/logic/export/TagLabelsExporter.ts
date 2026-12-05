@@ -19,7 +19,7 @@ export class TagLabelsExporter {
     }
 
     private static exportAsCSV(): void {
-        const content: string = LabelsSelector.getImagesData()
+        const content: string = LabelsSelector.getExportableImages()
             .filter((imageData: ImageData) => {
                 return imageData.labelNameIds.length > 0
             })
@@ -31,7 +31,7 @@ export class TagLabelsExporter {
     }
 
     private static exportAsJSON(): void {
-        const contentObjects: object[] = LabelsSelector.getImagesData()
+        const contentObjects: object[] = LabelsSelector.getExportableImages()
             .filter((imageData: ImageData) => {
                 return imageData.labelNameIds.length > 0
             })

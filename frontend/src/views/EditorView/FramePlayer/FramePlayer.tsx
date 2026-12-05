@@ -34,11 +34,14 @@ interface IProps {
     videoSize: ISize;
     currentTime: number;
     currentFrame: number;
+    playbackSeek?: {frame: number; commit?: boolean};
     isPlaying?: boolean;
     onTimeUpdate?: (time: number, frame: number) => void;
     onLoadedMetadata?: (duration: number, frames: number, fps: number, videoSize: ISize) => void;
     onPlayPause?: () => void;
     onFirstFrameDrawn?: (canvas: HTMLCanvasElement) => void;
+    onFrameDrawn?: (frame: number) => void;
+    frameForPlayback?: (frame: number, direction: 1 | -1) => number;
     // 帧完整加载回调：Image 解码 + 缩略图生成完毕
     onFrameReady?: (frameIdx: number, thumbnailImage: HTMLImageElement) => void;
 }
@@ -93,11 +96,14 @@ const FramePlayer: React.FC<IProps> = ({
     videoSize,
     currentTime,
     currentFrame,
+    playbackSeek,
     isPlaying = false,
     onTimeUpdate,
     onLoadedMetadata,
     onPlayPause,
     onFirstFrameDrawn,
+    onFrameDrawn,
+    frameForPlayback,
     onFrameReady,
 }) => {
     const texts = LanguageConfig[language];
@@ -151,6 +157,8 @@ const FramePlayer: React.FC<IProps> = ({
     // 稳定 ref
     const onTimeUpdateRef = useRef(onTimeUpdate);
     onTimeUpdateRef.current = onTimeUpdate;
+    const onFrameDrawnRef = useRef(onFrameDrawn);
+    onFrameDrawnRef.current = onFrameDrawn;
     const onPlayPauseRef = useRef(onPlayPause);
     onPlayPauseRef.current = onPlayPause;
     const isPlayingRef = useRef(isPlaying);
@@ -308,6 +316,7 @@ const FramePlayer: React.FC<IProps> = ({
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             EditorModel.videoFrameImage = img;
+            onFrameDrawnRef.current?.(frameIdx);
             // 暂停中的 seek cache-miss 路径：videoFrameImage 异步到手后，
             // VideoEditor 的 sync effect 已经用旧图跑过一次 fullRender 了，
             // 这里主动补一次，把 Editor canvas 刷到正确的底图。
@@ -344,6 +353,7 @@ const FramePlayer: React.FC<IProps> = ({
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(cached, 0, 0, canvas.width, canvas.height);
         EditorModel.videoFrameImage = cached;
+        onFrameDrawnRef.current?.(frameIdx);
         return true;
     }, [videoSize]);
 
@@ -445,6 +455,7 @@ const FramePlayer: React.FC<IProps> = ({
     // 播放帧 ref
     const currentFrameRef = useRef(currentFrame);
     currentFrameRef.current = currentFrame;
+    const appliedPlaybackSeekRef = useRef<IProps['playbackSeek']>();
 
 
     // 持续维护 available_frames：保证当前位置前方始终有 MIN_AHEAD 帧可播放
@@ -655,28 +666,39 @@ const FramePlayer: React.FC<IProps> = ({
         let cancelled = false;
 
         if (isPlaying) {
-            if (isVideoEndedRef.current) {
+            const firstFrame = frameForPlayback?.(0, 1) ?? 0;
+            const finalFrame = frameForPlayback?.(totalFrames - 1, -1) ?? totalFrames - 1;
+            if (firstFrame < 0 || finalFrame < 0) return undefined;
+            if (playbackSeek && playbackSeek !== appliedPlaybackSeekRef.current) {
+                appliedPlaybackSeekRef.current = playbackSeek;
                 isVideoEndedRef.current = false;
-                playFrameRef.current = 0;
-                onTimeUpdateRef.current?.(0, 0);
-                drawFrameSync(0) || drawFrame(0);
+                playFrameRef.current = playbackSeek.frame;
+                drawFrameSync(playbackSeek.frame) || drawFrame(playbackSeek.frame);
+                if (playbackSeek.commit) maintainRef.current();
+            } else if (isVideoEndedRef.current) {
+                isVideoEndedRef.current = false;
+                playFrameRef.current = firstFrame;
+                onTimeUpdateRef.current?.(firstFrame / fps, firstFrame);
+                drawFrameSync(firstFrame) || drawFrame(firstFrame);
             } else {
                 playFrameRef.current = currentFrameRef.current;
             }
 
             const startTime = performance.now();
-            const startFrame = playFrameRef.current;
+            let startFrame = playFrameRef.current;
 
             const tick = (now: number) => {
                 // 基于真实时间计算目标帧号（不累加，不漂移）
                 const elapsed = (now - startTime) / 1000;
-                const targetFrame = Math.min(
+                const expectedFrame = Math.min(
                     startFrame + Math.floor(elapsed * fps),
-                    totalFrames - 1
+                    finalFrame
                 );
+                const targetFrame = frameForPlayback?.(expectedFrame, 1) ?? expectedFrame;
+                startFrame += targetFrame - expectedFrame;
 
                 // 帧号没变 → 跳过（屏幕刷新率 > 视频帧率时）
-                if (targetFrame === playFrameRef.current && targetFrame < totalFrames - 1) {
+                if (targetFrame === playFrameRef.current && targetFrame < finalFrame) {
                     rafRef.current = requestAnimationFrame(tick);
                     return;
                 }
@@ -689,19 +711,19 @@ const FramePlayer: React.FC<IProps> = ({
                 drawFrameSync(targetFrame);
 
                 // 到达最后一帧 → 确保画完再暂停
-                if (targetFrame >= totalFrames - 1) {
-                    onTimeUpdateRef.current?.(duration, totalFrames - 1);
+                if (targetFrame >= finalFrame) {
+                    onTimeUpdateRef.current?.(finalFrame === totalFrames - 1 ? duration : finalFrame / fps, finalFrame);
 
-                    if (!frameCacheRef.current.has(totalFrames - 1)) {
+                    if (!frameCacheRef.current.has(finalFrame)) {
                         // 最后一帧不在缓存 → 异步加载，画完再暂停
-                        drawFrame(totalFrames - 1).then(() => {
+                        drawFrame(finalFrame).then(() => {
                             if (cancelled || !mountedRef.current) return;
                             isVideoEndedRef.current = true;
                             onPlayPauseRef.current?.();
                         });
                     } else {
                         // 最后一帧在缓存 → 确保画上再暂停
-                        drawFrameSync(totalFrames - 1);
+                        drawFrameSync(finalFrame);
                         isVideoEndedRef.current = true;
                         onPlayPauseRef.current?.();
                     }
@@ -726,7 +748,7 @@ const FramePlayer: React.FC<IProps> = ({
                 rafRef.current = undefined;
             }
         };
-    }, [isPlaying, isLoaded, fps, totalFrames, duration, drawFrameSync, drawFrame]);
+    }, [isPlaying, isLoaded, fps, totalFrames, duration, drawFrameSync, drawFrame, frameForPlayback, playbackSeek]);
 
     // === 外部 seek（暂停时响应 currentTime 变化）===
     useEffect(() => {

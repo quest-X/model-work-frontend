@@ -1,4 +1,5 @@
 import { Action } from '../Actions';
+import type {LabelName} from '../labels/types';
 
 export enum QueueItemType {
     IMAGE = 'IMAGE',
@@ -16,6 +17,7 @@ export enum QueueItemStatus {
 export type QueueItem = {
     id: string;
     name: string;
+    labelNames?: LabelName[];
     type: QueueItemType;
     file?: File;
     files?: File[]; // For folders
@@ -30,6 +32,7 @@ export type QueueItem = {
     };
     status: QueueItemStatus;
     uploadedAt: number; // timestamp
+    lastEditedAt?: number;
     thumbnail?: string; // Base64 thumbnail for images/videos
     error?: string;
 }

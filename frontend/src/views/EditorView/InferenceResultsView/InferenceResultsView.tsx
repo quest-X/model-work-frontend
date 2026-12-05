@@ -30,13 +30,17 @@ type DisplayResult = SegmentationResult & {
 const THUMBNAIL_SIZE = 60;
 const THUMBNAIL_CONCURRENCY = 3;
 
+const polygonModelName = (polygon: LabelPolygon, obbModelName?: string): string | undefined =>
+    obbModelName || (typeof polygon.extra?.browserSegmentationModel === 'string'
+        ? polygon.extra.browserSegmentationModel : polygon.annotationModel);
+
 // 把 labelPolygons（分割标注）映射成展示用结构，兜底 segmentationResults Map 为空的情况
 // 返回 shape 与 SegmentationAPIDetector.convertToUnifiedFormat 一致
 function polygonsToDisplay(polys: LabelPolygon[], labelNames: LabelName[]): DisplayResult[] {
     return polys.map((p, idx) => {
         const obb = isObbResultMetadata(p.extra?.obb) ? p.extra.obb : undefined;
         const classId = obb?.classId ?? idx;
-        const modelName = obb?.modelName || p.annotationModel;
+        const modelName = polygonModelName(p, obb?.modelName);
         const labelName = labelNames.find(ln => ln.id === p.labelId);
         const name = labelName?.name || p.suggestedLabel || 'unknown';
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -258,10 +262,9 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult, preview
                 Array.isArray(result.mask) ? result.mask
                 : result.mask?.mask_data ? result.mask.mask_data
                 : undefined;
+            const hasMask = maskPolygon && maskPolygon.length > 2;
 
-            if (maskPolygon && maskPolygon.length > 2) {
-                context.fillStyle = '#000';
-                context.fillRect(0, 0, canvas.width, canvas.height);
+            if (hasMask) {
                 context.save();
                 context.beginPath();
                 const scaleX = canvas.width / width;
@@ -300,7 +303,7 @@ function cropThumbnail(source: CanvasImageSource, result: DisplayResult, preview
                 );
             }
 
-            canvas.toBlob(resolve, 'image/jpeg', 0.84);
+            canvas.toBlob(resolve, hasMask ? 'image/png' : 'image/jpeg', 0.84);
         } catch {
             resolve(null);
         }
@@ -403,6 +406,7 @@ interface OwnProps {
     previewImageId?: string;
     depth?: BrowserDepthDetails;
     depthPreview?: string;
+    onOpenDepthPreview?: () => void;
     onPreviewResult?: (selection: InferencePreviewSelection) => void;
 }
 
@@ -418,7 +422,7 @@ interface IProps extends OwnProps {
     updateActiveLabelId: (activeLabelId: string | null) => void;
 }
 
-const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult, depth, depthPreview}) => {
+const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, segmentationResults, activeImageData, labelNames, updateSegmentationResults, updateActiveLabelId, previewFrameNumber, onPreviewResult, depth, depthPreview, onOpenDepthPreview}) => {
     const currentTexts = LanguageConfig[language];
     const zh = language === Language.CHINESE;
 
@@ -435,8 +439,12 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
 
         // 分割结果 → 找 labelPolygon
         if (result.mask) {
+            const resultModel = result.info?.modelName || result.modelName;
             const candidates = activeImageData.labelPolygons.filter(polygon => {
                 if (!polygon.isCreatedByAI) return false;
+                const polygonModel = polygonModelName(polygon,
+                    isObbResultMetadata(polygon.extra?.obb) ? polygon.extra.obb.modelName : undefined);
+                if (resultModel && polygonModel && resultModel !== polygonModel) return false;
                 const labelName = labelNames.find(ln => ln.id === polygon.labelId);
                 if (labelName && labelName.name.toLowerCase() === resultName) return true;
                 if (polygon.suggestedLabel && polygon.suggestedLabel.toLowerCase() === resultName) return true;
@@ -595,7 +603,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
         });
     }, [activeImageData, labelNames, matchesCurrentLabel]);
 
-    // 分割结果：优先 Redux 缓存；过滤已删除/已改名类别后再回退 labelPolygons
+    // 合并最新推理缓存与已保存的多边形；缓存会被下一次模型推理覆盖。
     const allSegResults = React.useMemo(() => {
         const currentCachedResults = segmentationResults.filter(result => {
             const className = (result.info?.name || result.class_name || '').trim().toLowerCase();
@@ -603,12 +611,31 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
             // cached detections here produced duplicate cards and duplicate crops.
             return !!result.mask && currentLabelNames.has(className);
         });
-        if (currentCachedResults.length > 0) return currentCachedResults;
-        if (!activeImageData) return [];
+        if (!activeImageData) return currentCachedResults;
         const aiPolys = activeImageData.labelPolygons.filter(
             polygon => polygon.isCreatedByAI && matchesCurrentLabel(polygon.labelId, polygon.suggestedLabel)
         );
-        return aiPolys.length > 0 ? polygonsToDisplay(aiPolys, labelNames) : [];
+        const polygonResults = polygonsToDisplay(aiPolys, labelNames);
+        const matchedPolygons = new Set<string>();
+        currentCachedResults.forEach(cached => {
+            const name = (cached.info?.name || cached.class_name).toLowerCase();
+            const model = cached.info?.modelName || cached.modelName;
+            const centerX = cached.bbox.x1 + cached.bbox.width / 2;
+            const centerY = cached.bbox.y1 + cached.bbox.height / 2;
+            const match = polygonResults.filter(polygon =>
+                !matchedPolygons.has(polygon._labelPolygonId) &&
+                (polygon.info?.name || polygon.class_name).toLowerCase() === name &&
+                (!model || !polygon.modelName || polygon.modelName === model)
+            ).sort((a, b) => {
+                const distance = (result: DisplayResult) =>
+                    Math.hypot(result.bbox.x1 + result.bbox.width / 2 - centerX,
+                        result.bbox.y1 + result.bbox.height / 2 - centerY);
+                return distance(a) - distance(b);
+            })[0];
+            if (match?._labelPolygonId) matchedPolygons.add(match._labelPolygonId);
+        });
+        return [...currentCachedResults, ...polygonResults.filter(result =>
+            !matchedPolygons.has(result._labelPolygonId))];
     }, [segmentationResults, activeImageData, labelNames, currentLabelNames, matchesCurrentLabel]);
 
     // 合并并按 activeTab 过滤
@@ -694,10 +721,10 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
         return () => controller.abort();
     }, [activeImageData, displayResults, imageId]);
 
-    const renderBrowserResults = () => <>
-        {depth && <DepthInferenceResults details={depth} language={language} preview={depthPreview}/>}
-    </>;
-
+    const renderDepthResult = () => depth && (
+        <DepthInferenceResults details={depth} language={language} preview={depthPreview}
+            onOpenPreview={onOpenDepthPreview}/>
+    );
     const renderEmptyResults = () => depth ? null : (
         <div className="EmptyResults">
             <img src="/ico/brain.png" alt="AI" className="EmptyIcon"/>
@@ -724,7 +751,7 @@ const InferenceResultsView: React.FC<IProps> = ({language, suggestedLabelList, s
                 </div>
             )}
             <div className="Content">
-                {renderBrowserResults()}
+                {renderDepthResult()}
                 {displayResults.length > 0 ? (
                     <div className="SegmentationResultsList">
                         {displayResults.map((result, index) => {

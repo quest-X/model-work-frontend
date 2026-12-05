@@ -21,6 +21,10 @@ export class LabelsSelector {
         return store.getState().labels.imagesData;
     }
 
+    public static getExportableImages(): ImageData[] {
+        return LabelsSelector.getImagesData().filter(image => !image.isDeletedFrame);
+    }
+
     public static getActiveImageIndex(): number {
         return store.getState().labels.activeImageIndex;
     }

@@ -6,6 +6,7 @@ import {
   UserConfigExport,
 } from 'vite';
 import {execFileSync} from 'child_process';
+import {resolve} from 'path';
 
 import react from '@vitejs/plugin-react';
 
@@ -50,7 +51,8 @@ export default ({ mode }: UserConfig): UserConfigExport => {
   const appMode = mode || 'development';
   process.env = { ...process.env, ...loadEnv(appMode, process.cwd()) };
   const privateProxyEnv = loadEnv(appMode, process.cwd(), 'LLM_CONTROL_PROXY_');
-  const demoTarget = process.env.VITE_OPENSIGHT_DEMO === '1' ? 'es2020' : undefined;
+  // Browser OCR's runtime uses BigInt syntax, so the app requires a modern browser.
+  const browserTarget = 'es2022';
   const base = '/';
   const backendTarget = process.env.VITE_OPENSIGHT_BACKEND_TARGET
     || 'https://127.0.0.1:58600';
@@ -70,7 +72,21 @@ export default ({ mode }: UserConfig): UserConfigExport => {
     base,
     // Worktrees share node_modules, but must not overwrite each other's optimized deps.
     cacheDir: '.vite',
-    optimizeDeps: {esbuildOptions: {target: demoTarget}},
+    // PaddleOCR locates its module worker relative to its own entry module.
+    // Pre-bundling moves that entry into .vite/deps without copying the worker asset.
+    optimizeDeps: {
+      exclude: ['@paddleocr/paddleocr-js', '@ultralytics/yolo'],
+      // The unbundled PaddleOCR entry imports these CommonJS packages as defaults.
+      include: ['@paddleocr/paddleocr-js > clipper-lib', '@paddleocr/paddleocr-js > @techstark/opencv-js'],
+      esbuildOptions: {target: browserTarget},
+    },
+    resolve: {
+      alias: [{
+        // Ultralytics 0.0.63 ships a document-based loader and a Beacon hook.
+        find: /^\.\/snippets\/ort-web-d8e9a032d14319ec\/_(loader|telemetry)\.js$/,
+        replacement: resolve(__dirname, 'src/demo/BrowserYoloOrt.ts'),
+      }],
+    },
     plugins: [react(), devRevisionPlugin],
     worker: {format: 'es'},
     define: {
@@ -97,7 +113,7 @@ export default ({ mode }: UserConfig): UserConfigExport => {
       },
     },
     build: {
-      target: demoTarget,
+      target: browserTarget,
       minify: 'terser',
       sourcemap: mode === 'development',
       chunkSizeWarningLimit: 1024 * 1024,

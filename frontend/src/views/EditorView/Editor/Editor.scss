@@ -48,6 +48,78 @@
       display: contents;
     }
 
+    .PolygonLabelDropdownLayer {
+      display: contents;
+    }
+
+    .PolygonLabelDropdown {
+      position: absolute;
+      z-index: 35;
+      pointer-events: none;
+
+      &.is-open { z-index: 1001; }
+
+      &__trigger {
+        display: block;
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+        cursor: pointer;
+        pointer-events: auto;
+
+        &:focus-visible { outline: 1px solid #fff; }
+      }
+
+      &__srOnly {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+      }
+
+      &__menu {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        width: max-content;
+        min-width: 130px;
+        max-height: 210px;
+        overflow-y: auto;
+        background: #242424;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+        pointer-events: auto;
+      }
+
+      &__empty { padding: 6px 9px; color: #999; font-size: 12px; }
+
+      &__option {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        padding: 3px 8px;
+        border: 0;
+        color: #fff;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+
+        &:hover, &:focus-visible, &.is-selected { background: #454545; }
+      }
+
+      &__swatch {
+        flex: 0 0 8px;
+        width: 8px;
+        height: 8px;
+        background: rgba(255, 255, 255, 0.55);
+      }
+    }
+
     .PosePointLabel {
       position: absolute;
       z-index: 35;
@@ -228,7 +300,13 @@
         top: 0;
         left: 0;
         z-index: 1;
-        min-width: 180px;
+        width: max-content;
+        max-width: min(260px, var(--rect-menu-viewport-width));
+        transform: translateX(clamp(
+          calc(var(--rect-menu-left) - var(--rect-label-x)),
+          0px,
+          calc(var(--rect-menu-right) - var(--rect-label-x) - 100%)
+        ));
         max-height: 220px;
         padding: 0;
         overflow-x: hidden;

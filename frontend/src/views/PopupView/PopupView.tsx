@@ -23,9 +23,10 @@ import {useEscapeToClose} from '../../hooks/useEscapeToClose';
 
 interface IProps {
     activePopupType: PopupWindowType | null;
+    activeQueueItemId?: string;
 }
 
-export const PopupView: React.FC<IProps> = ({activePopupType}) => {
+export const PopupView: React.FC<IProps> = ({activePopupType, activeQueueItemId}) => {
     useEscapeToClose(() => {
         if (activePopupType === PopupWindowType.MODEL_INSPECTOR) {
             const inspectorEscape = new Event(MODEL_INSPECTOR_ESCAPE_EVENT, {cancelable: true});
@@ -36,17 +37,17 @@ export const PopupView: React.FC<IProps> = ({activePopupType}) => {
     }, Boolean(activePopupType));
 
     const popupComponents: Partial<Record<PopupWindowType, () => React.ReactNode>> = {
-        [PopupWindowType.LOAD_LABEL_NAMES]: () => <LoadLabelsPopup />,
+        [PopupWindowType.LOAD_LABEL_NAMES]: () => <LoadLabelsPopup key={activeQueueItemId}/>,
         [PopupWindowType.EXPORT_ANNOTATIONS]: () => <ExportLabelPopup />,
         [PopupWindowType.IMPORT_ANNOTATIONS]: () => <ImportLabelPopup />,
-        [PopupWindowType.INSERT_LABEL_NAMES]: () => <InsertLabelNamesPopup isUpdate={false} />,
-        [PopupWindowType.UPDATE_LABEL]: () => <InsertLabelNamesPopup isUpdate={true} />,
+        [PopupWindowType.INSERT_LABEL_NAMES]: () => <InsertLabelNamesPopup key={activeQueueItemId} isUpdate={false} />,
+        [PopupWindowType.UPDATE_LABEL]: () => <InsertLabelNamesPopup key={activeQueueItemId} isUpdate={true} />,
         [PopupWindowType.EXIT_PROJECT]: () => <ExitProjectPopup />,
         [PopupWindowType.IMPORT_IMAGES]: () => <LoadMoreMediaPopup />,
         [PopupWindowType.CALL_MODEL]: () => <CallModelPopup />,
         [PopupWindowType.OCR]: () => <OCRPopup />,
         [PopupWindowType.LOAD_DETECTION_MODEL]: () => <LoadDetectionModelPopup />,
-        [PopupWindowType.SUGGEST_LABEL_NAMES]: () => <SuggestLabelNamesPopup />,
+        [PopupWindowType.SUGGEST_LABEL_NAMES]: () => <SuggestLabelNamesPopup key={activeQueueItemId}/>,
         [PopupWindowType.KEYBOARD_SHORTCUTS]: () => <KeyboardShortcutsPopup />,
         [PopupWindowType.CHANGELOG]: () => <ChangelogPopup />,
         [PopupWindowType.MODEL_INSPECTOR]: () => <ModelInspectorPopup />,
@@ -74,6 +75,7 @@ export const PopupView: React.FC<IProps> = ({activePopupType}) => {
 
 const mapStateToProps = (state: AppState) => ({
     activePopupType: state.general.activePopupType,
+    activeQueueItemId: state.queue.activeQueueItemId,
 });
 
 export default connect(

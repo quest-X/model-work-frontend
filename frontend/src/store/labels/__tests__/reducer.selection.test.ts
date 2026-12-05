@@ -1,5 +1,6 @@
 import {labelsReducer} from '../reducer';
-import {selectAllImages, selectImageRange, updateActiveImageIndex} from '../actionCreators';
+import {selectAllImages, selectImageRange, updateActiveImageIndex,
+    updateActiveLabelId, updateSelectedLabelIds} from '../actionCreators';
 import {ImageDataUtil} from '../../../utils/ImageDataUtil';
 
 const stateWithSelection = () => ({
@@ -28,5 +29,12 @@ describe('annotation selection identity', () => {
         const cleared = labelsReducer(next, selectAllImages(false));
         expect(cleared.imagesData[0]).toBe(next.imagesData[0]);
         expect(cleared.imagesData.every(image => !image.isSelected)).toBe(true);
+    });
+
+    it('clears marquee selection when a label or frame is chosen directly', () => {
+        const selected = labelsReducer(stateWithSelection(), updateSelectedLabelIds(['a', 'b']));
+        expect(selected.selectedLabelIds).toEqual(['a', 'b']);
+        expect(labelsReducer(selected, updateActiveLabelId('a')).selectedLabelIds).toEqual([]);
+        expect(labelsReducer(selected, updateActiveImageIndex(2)).selectedLabelIds).toEqual([]);
     });
 });

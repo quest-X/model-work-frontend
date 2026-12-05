@@ -22,6 +22,7 @@ import {
     updateActiveLabelType,
     updateActiveLabelViewType,
     updateImageData,
+    selectAllImages,
     updateLabelNames,
 } from '../store/labels/actionCreators';
 import {updateSegmentationResults} from '../store/ai/actionCreators';
@@ -46,6 +47,7 @@ import {Action} from '../store/Actions';
 import {RestoreFlag, UndoStack} from '../logic/undo/UndoStack';
 import {TaskType} from '../store/tasks/types';
 import {isDemoMode} from '../demo/DemoMode';
+import {MNIST160_EXAMPLE_ID, mnistLabelNames} from '../demo/DemoInferenceCatalog';
 
 type StoredVideoRecoveryWithLease = StoredVideoRecoveryData & {
     /** Legacy/runtime fallback only. A fresh source or dataset session wins. */
@@ -62,6 +64,37 @@ type PreparedVideo = {
 };
 
 const videoFilePattern = /\.(mp4|webm|mov|avi|mkv|m4v|ogg)$/i;
+
+function restoreDatasetLabels(project: StoredProjectData, items: QueueItem[],
+    activeId: string | null, activeImages: ImageData[]) {
+    const shared = project.labelNames ?? [];
+    const snapshots = new Map(project.queueAnnotationSnapshots?.map(snapshot => [snapshot.queueItemId, snapshot.frames]));
+    const queueItems = items.map(item => {
+        if (item.labelNames) return item;
+        const frames = (item.id === activeId ? activeImages : snapshots.get(item.id)) ?? [];
+        const usedIds = new Set<string>();
+        for (const frame of frames) {
+            for (const id of frame.labelNameIds ?? []) usedIds.add(id);
+            for (const annotation of [...(frame.labelRects ?? []), ...(frame.labelPoints ?? []),
+                ...(frame.labelLines ?? []), ...(frame.labelPolygons ?? [])]) {
+                if (annotation.labelId) usedIds.add(annotation.labelId);
+            }
+        }
+        const group = items.length === 1 && item.id !== MNIST160_EXAMPLE_ID
+            ? shared : shared.filter(label => usedIds.has(label.id));
+        const digits = item.id === MNIST160_EXAMPLE_ID ? mnistLabelNames(shared) : [];
+        return {...item, labelNames: [...digits, ...group.filter(label => !digits.includes(label))]};
+    });
+    const assigned = new Set(queueItems.flatMap(item => item.labelNames.map(label => label.id)));
+    // Old shared names without a known owner stay in the recovery record.
+    const legacy = items.some(item => !item.labelNames) ? shared.filter(label => !assigned.has(label.id)) : [];
+    return {
+        queueItems,
+        activeLabels: queueItems.find(item => item.id === activeId)?.labelNames ?? shared,
+        legacyLabels: [...new Map([...(project.legacyLabelNames ?? []), ...legacy]
+            .map(label => [label.id, label])).values()],
+    };
+}
 
 export class ProjectRestoreService {
 
@@ -150,6 +183,9 @@ export class ProjectRestoreService {
                 || queueItems[0];
             const projectName = storedProject.projectName || activeQueueItem?.name;
             const isVideoProject = this.isVideoProject(storedProject, activeQueueItem);
+            const activeSnapshot = storedProject.queueAnnotationSnapshots?.find(
+                snapshot => snapshot.queueItemId === activeQueueItem?.id,
+            );
 
             onProgress?.('正在校验恢复数据...');
             let restoredImages = this.buildRestoredImages(
@@ -158,9 +194,6 @@ export class ProjectRestoreService {
                 activeQueueItem?.id,
             );
             if (restoredImages.length === 0 && activeQueueItem) {
-                const activeSnapshot = storedProject.queueAnnotationSnapshots?.find(
-                    snapshot => snapshot.queueItemId === activeQueueItem.id,
-                );
                 if (activeSnapshot) {
                     restoredImages = this.restoreQueueSnapshot(activeQueueItem, activeSnapshot.frames);
                 }
@@ -174,7 +207,7 @@ export class ProjectRestoreService {
                     restoredImages = this.reconcileVideoTimeline([], metadata.totalFrames, queueId);
                 }
             }
-            if (restoredImages.length === 0 && activeQueueItem) {
+            if (restoredImages.length === 0 && activeQueueItem && (isVideoProject || activeSnapshot?.frames.length !== 0)) {
                 throw new Error(isVideoProject ? '视频时间轴数据为空' : '没有可恢复的图像文件');
             }
 
@@ -207,18 +240,13 @@ export class ProjectRestoreService {
                 store.dispatch({type: Action.RESET_ANNOTATION_PROJECT});
             }
             onProgress?.('正在恢复标签与队列...');
-            if (storedProject.labelNames?.length > 0) {
-                store.dispatch(updateLabelNames(storedProject.labelNames));
-            }
-
-            const restoredQueueItems = preparedVideo?.queueItems || queueItems;
+            const sourceQueueItems = preparedVideo?.queueItems || queueItems;
+            const activeQueueId = preparedVideo?.queueItem.id || activeQueueItem?.id || null;
+            const {queueItems: restoredQueueItems, activeLabels, legacyLabels} =
+                restoreDatasetLabels(storedProject, sourceQueueItems, activeQueueId, restoredImages);
             if (restoredQueueItems.length > 0) {
                 store.dispatch(addQueueItems(restoredQueueItems));
             }
-            const activeQueueId = preparedVideo?.queueItem.id
-                || storedProject.activeQueueItemId
-                || restoredQueueItems[0]?.id
-                || null;
             this.restoreInactiveQueueCaches(storedProject, restoredQueueItems, activeQueueId);
 
             if (storedProject.segmentationResults?.length > 0) {
@@ -239,17 +267,15 @@ export class ProjectRestoreService {
                 onProgress?.('正在恢复视频时间轴...');
                 this.commitVideoRestore(preparedVideo, restoredImages, validIndex);
             } else {
-                const activeId = storedProject.activeQueueItemId
-                    && restoredQueueItems.some(item => item.id === storedProject.activeQueueItemId)
-                    ? storedProject.activeQueueItemId
-                    : restoredQueueItems[0]?.id || null;
                 store.dispatch(updateVideoMode(false));
                 store.dispatch(updateImageData(restoredImages));
-                store.dispatch(updateActiveImageIndex(validIndex));
-                store.dispatch(setActiveQueueItem(activeId));
-                ImageRepository.setActiveFileId(activeId);
-                if (activeId) ImageRepository.saveFileCache(activeId, restoredImages);
+                store.dispatch(selectAllImages(false));
+                store.dispatch(updateActiveImageIndex(restoredImages.length ? validIndex : null));
+                store.dispatch(setActiveQueueItem(activeQueueId));
+                ImageRepository.setActiveFileId(activeQueueId);
+                if (activeQueueId) ImageRepository.saveFileCache(activeQueueId, restoredImages);
             }
+            store.dispatch(updateLabelNames(activeLabels, legacyLabels));
 
             if (projectName) {
                 store.dispatch(updateProjectData({
@@ -323,6 +349,9 @@ export class ProjectRestoreService {
             labelLines: storedImage.labelLines || [],
             labelPolygons: storedImage.labelPolygons || [],
             labelNameIds: storedImage.labelNameIds || [],
+            isDeletedFrame: storedImage.isDeletedFrame,
+            depthEstimate: storedImage.depthEstimate,
+            digitClassification: storedImage.digitClassification,
             isVisitedByRoboflowAPI: false,
         };
     }
@@ -400,6 +429,9 @@ export class ProjectRestoreService {
             labelLines: frame.labelLines || [],
             labelPolygons: frame.labelPolygons || [],
             labelNameIds: frame.labelNameIds || [],
+            isDeletedFrame: frame.isDeletedFrame,
+            depthEstimate: frame.depthEstimate,
+            digitClassification: frame.digitClassification,
             isVisitedByRoboflowAPI: false,
         };
     }
@@ -498,7 +530,7 @@ export class ProjectRestoreService {
             const item = queueById.get(snapshot.queueItemId);
             if (!item) return;
             const restored = this.restoreQueueSnapshot(item, snapshot.frames || []);
-            if (restored.length > 0) {
+            if (restored.length > 0 || snapshot.frames?.length === 0) {
                 ImageRepository.saveFileCache(item.id, restored);
             }
         });
@@ -664,6 +696,8 @@ export class ProjectRestoreService {
 
         store.dispatch(setActiveQueueItem(queueItem.id));
         store.dispatch(updateImageData(restoredImages));
+        store.dispatch(selectAllImages(false));
+        window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {detail: null}));
         store.dispatch(updateVideoMode(true));
         store.dispatch(addVideoData(videoData));
         store.dispatch(updateActiveImageIndex(safeFrame));

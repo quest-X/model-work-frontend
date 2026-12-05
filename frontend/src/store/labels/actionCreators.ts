@@ -5,6 +5,7 @@ import {
 } from './types';
 import {Action} from '../Actions';
 import {LabelType} from '../../data/enums/LabelType';
+import type {InferenceResultsPatch} from '../ai/types';
 
 export function updateActiveImageIndex(activeImageIndex: number): LabelsActionTypes {
     return {
@@ -31,6 +32,10 @@ export function updateActiveLabelId(activeLabelId: string): LabelsActionTypes {
             activeLabelId,
         },
     };
+}
+
+export function updateSelectedLabelIds(selectedLabelIds: string[]): LabelsActionTypes {
+    return {type: Action.UPDATE_SELECTED_LABEL_IDS, payload: {selectedLabelIds}};
 }
 
 export function updateHighlightedLabelId(highlightedLabelId: string): LabelsActionTypes {
@@ -79,20 +84,24 @@ export function addImageData(imageData: ImageData[]): LabelsActionTypes {
     };
 }
 
-export function updateImageData(imageData: ImageData[]): LabelsActionTypes {
+export function updateImageData(imageData: ImageData[], undoFromCurrent?: boolean,
+    inferenceResultsPatch?: InferenceResultsPatch): LabelsActionTypes {
     return {
         type: Action.UPDATE_IMAGES_DATA,
         payload: {
             imageData,
+            ...(undoFromCurrent && {undoFromCurrent}),
+            ...(inferenceResultsPatch && {inferenceResultsPatch}),
         },
     };
 }
 
-export function updateLabelNames(labels: LabelName[]): LabelsActionTypes {
+export function updateLabelNames(labels: LabelName[], legacyLabelNames?: LabelName[]): LabelsActionTypes {
     return {
         type: Action.UPDATE_LABEL_NAMES,
         payload: {
-            labels
+            labels,
+            ...(legacyLabelNames && {legacyLabelNames}),
         }
     }
 }
@@ -141,9 +150,9 @@ export function deleteImageById(id: string): LabelsActionTypes {
     }
 }
 
-export function deleteSelectedImages(): LabelsActionTypes {
+export function deleteSelectedImages(videoMode?: boolean, imageId?: string): LabelsActionTypes {
     return {
         type: Action.DELETE_SELECTED_IMAGES,
-        payload: {}
+        payload: {videoMode, imageId}
     }
 }

@@ -10,7 +10,7 @@ import {saveAs} from 'file-saver';
 
 export class LabelMeExporter {
     public static export(mode: 'simple' | 'complete' = 'complete'): void {
-        const allImagesData: ImageData[] = LabelsSelector.getImagesData();
+        const allImagesData: ImageData[] = LabelsSelector.getExportableImages();
         const labelNames: LabelName[] = LabelsSelector.getLabelNames();
         const labelNameMap: Record<string, string> = {};
         labelNames.forEach(l => { labelNameMap[l.id] = l.name; });
@@ -69,7 +69,7 @@ export class LabelMeExporter {
             return;
         }
 
-        resolveExportImageFiles(allImagesData, activeVideo)
+        resolveExportImageFiles(LabelsSelector.getImagesData(), activeVideo)
             .then(imageFileMap => {
                 const missing = allImagesData.filter(img =>
                     (img.labelRects.length > 0 || img.labelPolygons.length > 0) &&

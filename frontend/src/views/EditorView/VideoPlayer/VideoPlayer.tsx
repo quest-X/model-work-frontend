@@ -2,14 +2,11 @@
  * VideoPlayer — raw_browser_mode playback component
  *
  * This component implements the "raw_browser_mode" video playback path:
- * the browser-native <video> element handles all decoding and playback.
- * Frames are captured to a <canvas> only when paused (for annotation overlay)
- * or during detection (seek + drawImage).
+ * The video element decodes frames. One canvas displays them in both playback
+ * and pause so HDR sources keep the same tone mapping.
  *
  * This is the default preview path when the original video is available;
  * backend sessions still provide full-resolution frames for annotation inference.
- * The <video> element stays visible in playback and pause; a decoded frame
- * is also captured to canvas for annotation and inference on pause.
  *
  * Counterpart: FramePlayer.tsx implements "fast_ffmpeg_mode" (FFmpeg-extracted
  * JPEG sequence playback). The switch between the two lives in VideoEditor.tsx.
@@ -28,6 +25,8 @@ interface IProps {
     videoSrc: string; // 视频源
     currentTime: number; // 当前时间
     currentFrame: number; // 当前帧
+    playbackSeek?: {frame: number; commit?: boolean};
+    scrubFrameRef?: React.RefObject<number | null>;
     totalFrames?: number;
     fps: number; // 帧率
     size?: ISize; // 播放器大小
@@ -40,6 +39,7 @@ interface IProps {
     defaultMuted?: boolean; // 默认是否静音
     onFirstFrameDrawn?: (canvas: HTMLCanvasElement) => void; // 第一帧绘制完成回调
     onFrameDrawn?: (frame: number) => void;
+    frameForPlayback?: (frame: number, direction: 1 | -1) => number;
     processingProgress?: number; // 视频处理进度 (0-100)
 }
 
@@ -68,6 +68,9 @@ const VideoPlayer: React.FC<IProps> = ({
     language,
     videoSrc,
     currentTime,
+    currentFrame,
+    playbackSeek,
+    scrubFrameRef,
     fps,
     totalFrames: sourceTotalFrames,
     size,
@@ -79,6 +82,7 @@ const VideoPlayer: React.FC<IProps> = ({
     defaultMuted = true, // 默认静音
     onFirstFrameDrawn,
     onFrameDrawn,
+    frameForPlayback,
     processingProgress = 0
 }) => {
     const texts = LanguageConfig[language];
@@ -94,8 +98,7 @@ const VideoPlayer: React.FC<IProps> = ({
     const [detectedFps, setDetectedFps] = useState<number>(fps || 60);
     const videoFrameCallbackIdRef = useRef<number>();
     const playPromiseRef = useRef<Promise<void> | null>(null); // 跟踪 play() Promise
-    const [, setIsVideoEnded] = useState(false); // 视频是否播放完毕
-    const isVideoEndedRef = useRef(false); // ref 版本，避免 play effect 因 state 变化双重触发
+    const hasEndedRef = useRef(false);
     const firstFrameDrawnRef = useRef<boolean>(false); // 跟踪第一帧是否已绘制
     const totalFramesRef = useRef<number>(0); // 整数总帧数，避免从 duration 浮点重算
 
@@ -107,10 +110,15 @@ const VideoPlayer: React.FC<IProps> = ({
     const pausedFrameRef = useRef<HTMLCanvasElement | null>(null);
     const pendingSeekedRef = useRef<(() => void) | null>(null);
     const seekTargetRef = useRef<number | null>(null);
+    const appliedPlaybackSeekRef = useRef<IProps['playbackSeek']>();
     const onFrameDrawnRef = useRef(onFrameDrawn);
     onFrameDrawnRef.current = onFrameDrawn;
     const onTimeUpdateRef = useRef(onTimeUpdate);
     onTimeUpdateRef.current = onTimeUpdate;
+    const frameForPlaybackRef = useRef(frameForPlayback);
+    frameForPlaybackRef.current = frameForPlayback;
+    const onPauseRef = useRef(onPause);
+    onPauseRef.current = onPause;
 
     // 同样稳定 onPlayPause，避免播放时键盘 listener 每帧重注册
     const onPlayPauseRef = useRef(onPlayPause);
@@ -126,7 +134,7 @@ const VideoPlayer: React.FC<IProps> = ({
         setIsFpsDetecting(false);
         setVideoDuration(0);
         setVideoSize({ width: 0, height: 0 });
-        setIsVideoEnded(false);
+        hasEndedRef.current = false;
         firstFrameDrawnRef.current = false;
         seekTargetRef.current = null;
         
@@ -204,27 +212,27 @@ const VideoPlayer: React.FC<IProps> = ({
     const drawFrame = useCallback(() => {
         const video = videoRef.current;
         const canvas = canvasRef.current;
-        if (!video || !canvas || !isVideoLoaded || video.readyState < 2 || video.seeking) return;
+        if (!video || !canvas || !isVideoLoaded || video.readyState < 2 || video.seeking || pendingSeekedRef.current) return false;
+        const scrubFrame = scrubFrameRef?.current;
+        // A completed seek can be far behind a fast reversal of the pointer.
+        if (!video.paused && scrubFrame != null && Math.abs(video.currentTime * detectedFps - scrubFrame) > 2) return false;
 
         const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        if (!ctx) return false;
 
-        // Use display size × DPR instead of full video resolution to reduce GPU cost
+        // Before the renderer positions the canvas, its default bitmap size is not a layout constraint.
         const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
-        const targetW = rect.width > 0
-            ? Math.min(Math.round(rect.width * dpr), videoSize.width)
-            : videoSize.width;
-        const targetH = rect.height > 0
-            ? Math.min(Math.round(rect.height * dpr), videoSize.height)
-            : videoSize.height;
+        const display = canvas.style.width ? canvas : (containerRef.current ?? canvas);
+        const rect = display.getBoundingClientRect();
+        const scale = Math.min(1,
+            rect.width > 0 ? rect.width * dpr / videoSize.width : 1,
+            rect.height > 0 ? rect.height * dpr / videoSize.height : 1);
+        const targetW = Math.max(1, Math.round(videoSize.width * scale));
+        const targetH = Math.max(1, Math.round(videoSize.height * scale));
         if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
             canvas.height = targetH;
         }
-
-        // 清空画布
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         // 绘制视频帧
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -241,7 +249,8 @@ const VideoPlayer: React.FC<IProps> = ({
             // Canvas drawImage is synchronous; copy before another seek can clear it.
             onFirstFrameDrawnRef.current(canvas);
         }
-    }, [isVideoLoaded, videoSize, detectedFps]);
+        return true;
+    }, [isVideoLoaded, videoSize, detectedFps, scrubFrameRef]);
 
     useEffect(() => {
         // Metadata and frame decode can arrive in separate events or in the same React commit.
@@ -293,19 +302,37 @@ const VideoPlayer: React.FC<IProps> = ({
         focusableElementRef.current?.focus();
     }, [detectFrameRate, onLoadedMetadata, fps, sourceTotalFrames]);
 
-    // Finish each decode, then seek directly to the newest requested position.
-    const seekToTime = useCallback((time: number) => {
+    // Decode one preview at a time. Releasing the playhead gives the final position priority.
+    const seekToTime = useCallback((time: number, commit = false) => {
         const video = videoRef.current;
         if (!video) return;
         seekTargetRef.current = time;
-        if (pendingSeekedRef.current) return;
+        const closeToTarget = Math.abs(video.currentTime - time) < 0.5 / detectedFps;
+        if (pendingSeekedRef.current) {
+            if (!commit || closeToTarget) return;
+            video.removeEventListener('seeked', pendingSeekedRef.current);
+            pendingSeekedRef.current = null;
+        }
+        if (!video.seeking && closeToTarget) {
+            seekTargetRef.current = null;
+            return;
+        }
         let inFlightTime = time;
 
         const handleSeeked = () => {
-            if (video.seeking || Math.abs(video.currentTime - inFlightTime) >= 0.5 / detectedFps) return;
-            drawFrame();
+            if (video.seeking) return;
             const target = seekTargetRef.current;
-            if (target !== null && Math.abs(video.currentTime - target) >= 0.5 / detectedFps) {
+            const queued = target !== null && Math.abs(inFlightTime - target) >= 0.5 / detectedFps;
+            // Present decoded preview frames even when the pointer has already moved again.
+            if (!queued || !video.paused) {
+                pendingSeekedRef.current = null;
+                if (drawFrame() && !video.paused) {
+                    const frame = Math.max(0, Math.min(totalFramesRef.current - 1, Math.round(video.currentTime * detectedFps)));
+                    onFrameDrawnRef.current?.(frame);
+                }
+            }
+            if (queued) {
+                pendingSeekedRef.current = handleSeeked;
                 inFlightTime = target;
                 video.currentTime = target;
                 return;
@@ -321,14 +348,11 @@ const VideoPlayer: React.FC<IProps> = ({
 
     // 使用 requestVideoFrameCallback 实现精确的逐帧更新
     // 优化：先立即请求下一帧，然后再执行耗时操作，避免延迟累积
-    // 关键：通过 onTimeUpdateRef 读取回调，使此函数身份稳定（仅依赖 detectedFps）。
+    // 通过 onTimeUpdateRef 读取回调，使播放循环不随父组件重渲染而重启。
     // 这避免了 play effect 因 onTimeUpdate 变化而每帧重启 rVFC 循环。
     const updateVideoFrame = useCallback((_now?: number, metadata?: VideoFrameMetadata) => {
         const video = videoRef.current;
-        if (!video || !onTimeUpdateRef.current) return;
-
-        const videoTime = metadata?.mediaTime ?? video.currentTime;
-        const videoFrame = Math.min(totalFramesRef.current - 1, Math.round(videoTime * detectedFps));
+        if (!video) return;
 
         // 关键优化：先立即请求下一帧，避免延迟累积
         // 如果视频还在播放，继续请求下一帧（必须在执行耗时操作之前）
@@ -340,30 +364,36 @@ const VideoPlayer: React.FC<IProps> = ({
                 requestRef.current = requestAnimationFrame(updateVideoFrame);
             }
         }
+        if (video.seeking || pendingSeekedRef.current) return;
 
-        // 然后执行耗时操作（Redux 更新）
-        // 这些操作不会阻塞下一帧的请求
-        onTimeUpdateRef.current(videoTime, videoFrame);
-        // Skip canvas drawFrame() during playback: the <video> element is shown
-        // directly via CSS (display:block) so drawing to canvas is redundant overhead.
-        // drawFrame() is still called on pause, seek, and first frame.
-    }, [detectedFps]);
+        const videoTime = metadata?.mediaTime ?? video.currentTime;
+        const videoFrame = Math.min(totalFramesRef.current - 1, Math.round(videoTime * detectedFps));
+        const playable = frameForPlaybackRef.current?.(videoFrame, 1) ?? videoFrame;
+        if (playable < 0) {
+            hasEndedRef.current = true;
+            video.pause();
+            onPauseRef.current?.();
+            return;
+        }
+        if (playable !== videoFrame) {
+            if (!video.seeking) video.currentTime = playable / detectedFps;
+            return;
+        }
+
+        if (drawFrame()) onTimeUpdateRef.current?.(videoTime, videoFrame);
+    }, [detectedFps, drawFrame]);
 
     // 处理视频时间更新（仅用于暂停时的同步，播放时使用 requestVideoFrameCallback）
     const handleTimeUpdate = useCallback(() => {
         const video = videoRef.current;
-        if (!video || video.seeking || pendingSeekedRef.current || !onTimeUpdateRef.current || isPlaying) return; // 播放时不使用 timeupdate
+        if (!video || video.ended || video.seeking || pendingSeekedRef.current || !onTimeUpdateRef.current || isPlaying) return;
 
         const videoTime = video.currentTime;
-        const videoFrame = Math.round(videoTime * detectedFps);
+        const videoFrame = Math.max(0, Math.min(totalFramesRef.current - 1, Math.round(videoTime * detectedFps)));
 
         onTimeUpdateRef.current(videoTime, videoFrame);
         drawFrame();
     }, [detectedFps, drawFrame, isPlaying]);
-
-    // 处理视频播放完毕
-    const hasEndedRef = useRef<boolean>(false); // 防止重复触发
-
 
     // 播放控制 - 只有在视频加载完成且帧率检测完成后才允许播放
     useLayoutEffect(() => {
@@ -382,12 +412,11 @@ const VideoPlayer: React.FC<IProps> = ({
                         seekTargetRef.current = null;
                         if (target !== null) video.currentTime = target;
                     }
-                    // 重置视频结束状态（用 ref 读取，避免 state 变化触发 effect 双重运行）
-                    if (isVideoEndedRef.current) {
-                        video.currentTime = 0;
-                        setIsVideoEnded(false);
-                        isVideoEndedRef.current = false;
-                        hasEndedRef.current = false;
+                    const ended = video.ended || hasEndedRef.current;
+                    hasEndedRef.current = false;
+                    if (ended) {
+                        const firstFrame = frameForPlaybackRef.current?.(0, 1) ?? 0;
+                        video.currentTime = Math.max(0, firstFrame) / detectedFps;
                         // 等待 seek 完成
                         await new Promise<void>((resolve) => {
                             const onSeeked = () => {
@@ -428,7 +457,7 @@ const VideoPlayer: React.FC<IProps> = ({
                 }
 
                 // Capture the paused frame for annotation and inference.
-                drawFrame();
+                if (!video.ended) drawFrame();
 
                 // 取消逐帧更新循环
                 if (videoFrameCallbackIdRef.current !== undefined) {
@@ -461,19 +490,32 @@ const VideoPlayer: React.FC<IProps> = ({
                 cancelAnimationFrame(requestRef.current);
             }
         };
-    }, [isPlaying, isVideoLoaded, isFpsDetecting, updateVideoFrame, drawFrame]);
+    }, [isPlaying, isVideoLoaded, isFpsDetecting, detectedFps, updateVideoFrame, drawFrame]);
 
-    // 监听外部时间变化（仅在暂停时同步，避免播放时跳帧）
+    // Paused position follows Redux; during playback only an explicit seek moves the decoder.
     useLayoutEffect(() => {
         const video = videoRef.current;
         if (!video || !isVideoLoaded) return;
 
-        // 只有在暂停状态下才同步外部时间变化
-        // 播放状态下让视频自然播放，避免跳帧
-        if (!isPlaying && (pendingSeekedRef.current || Math.abs(video.currentTime - currentTime) >= 0.5 / detectedFps)) {
+        if (isPlaying) {
+            if (playbackSeek && playbackSeek !== appliedPlaybackSeekRef.current) {
+                appliedPlaybackSeekRef.current = playbackSeek;
+                seekToTime(playbackSeek.frame / detectedFps, playbackSeek.commit);
+            }
+            return;
+        }
+
+        // At natural EOF, keep the frame the browser already presented.
+        const atEndedFrame = video.ended && currentFrame === totalFramesRef.current - 1;
+        if (!atEndedFrame &&
+            (pendingSeekedRef.current || Math.abs(video.currentTime - currentTime) >= 0.5 / detectedFps)) {
+            const lastFrame = totalFramesRef.current - 1;
+            if (currentFrame !== (frameForPlaybackRef.current?.(lastFrame, -1) ?? lastFrame)) {
+                hasEndedRef.current = false;
+            }
             seekToTime(currentTime);
         }
-    }, [currentTime, isVideoLoaded, isPlaying, seekToTime, detectedFps]);
+    }, [currentFrame, currentTime, isVideoLoaded, isPlaying, playbackSeek, seekToTime, detectedFps]);
     const handleVideoEnded = useCallback(() => {
         // 防止重复触发
         if (hasEndedRef.current) {
@@ -495,13 +537,10 @@ const VideoPlayer: React.FC<IProps> = ({
             requestRef.current = undefined;
         }
 
-        setIsVideoEnded(true);
-        isVideoEndedRef.current = true;
-
         // 通知父组件最终帧位置（用整数帧号，不从 duration 浮点重算）
-        if (video && onTimeUpdateRef.current) {
+        if (video) {
             const finalFrame = Math.max(0, totalFramesRef.current - 1);
-            onTimeUpdateRef.current(videoDuration, finalFrame);
+            onTimeUpdateRef.current?.(video.currentTime, finalFrame);
             drawFrame();
         }
 
@@ -509,7 +548,7 @@ const VideoPlayer: React.FC<IProps> = ({
         if (onPause) {
             onPause();
         }
-    }, [onPause, videoDuration, detectedFps, drawFrame]);
+    }, [onPause, drawFrame]);
 
     // 键盘快捷键 - 空格键播放/暂停
     // 键盘快捷键 — 通过 ref 读取 onPlayPause，listener 只注册一次（不会因 prop 变化而重注册）
@@ -572,8 +611,6 @@ const VideoPlayer: React.FC<IProps> = ({
                 }}
                 aria-label={texts.video.playerAriaLabel}
             />
-            {/* Keep the native video visible while paused so its color rendering
-                matches playback. The annotation canvas draws above this layer. */}
             <video
                 ref={videoRef}
                 src={videoSrc}
@@ -581,26 +618,12 @@ const VideoPlayer: React.FC<IProps> = ({
                 onLoadedData={drawFrame}
                 onTimeUpdate={handleTimeUpdate}
                 onEnded={handleVideoEnded}
-                style={{
-                    position: isPlaying ? 'static' : 'absolute',
-                    pointerEvents: isPlaying ? 'auto' : 'none',
-                    maxWidth: '100%',
-                    maxHeight: '100%',
-                    objectFit: 'contain'
-                }}
                 preload="auto"
                 muted={defaultMuted}
             />
             <canvas
                 ref={canvasRef}
                 className="VideoCanvas"
-                style={{
-                    display: isPlaying ? 'none' : 'block',
-                    visibility: 'hidden',
-                    maxWidth: '100%',
-                    maxHeight: '100%',
-                    objectFit: 'contain'
-                }}
             />
             {(!isVideoLoaded || isFpsDetecting) && (
                 <div className="LoadingOverlay">

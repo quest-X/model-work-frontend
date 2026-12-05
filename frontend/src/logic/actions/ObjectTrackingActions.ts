@@ -85,7 +85,7 @@ function flushTrackingUpdates(): void {
     let modified = false;
     for (let i = 0; i < current.length; i++) {
         const next = pendingTrackingUpdates.get(current[i].id);
-        if (next) {
+        if (next && !current[i].isDeletedFrame) {
             current[i] = next;
             modified = true;
         }
@@ -153,7 +153,8 @@ export class ObjectTrackingActions {
         const trackingGroupId = uuidv4();
         const className = params.className || 'tracked';
         const totalExpected = Math.max(1, params.endFrameIdx - params.startFrameIdx + 1);
-        let doneCount = 0;
+        const finishedFrames = new Set<number>();
+        let outputCount = 0;
 
         const progressNotification = NotificationUtil.createInferenceProgressNotification({
             inferenceModel: formatModelDisplay(params.modelName), inferenceTask: 'track', inferenceUnit: 'frame',
@@ -178,11 +179,11 @@ export class ObjectTrackingActions {
                 currentStep: step,
                 stepDescription: description,
                 description,
-                processedUnits: step === 2 ? doneCount : undefined,
+                processedUnits: step === 2 ? finishedFrames.size : undefined,
                 totalUnits: step === 2 ? totalExpected : undefined,
             }));
             // 同步喂给 Task Manager；progress 由 doneCount/totalExpected 算
-            const pct = Math.round((doneCount / totalExpected) * 100);
+            const pct = Math.round((finishedFrames.size / totalExpected) * 100);
             task.update(pct, description);
         };
         updateProgress(1, lang === 'zh'
@@ -211,7 +212,8 @@ export class ObjectTrackingActions {
             const msg = err.message || '';
             if (msg === 'Tracking cancelled') {
                 store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                    'cancelled', lang === 'zh' ? '目标跟踪' : 'Object tracking')));
+                    {succeeded: finishedFrames.size, failed: 0, outputCount,
+                        unprocessed: Math.max(0, totalExpected - finishedFrames.size)}, progressNotification)));
                 this.currentTask?.cancel();
                 finalize();
                 return;
@@ -245,7 +247,10 @@ export class ObjectTrackingActions {
             const description = isSessionGone
                 ? '视频会话已过期（后端重启后会话丢失），请重新上传视频后再追踪'
                 : msg || 'Unknown error';
-            const fail = NotificationUtil.createInferenceResultNotification('failed', description);
+            const fail = NotificationUtil.createInferenceResultNotification({
+                succeeded: finishedFrames.size, failed: Math.max(0, totalExpected - finishedFrames.size),
+                outputCount, reason: description,
+            }, progressNotification);
             store.dispatch(submitNewNotification(fail));
             setTimeout(() => store.dispatch(deleteNotificationById(fail.id)), 5000);
             if (this.currentTask) {
@@ -280,7 +285,7 @@ export class ObjectTrackingActions {
             },
             {
                 onFrame: (f) => {
-                    doneCount++;
+                    finishedFrames.add(f.frame_idx);
                     // Progress text updates dispatch through the notifications
                     // reducer (queue capped to 1) — cheap, no coalescing needed.
                     updateProgress(2, lang === 'zh'
@@ -295,7 +300,7 @@ export class ObjectTrackingActions {
                     const baseImg = pendingTrackingUpdates.get(
                         store.getState().labels.imagesData[f.frame_idx]?.id || ''
                     ) || store.getState().labels.imagesData[f.frame_idx];
-                    if (!baseImg) return;
+                    if (!baseImg || baseImg.isDeletedFrame) return;
 
                     const labelId = ensureLabelId(className);
 
@@ -317,6 +322,7 @@ export class ObjectTrackingActions {
                         ...baseImg,
                         labelPolygons: [...baseImg.labelPolygons, polygon],
                     };
+                    outputCount++;
                     pendingTrackingUpdates.set(baseImg.id, updated);
                     scheduleTrackingFlush();
                 },
@@ -336,9 +342,9 @@ export class ObjectTrackingActions {
                             : `Preparing: ${display} encoding ${s.current}/${s.target}`);
                     }
                 },
-                onDone: (total) => {
+                onDone: total => {
                     const done = NotificationUtil.createInferenceResultNotification(
-                        'completed', lang === 'zh' ? `已生成 ${total} 帧的分割` : `Generated masks for ${total} frames`);
+                        {succeeded: Math.max(finishedFrames.size, total), failed: 0, outputCount}, progressNotification);
                     store.dispatch(submitNewNotification(done));
                     setTimeout(() => store.dispatch(deleteNotificationById(done.id)), 3500);
                     if (this.currentTask) {
@@ -353,7 +359,8 @@ export class ObjectTrackingActions {
         this.currentController.signal.addEventListener('abort', () => {
             store.dispatch(deleteNotificationById(progressNotification.id));
             store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'cancelled', lang === 'zh' ? '目标跟踪' : 'Object tracking')));
+                {succeeded: finishedFrames.size, failed: 0, outputCount,
+                        unprocessed: Math.max(0, totalExpected - finishedFrames.size)}, progressNotification)));
         }, {once: true});
     }
 
@@ -369,7 +376,8 @@ export class ObjectTrackingActions {
         const trackingGroupId = uuidv4();
         const className = params.className || 'retrieved';
         const totalExpected = Math.max(1, params.endFrameIdx - params.startFrameIdx + 1);
-        let doneCount = 0;
+        const finishedFrames = new Set<number>();
+        let outputCount = 0;
 
         const progressNotification = NotificationUtil.createInferenceProgressNotification({
             inferenceModel: formatModelDisplay(params.modelName), inferenceTask: 'retrieve', inferenceUnit: 'frame',
@@ -392,10 +400,10 @@ export class ObjectTrackingActions {
                 currentStep: step,
                 stepDescription: description,
                 description,
-                processedUnits: step === 2 ? doneCount : undefined,
+                processedUnits: step === 2 ? finishedFrames.size : undefined,
                 totalUnits: step === 2 ? totalExpected : undefined,
             }));
-            const pct = Math.round((doneCount / totalExpected) * 100);
+            const pct = Math.round((finishedFrames.size / totalExpected) * 100);
             task.update(pct, description);
         };
         updateProgress(1, lang === 'zh'
@@ -420,7 +428,8 @@ export class ObjectTrackingActions {
             const msg = err.message || '';
             if (msg === 'Tracking cancelled') {
                 store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                    'cancelled', lang === 'zh' ? '检索跟踪' : 'Retrieval')));
+                    {succeeded: finishedFrames.size, failed: 0, outputCount,
+                        unprocessed: Math.max(0, totalExpected - finishedFrames.size)}, progressNotification)));
                 this.currentTask?.cancel();
                 finalize();
                 return;
@@ -454,7 +463,10 @@ export class ObjectTrackingActions {
             const description = isSessionGone
                 ? (lang === 'zh' ? '视频会话已过期（后端重启后会话丢失），请重新上传视频后再追踪' : 'Video session expired')
                 : msg || 'Unknown error';
-            const fail = NotificationUtil.createInferenceResultNotification('failed', description);
+            const fail = NotificationUtil.createInferenceResultNotification({
+                succeeded: finishedFrames.size, failed: Math.max(0, totalExpected - finishedFrames.size),
+                outputCount, reason: description,
+            }, progressNotification);
             store.dispatch(submitNewNotification(fail));
             setTimeout(() => store.dispatch(deleteNotificationById(fail.id)), 5000);
             if (this.currentTask) {
@@ -486,7 +498,7 @@ export class ObjectTrackingActions {
             },
             {
                 onFrame: (f) => {
-                    doneCount++;
+                    finishedFrames.add(f.frame_idx);
                     updateProgress(2, lang === 'zh'
                         ? `检索中 — 帧 ${f.frame_idx}`
                         : `Retrieving — frame ${f.frame_idx}`);
@@ -497,7 +509,7 @@ export class ObjectTrackingActions {
                     const baseImg = pendingTrackingUpdates.get(
                         store.getState().labels.imagesData[f.frame_idx]?.id || ''
                     ) || store.getState().labels.imagesData[f.frame_idx];
-                    if (!baseImg) return;
+                    if (!baseImg || baseImg.isDeletedFrame) return;
 
                     const labelId = ensureLabelId(className);
 
@@ -519,6 +531,7 @@ export class ObjectTrackingActions {
                         ...baseImg,
                         labelPolygons: [...baseImg.labelPolygons, polygon],
                     };
+                    outputCount++;
                     pendingTrackingUpdates.set(baseImg.id, updated);
                     scheduleTrackingFlush();
                 },
@@ -534,9 +547,9 @@ export class ObjectTrackingActions {
                             : `Preparing: ${display} encoding ${s.frames_to_encode} frames`);
                     }
                 },
-                onDone: (total) => {
-                    const done = NotificationUtil.createInferenceResultNotification('completed',
-                        lang === 'zh' ? `已生成 ${total} 帧的分割` : `Generated masks for ${total} frames`);
+                onDone: total => {
+                    const done = NotificationUtil.createInferenceResultNotification(
+                        {succeeded: Math.max(finishedFrames.size, total), failed: 0, outputCount}, progressNotification);
                     store.dispatch(submitNewNotification(done));
                     setTimeout(() => store.dispatch(deleteNotificationById(done.id)), 3500);
                     if (this.currentTask) {
@@ -551,7 +564,8 @@ export class ObjectTrackingActions {
         this.currentController.signal.addEventListener('abort', () => {
             store.dispatch(deleteNotificationById(progressNotification.id));
             store.dispatch(submitNewNotification(NotificationUtil.createInferenceResultNotification(
-                'cancelled', lang === 'zh' ? '检索跟踪' : 'Retrieval')));
+                {succeeded: finishedFrames.size, failed: 0, outputCount,
+                        unprocessed: Math.max(0, totalExpected - finishedFrames.size)}, progressNotification)));
         }, {once: true});
     }
 }

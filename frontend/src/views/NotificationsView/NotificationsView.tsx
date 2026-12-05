@@ -8,6 +8,7 @@ import {deleteNotificationById} from '../../store/notifications/actionCreators';
 import {INotification} from '../../store/notifications/types';
 import {NotificationType} from '../../data/enums/NotificationType';
 import {Language, LanguageConfig, LanguageTexts} from '../../data/LanguageConfig';
+import {NotificationUtil} from '../../utils/NotificationUtil';
 
 /** Resolve a dot-path like "notifications.detectionCompleted" from LanguageTexts */
 function resolveI18n(texts: LanguageTexts, path: string, params?: Record<string, string>): string {
@@ -76,6 +77,7 @@ export const NotificationsView: React.FC<IProps> = (props) => {
 
     const getNotificationWrapperClassName = () => {
         return classNames('notification-wrapper', {
+            'inference-progress-wrapper': notification?.isInferenceProgress,
             'in': notificationState === NotificationState.IN,
             'display': notificationState === NotificationState.DISPLAY,
             'out': notificationState === NotificationState.OUT
@@ -108,9 +110,11 @@ export const NotificationsView: React.FC<IProps> = (props) => {
         const header = notification.i18nHeader
             ? resolveI18n(texts, notification.i18nHeader, notification.i18nParams)
             : notification.header;
-        const description = notification.i18nDescription
-            ? resolveI18n(texts, notification.i18nDescription, notification.i18nParams)
-            : notification.description;
+        const description = notification.inferenceResult
+            ? NotificationUtil.formatInferenceResult(notification, props.language)
+            : notification.i18nDescription
+                ? resolveI18n(texts, notification.i18nDescription, notification.i18nParams)
+                : notification.description;
         const hasUnitProgress = Number.isFinite(notification.processedUnits) &&
             Number.isFinite(notification.totalUnits) && (notification.totalUnits ?? 0) > 0;
         const unitProgress = hasUnitProgress
@@ -180,7 +184,9 @@ export const NotificationsView: React.FC<IProps> = (props) => {
                                 )}
                             </div>
                         ) : (
-                            description
+                            notification.inferenceModel
+                                ? `${notification.inferenceModel}${props.language === Language.CHINESE ? '：' : ': '}${description}`
+                                : description
                         )}
                     </div>
                     <div className='loader'/>

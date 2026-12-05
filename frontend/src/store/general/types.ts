@@ -23,6 +23,7 @@ export type GeneralState = {
     preventCustomCursor: boolean;
     imageDragMode: boolean;
     smartAnnotationActive: boolean;
+    activeDemoModelName?: string;
     crossHairVisible: boolean;
     samNegativeMode: boolean;       // true = 负点模式；false = 正点模式（默认）
     trackingMode: boolean;
@@ -96,6 +97,11 @@ interface UpdateSmartAnnotationActiveStatus {
     }
 }
 
+interface UpdateActiveDemoModelName {
+    type: typeof Action.UPDATE_ACTIVE_DEMO_MODEL_NAME;
+    payload: {activeDemoModelName: string};
+}
+
 interface UpdateCrossHairVisible {
     type: typeof Action.UPDATE_CROSS_HAIR_VISIBLE;
     payload: {
@@ -167,6 +173,7 @@ export type GeneralActionTypes = UpdateProjectData
     | UpdatePreventCustomCursorStatus
     | UpdateImageDragModeStatus
     | UpdateSmartAnnotationActiveStatus
+    | UpdateActiveDemoModelName
     | UpdateCrossHairVisible
     | UpdateTrackingModeStatus
     | UpdateTrackingInProgressStatus

@@ -13,13 +13,18 @@ import {isDemoMode} from '../../../../demo/DemoMode';
 import {demoHistoryExamples, getDemoExampleName, getDemoExampleThumbnail, openDemoExample} from '../../../../demo/DemoExamples';
 import {ImageRepository} from '../../../../logic/imageRepository/ImageRepository';
 import {ImageData} from '../../../../store/labels/types';
+import {QueueItem, QueueItemType} from '../../../../store/queue/types';
+import {TaskEditTime} from '../TaskEditTime';
+import {TaskCardDetails} from '../TaskCardDetails';
 import './HistoryTasks.scss';
 
 interface Props {
     language: Language;
     embedded?: boolean;
     activeQueueItemId?: string | null;
+    queueItems?: Pick<QueueItem, 'id' | 'lastEditedAt'>[];
     imagesData?: ImageData[];
+    onImageExampleOpened?: () => void;
 }
 
 const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: string; zh: boolean}> =
@@ -42,23 +47,37 @@ const HistoryThumbnail: React.FC<{task: AnnotatedProjectHistoryEntry; name: stri
         </span>;
     };
 
-const formatTaskProgress = (task: Pick<AnnotatedProjectHistoryEntry,
-    'isVideoProject' | 'labelCount' | 'imageCount'>, zh: boolean): string => {
-    const unit = zh ? (task.isVideoProject ? '帧' : '张') : (task.isVideoProject ? 'frames' : 'images');
-    return `${task.labelCount}/${task.imageCount} ${unit}, ${zh ? '已标注' : 'annotated'}`;
-};
-
 const formatTaskType = (isVideoProject: boolean, zh: boolean): string =>
     zh ? (isVideoProject ? '视频' : '图像') : (isVideoProject ? 'Video' : 'Images');
 
+const formatTaskProgress = (task: Pick<AnnotatedProjectHistoryEntry,
+    'isVideoProject' | 'labelCount' | 'imageCount' | 'queueDisplay'>, zh: boolean): string => {
+    const activeCount = task.queueDisplay?.type === QueueItemType.FOLDER
+        ? task.queueDisplay.fileCount
+        : task.queueDisplay?.type === QueueItemType.VIDEO
+            ? task.queueDisplay.totalFrames : undefined;
+    if (activeCount !== undefined && task.imageCount > activeCount) {
+        return zh
+            ? `全队列 · 已标注 ${task.labelCount}/${task.imageCount} 项`
+            : `Full queue · ${task.labelCount}/${task.imageCount} items annotated`;
+    }
+    const unit = zh ? (task.isVideoProject ? '帧' : '张') : (task.isVideoProject ? 'frames' : 'images');
+    return `${formatTaskType(task.isVideoProject, zh)} · ${task.labelCount}/${task.imageCount} ${unit}, ${zh ? '已标注' : 'annotated'}`;
+};
+
+const formatTaskTime = (date: Date, zh: boolean): string =>
+    date.toLocaleString(zh ? 'zh-CN' : 'en-US', {
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+
 const countAnnotatedImages = (images: ImageData[]): number => images.filter(image =>
     image.labelRects.length > 0 || image.labelPolygons.length > 0 ||
-    image.labelPoints.length > 0 || image.labelLines.length > 0
+    image.labelPoints.length > 0 || image.labelLines.length > 0 || Boolean(image.depthEstimate)
 ).length;
 
 // eslint-disable-next-line complexity
 export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
-    activeQueueItemId = null, imagesData = []}) => {
+    activeQueueItemId = null, queueItems = [], imagesData = [], onImageExampleOpened}) => {
     const zh = language === Language.CHINESE;
     const [tasks, setTasks] = useState<AnnotatedProjectHistoryEntry[]>([]);
     const [loading, setLoading] = useState(!isDemoMode);
@@ -162,7 +181,8 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
         setError(null);
         try {
             await saveCurrentTask();
-            await openDemoExample(sample);
+            const opened = await openDemoExample(sample);
+            if (opened && sample.kind === 'images') onImageExampleOpened?.();
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));
         } finally {
@@ -227,14 +247,13 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
         {displayedError && <p className='HistoryTasks__state HistoryTasks__error' role='alert'>{displayedError}</p>}
         {!loading && !displayedError && tasks.length === 0 && !isDemoMode &&
             <p className='HistoryTasks__state'>{zh ? '还没有已保存的标注任务' : 'No saved annotation tasks yet'}</p>}
-        {!loading && (tasks.length > 0 || isDemoMode) && <div className='HistoryTasks__list'>
+        {!loading && (tasks.length > 0 || isDemoMode) && <div
+            className={isDemoMode ? 'HistoryTasks__list queue-list-scroll' : 'HistoryTasks__list'}>
             {!isDemoMode && tasks.map(task => {
                 const name = task.projectName?.trim() || (zh ? '未命名任务' : 'Unnamed task');
                 const displayName = task.queueDisplay
                     ? getQueueDisplayName(task.queueDisplay, LanguageConfig[language]) : name;
-                const time = new Date(task.lastModified).toLocaleString(zh ? 'zh-CN' : 'en-US', {
-                    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-                });
+                const time = formatTaskTime(new Date(task.lastModified), zh);
                 return <div className='HistoryTasks__row' key={task.workspaceId}>
                     <button className={`HistoryTasks__item${openedId === task.workspaceId ? ' is-active' : ''}`} type='button'
                         aria-pressed={openedId === task.workspaceId}
@@ -249,7 +268,7 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
                                 {formatTaskProgress(task, zh)}
                             </span>
                             <span className='HistoryTasks__time'>
-                                <time dateTime={new Date(task.lastModified).toISOString()}>{time}</time>, {formatTaskType(task.isVideoProject, zh)}
+                                <time dateTime={new Date(task.lastModified).toISOString()}>{time}</time>
                             </span>
                         </span>
                     </button>
@@ -261,32 +280,33 @@ export const HistoryTasks: React.FC<Props> = ({language, embedded = false,
                 </div>;
             })}
             {isDemoMode && <>
-                {demoHistoryExamples.map(sample => {
-                    const name = getDemoExampleName(sample.id, zh) || sample.name;
+                {demoHistoryExamples.map((sample, index) => {
+                    const isVideo = sample.kind === 'video';
+                    const type = isVideo ? QueueItemType.VIDEO : QueueItemType.FOLDER;
+                    const name = getQueueDisplayName({
+                        name: getDemoExampleName(sample.id, zh) || sample.name,
+                        type, fileCount: sample.files.length,
+                        totalFrames: sample.metadata?.totalFrames, fps: sample.metadata?.fps,
+                    }, LanguageConfig[language]);
                     const thumbnail = getDemoExampleThumbnail(sample.id);
+                    const lastEditedAt = queueItems.find(item => item.id === sample.id)?.lastEditedAt;
                     const annotations = activeQueueItemId === sample.id
                         ? imagesData : ImageRepository.getFileCacheSnapshot(sample.id);
                     const progress = formatTaskProgress({
-                        isVideoProject: sample.kind === 'video',
-                        imageCount: sample.kind === 'video' ? sample.metadata?.totalFrames || 0 : sample.files.length,
+                        isVideoProject: isVideo,
+                        imageCount: isVideo ? sample.metadata?.totalFrames || 0 : sample.files.length,
                         labelCount: countAnnotatedImages(annotations || []),
                     }, zh);
-                    return <div className='HistoryTasks__row' key={sample.id}>
-                        <button className='HistoryTasks__item' type='button'
-                            disabled={openingId !== null || deletingId !== null}
-                            aria-busy={openingId === sample.id}
-                            onClick={() => void openExample(sample)}
-                            title={zh ? '载入当前队列' : 'Load into current queue'}>
-                            <span className='HistoryTasks__thumbnail'>
-                                <img src={thumbnail || '/ico/camera.png'} alt='' loading='lazy' decoding='async'/>
-                            </span>
-                            <span className='HistoryTasks__copy'>
-                                <span className='HistoryTasks__name'>{name}</span>
-                                <span className='HistoryTasks__detail'>{progress}</span>
-                                <span className='HistoryTasks__time'>{formatTaskType(sample.kind === 'video', zh)}</span>
-                            </span>
-                        </button>
-                    </div>;
+                    const isActive = activeQueueItemId === sample.id;
+                    return <button className={`queue-item-card${isActive ? ' active' : ''}`} type='button' key={sample.id}
+                        disabled={openingId !== null || deletingId !== null}
+                        aria-pressed={isActive}
+                        aria-busy={openingId === sample.id}
+                        onClick={() => void openExample(sample)}
+                        title={zh ? '载入当前队列' : 'Load into current queue'}>
+                        <TaskCardDetails name={`${index + 1}. ${name}`} type={type} thumbnail={thumbnail} statusTitle={progress}
+                            status={<TaskEditTime lastEditedAt={lastEditedAt} language={language}/>}/>
+                    </button>;
                 })}
             </>}
         </div>}

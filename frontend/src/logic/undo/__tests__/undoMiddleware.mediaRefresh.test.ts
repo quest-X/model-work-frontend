@@ -7,6 +7,8 @@ import {LabelStatus} from '../../../data/enums/LabelStatus';
 import {UndoActions} from '../../actions/UndoActions';
 import {RestoreFlag, UndoStack} from '../UndoStack';
 import {undoMiddleware} from '../undoMiddleware';
+import {addQueueItems, setActiveQueueItem} from '../../../store/queue/actionCreators';
+import {QueueItemStatus, QueueItemType} from '../../../store/queue/types';
 
 let mockReduxStore: Store<AppState>;
 jest.mock('../../../index', () => ({get store() { return mockReduxStore; }}));
@@ -60,6 +62,30 @@ it('does not add undo steps for single-frame or bulk pixel cache refreshes', () 
     ))));
     expect(UndoStack.size()).toBe(0);
     expect(mockReduxStore.getState().labels.imagesData[0].loadStatus).toBe(true);
+});
+
+it('updates only the edited queue item, leaving the time unchanged when reopening it', () => {
+    const editedAt = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    mockReduxStore.dispatch(addQueueItems(['first', 'second'].map(id => ({
+        id, name: id, type: QueueItemType.FOLDER, status: QueueItemStatus.COMPLETED, uploadedAt: 1,
+    }))));
+    mockReduxStore.dispatch(setActiveQueueItem('first'));
+    draw('rectangle');
+    const firstImages = mockReduxStore.getState().labels.imagesData;
+
+    editedAt.mockReturnValue(2000);
+    mockReduxStore.dispatch(updateImageData([]));
+    mockReduxStore.dispatch(setActiveQueueItem('second'));
+    mockReduxStore.dispatch(updateImageData([image('other')]));
+    const frame = mockReduxStore.getState().labels.imagesData[0];
+    mockReduxStore.dispatch(updateImageDataById(frame.id, {...frame, loadStatus: true}));
+    expect(mockReduxStore.getState().queue.items.map(item => item.lastEditedAt)).toEqual([1000, undefined]);
+
+    draw('other-rectangle');
+    mockReduxStore.dispatch(updateImageData([]));
+    mockReduxStore.dispatch(setActiveQueueItem('first'));
+    mockReduxStore.dispatch(updateImageData(firstImages));
+    expect(mockReduxStore.getState().queue.items.map(item => item.lastEditedAt)).toEqual([1000, 2000]);
 });
 
 it('undoes a drawn rectangle once after more cache refreshes than the stack limit', () => {

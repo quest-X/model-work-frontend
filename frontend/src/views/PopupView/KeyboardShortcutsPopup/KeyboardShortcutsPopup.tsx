@@ -14,7 +14,7 @@ interface IProps {
 }
 
 const KeyboardShortcutsPopup: React.FC<IProps> = ({language}) => {
-    const currentTexts = LanguageConfig[language];
+    const texts = LanguageConfig[language].keyboardShortcuts;
     const [status, setMountStatus] = useState(false);
 
     useEffect(() => {
@@ -47,82 +47,112 @@ const KeyboardShortcutsPopup: React.FC<IProps> = ({language}) => {
 
     const shortcuts = [
         {
-            functionality: currentTexts.keyboardShortcuts.polygonAutocomplete,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: 'Enter',
-            windows: 'Enter'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.cancelPolygonDrawing,
-            context: currentTexts.keyboardShortcuts.editor,
+            functionality: texts.exitPopup,
+            context: texts.popup,
             mac: 'Escape',
             windows: 'Escape'
         },
         {
-            functionality: currentTexts.keyboardShortcuts.deleteSelectedLabel,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: 'Backspace',
-            windows: 'Delete'
+            functionality: texts.playPauseVideo,
+            context: texts.video,
+            mac: 'Space',
+            windows: 'Space'
         },
         {
-            functionality: currentTexts.keyboardShortcuts.loadPreviousImage,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: '⌥ + Left',
-            windows: 'Ctrl + Left'
+            functionality: texts.stepVideoTenFrames,
+            context: texts.video,
+            mac: 'A / D',
+            windows: 'A / D'
         },
         {
-            functionality: currentTexts.keyboardShortcuts.loadNextImage,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: '⌥ + Right',
-            windows: 'Ctrl + Right'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.zoomIn,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: '⌥ + +',
-            windows: 'Ctrl + +'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.zoomOut,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: '⌥ + -',
-            windows: 'Ctrl + -'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.switchImage,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: 'Left / Right',
-            windows: 'Left / Right'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.moveImage,
-            context: currentTexts.keyboardShortcuts.editor,
-            mac: 'Up / Down',
-            windows: 'Up / Down'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.selectAll,
-            context: currentTexts.keyboardShortcuts.editor,
+            functionality: texts.selectAll,
+            context: texts.editor,
             mac: '⌘ + A',
             windows: 'Ctrl + A'
         },
         {
-            functionality: currentTexts.keyboardShortcuts.save,
-            context: currentTexts.keyboardShortcuts.editor,
+            functionality: texts.clearSelectedMediaAnnotations,
+            context: texts.editor,
+            mac: '⌘ + A → ⌫',
+            windows: 'Ctrl + A → Backspace'
+        },
+        {
+            functionality: texts.deleteSelectedMedia,
+            context: texts.editor,
+            mac: '⌘ + ⇧ + ⌫',
+            windows: 'Ctrl + Shift + Backspace'
+        },
+        {
+            functionality: texts.undo,
+            context: texts.editor,
+            mac: '⌘ + Z',
+            windows: 'Ctrl + Z'
+        },
+        {
+            functionality: texts.deleteSelectedLabel,
+            context: texts.editor,
+            mac: '⌫',
+            windows: 'Backspace / Delete'
+        },
+        {
+            functionality: texts.polygonAutocomplete,
+            context: texts.editor,
+            mac: 'Enter',
+            windows: 'Enter'
+        },
+        {
+            functionality: texts.cancelPolygonDrawing,
+            context: texts.editor,
+            mac: 'Escape',
+            windows: 'Escape'
+        },
+        {
+            functionality: texts.loadPreviousImage,
+            context: texts.editor,
+            mac: '⌥ + Left',
+            windows: 'Ctrl + Left'
+        },
+        {
+            functionality: texts.loadNextImage,
+            context: texts.editor,
+            mac: '⌥ + Right',
+            windows: 'Ctrl + Right'
+        },
+        {
+            functionality: texts.zoomIn,
+            context: texts.editor,
+            mac: '⌥ + +',
+            windows: 'Ctrl + +'
+        },
+        {
+            functionality: texts.zoomOut,
+            context: texts.editor,
+            mac: '⌥ + -',
+            windows: 'Ctrl + -'
+        },
+        {
+            functionality: texts.switchImage,
+            context: texts.editor,
+            mac: 'Left / Right',
+            windows: 'Left / Right'
+        },
+        {
+            functionality: texts.moveImage,
+            context: texts.editor,
+            mac: 'Up / Down',
+            windows: 'Up / Down'
+        },
+        {
+            functionality: texts.save,
+            context: texts.editor,
             mac: '⌘ + S',
             windows: 'Ctrl + S'
         },
         {
-            functionality: currentTexts.keyboardShortcuts.selectLabel,
-            context: currentTexts.keyboardShortcuts.editor,
+            functionality: texts.selectLabel,
+            context: texts.editor,
             mac: '⌥ + 0-9',
             windows: 'Ctrl + 0-9'
-        },
-        {
-            functionality: currentTexts.keyboardShortcuts.exitPopup,
-            context: currentTexts.keyboardShortcuts.popup,
-            mac: 'Escape',
-            windows: 'Escape'
         }
     ];
 
@@ -131,15 +161,17 @@ const KeyboardShortcutsPopup: React.FC<IProps> = ({language}) => {
             <div className="KeyboardShortcutsContent">
                 <div className="ShortcutsTable">
                     <div className="TableHeader">
-                        <div className="HeaderCell functionality">{currentTexts.keyboardShortcuts.functionality}</div>
-                        <div className="HeaderCell context">{currentTexts.keyboardShortcuts.context}</div>
+                        <div className="HeaderCell context">{texts.context}</div>
+                        <div className="HeaderCell functionality">{texts.functionality}</div>
                         <div className="HeaderCell shortcut">{isMac ? 'Mac' : 'Windows / Linux'}</div>
                     </div>
                     <div className="TableBody">
                         {shortcuts.map((shortcut, index) => (
-                            <div key={index} className="TableRow">
+                            <div key={shortcut.functionality} className="TableRow">
+                                <div className="Cell context">
+                                    {shortcut.context !== shortcuts[index - 1]?.context ? shortcut.context : null}
+                                </div>
                                 <div className="Cell functionality">{shortcut.functionality}</div>
-                                <div className="Cell context">{shortcut.context}</div>
                                 <div className="Cell shortcut">
                                     <kbd>{isMac ? shortcut.mac : shortcut.windows}</kbd>
                                 </div>
@@ -154,9 +186,9 @@ const KeyboardShortcutsPopup: React.FC<IProps> = ({language}) => {
     return (
         <div className="KeyboardShortcutsPopup">
             <GenericYesNoPopup
-                title={currentTexts.keyboardShortcuts.title}
+                title={texts.title}
                 renderContent={renderContent}
-                acceptLabel={currentTexts.keyboardShortcuts.close}
+                acceptLabel={texts.close}
                 onAccept={onClose}
                 skipRejectButton={true}
             />

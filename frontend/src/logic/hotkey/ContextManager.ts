@@ -64,7 +64,8 @@ export class ContextManager {
 
     private static onDown(event: KeyboardEvent): void {
         const target = event.target as HTMLElement;
-        const isTextInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+        const isTextInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+            || target instanceof HTMLSelectElement || target.isContentEditable;
 
         const keyCode: string = ContextManager.getKeyCodeFromEvent(event);
         if (!ContextManager.isInCombo(keyCode)) {

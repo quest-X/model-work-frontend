@@ -46,13 +46,28 @@
   }
 
   &__chevron {
-    color: #aaa;
-    font-size: 12px;
-    line-height: 1;
-    transition: transform 0.15s ease;
+    position: relative;
+    width: 20px;
+    height: 20px;
+    color: #ccc;
+    font-size: 0;
 
-    &.collapsed {
-      transform: rotate(-90deg);
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      margin: auto;
+      box-sizing: border-box;
+      width: 8px;
+      height: 8px;
+      border-right: 2px solid currentColor;
+      border-bottom: 2px solid currentColor;
+      transform: translateY(-2px) rotate(45deg);
+      transition: transform 0.15s ease;
+    }
+
+    &.collapsed::before {
+      transform: translateX(-2px) rotate(-45deg);
     }
   }
 

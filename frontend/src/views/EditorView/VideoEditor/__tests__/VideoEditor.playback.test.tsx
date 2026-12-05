@@ -1,5 +1,5 @@
 import React from 'react';
-import {act, render} from '@testing-library/react';
+import {act, fireEvent, render} from '@testing-library/react';
 import {VideoEditor} from '../VideoEditor';
 import {createVideoFramePlaceholders} from '../VideoFrameState';
 import {EditorModel} from '../../../../staticModels/EditorModel';
@@ -111,11 +111,43 @@ it('keeps the extracted-frame player opaque during playback', () => {
 
 it('splits the video image with its result while keeping the timeline full width', () => {
     const {props} = fixture();
-    const view = render(<VideoEditor {...props} resultPane={<div>processed frame</div>}/>);
-    expect(view.container.querySelector('.VideoAnnotationSection.with-browser-result')).not.toBeNull();
-    expect(view.getByText('processed frame')).toBeInTheDocument();
-    expect(mockPlayerSize).toEqual({width: 499, height: 720});
-    expect(mockTimelineSize).toEqual({width: 1000, height: 80});
+    const onComparisonInteraction = jest.fn();
+    const view = render(<VideoEditor {...props} editorSize={{width: 1001, height: 800}} resultPane={<div>processed frame</div>}
+        activeComparisonPane="result" onComparisonInteraction={onComparisonInteraction}/>);
+    const comparison = view.container.querySelector('.VideoAnnotationSection.with-browser-result');
+    expect(comparison).toHaveAttribute('data-active-pane', 'result');
+    fireEvent.pointerDown(view.getByText('processed frame'));
+    fireEvent.pointerDown(comparison);
+    expect(onComparisonInteraction).toHaveBeenCalledTimes(2);
+    expect(mockPlayerSize).toEqual({width: 500.5, height: 720});
+    expect(mockTimelineSize).toEqual({width: 1001, height: 80});
+});
+
+it('keeps depth split open across decoded frames and never reuses the preceding depth image', () => {
+    const {frames, props} = fixture();
+    const depth = {preview: 'depth-first.jpg'} as NonNullable<typeof frames[number]['depthEstimate']>;
+    frames[0].depthEstimate = depth;
+    const renderDepthFrame: NonNullable<React.ComponentProps<typeof VideoEditor>['renderDepthFrame']> =
+        (result, frame) => <div data-testid="depth" data-frame={frame}>{result?.preview ?? 'No depth'}</div>;
+    const view = render(<VideoEditor {...props} renderDepthFrame={renderDepthFrame}/>);
+    const result = () => view.getByTestId('depth');
+    expect(result()).toHaveTextContent('depth-first.jpg');
+
+    act(() => mockTimeUpdate(1 / 60, 1));
+    expect(result()).toHaveAttribute('data-frame', '1');
+    expect(result()).toHaveTextContent('No depth');
+    expect(view.container.querySelector('.with-browser-result')).not.toBeNull();
+
+    const updatedFrames = frames.map((image, index) => index === 1
+        ? {...image, depthEstimate: {...depth, preview: 'depth-second.jpg'}} : image);
+    view.rerender(<VideoEditor {...props} imagesData={updatedFrames} renderDepthFrame={renderDepthFrame}/>);
+    expect(result()).toHaveTextContent('depth-second.jpg');
+
+    view.rerender(<VideoEditor {...props} imagesData={updatedFrames} renderDepthFrame={renderDepthFrame}
+        activeVideo={{...props.activeVideo, isPlaying: false}}/>);
+    act(() => mockFrameDrawn(0));
+    expect(result()).toHaveAttribute('data-frame', '0');
+    expect(result()).toHaveTextContent('depth-first.jpg');
 });
 
 it('keeps annotations on the decoded frame while a newer drag target is seeking', () => {

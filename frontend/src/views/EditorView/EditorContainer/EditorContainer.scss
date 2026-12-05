@@ -25,8 +25,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 42px;
-    padding: 5px 8px;
+    min-height: 28px;
+    padding: 4px 5px;
     border-bottom: 1px solid #383838;
   }
 
@@ -42,7 +42,7 @@
     button {
       flex: 1;
       min-width: 0;
-      padding: 5px 3px;
+      padding: 3px 3px;
       border: 0;
       border-radius: 3px;
       background: transparent;
@@ -188,7 +188,6 @@
     width: 100%;
     min-height: 0;
     min-width: 0;
-    gap: 2px;
     background: #111;
 
     .EditorCanvasOriginal {
@@ -203,6 +202,45 @@
     &.with-result > .BrowserTaskResultPane {
       flex: 1;
       min-width: 0;
+    }
+
+    &.depth-comparison {
+      --depth-comparison-bar-height: 41px;
+
+      > .EditorCanvasOriginal {
+        padding-block-start: var(--depth-comparison-bar-height);
+      }
+
+      .BrowserTaskOriginalLabel,
+      .BrowserTaskResultHeader {
+        box-sizing: border-box;
+        flex-shrink: 0;
+        min-height: var(--depth-comparison-bar-height);
+      }
+    }
+  }
+
+  .EditorCanvasComparison.with-result,
+  .VideoAnnotationSection.with-browser-result {
+    --comparison-default-background: #171717;
+    --comparison-selected-background: #111;
+    --comparison-original-background: var(--comparison-selected-background);
+    --comparison-result-background: var(--comparison-default-background);
+
+    &[data-active-pane='result'] {
+      --comparison-original-background: var(--comparison-default-background);
+      --comparison-result-background: var(--comparison-selected-background);
+    }
+
+    > .EditorCanvasOriginal,
+    > .VideoPlayerLayer,
+    > .VideoPlayerLayer > .VideoPlayer {
+      background-color: var(--comparison-original-background);
+    }
+
+    > .BrowserTaskResultPane {
+      border-left: 1px solid #444;
+      background-color: var(--comparison-result-background);
     }
   }
 
@@ -231,7 +269,6 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border-left: 1px solid #444;
     background: #171717;
     color: #eee;
 
@@ -243,7 +280,17 @@
       min-height: 32px;
       padding: 4px 10px;
       border-bottom: 1px solid #383838;
+      background-color: #171717;
       font-size: 12px;
+
+      .BrowserDepthReadout {
+        min-width: 0;
+        margin-inline-end: auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
 
       select {
         min-width: 0;
@@ -298,11 +345,13 @@
       font-size: 11px;
     }
 
-    &.depth-result > p {
-      box-sizing: border-box;
-      display: flex;
-      align-items: center;
-      min-height: 41px; // Match the header so both images share a vertical center.
+    &.depth-result .BrowserTaskResultHeader {
+      column-gap: 0;
+
+      > strong {
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
     }
   }
   

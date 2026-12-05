@@ -21,18 +21,30 @@
       flex: 1;
       min-width: 0;
       height: 23px;
-      padding: 0 3px;
+      box-sizing: border-box;
+      appearance: none;
+      color-scheme: dark;
+      padding: 0 21px 0 7px;
       color: rgba(255, 255, 255, 0.62);
-      background: rgba(0, 0, 0, 0.16);
+      background: rgba(0, 0, 0, 0.16)
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23aaa' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+        right 7px center / 10px 6px no-repeat;
       border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 3px;
       font: inherit;
       font-size: 10px;
+      text-overflow: ellipsis;
       cursor: pointer;
 
       &:focus-visible {
         outline: 1px solid #009aff;
         outline-offset: 1px;
+      }
+
+      @media (forced-colors: active) {
+        appearance: auto;
+        background-image: none;
+        padding-right: 3px;
       }
     }
   }

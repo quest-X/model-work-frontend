@@ -1,11 +1,14 @@
 import { LabelsSelector } from "../../store/selectors/LabelsSelector";
 import { store } from "../../index";
 import {
+  deleteSelectedImages,
   updateActiveImageIndex,
   updateActiveLabelId,
   updateActiveLabelNameId,
   updateImageDataById,
+  updateSelectedLabelIds,
 } from "../../store/labels/actionCreators";
+import {updateVideoPlayingStatus} from "../../store/video/actionCreators";
 import { ViewPortActions } from "./ViewPortActions";
 import { EditorModel } from "../../staticModels/EditorModel";
 import { LabelType } from "../../data/enums/LabelType";
@@ -20,6 +23,24 @@ import { LabelStatus } from "../../data/enums/LabelStatus";
 import { remove } from "lodash";
 
 export class ImageActions {
+  public static deleteSelectedMedia(imageId?: string): void {
+    const {labels, video} = store.getState();
+    if (!labels.imagesData.some(image => !image.isDeletedFrame &&
+      (imageId === undefined ? image.isSelected : image.id === imageId))) return;
+
+    if (video.isVideoMode && video.activeVideo?.isPlaying) {
+      EditorModel.videoElement?.pause();
+      store.dispatch(updateVideoPlayingStatus(video.activeVideo.id, false));
+    }
+    store.dispatch(deleteSelectedImages(video.isVideoMode, imageId));
+    store.dispatch(updateActiveLabelId(null));
+    store.dispatch(updateSelectedLabelIds([]));
+    if (video.isVideoMode) {
+      EditorModel.refreshVideoAnnotations(store.getState().labels.imagesData);
+      window.dispatchEvent(new CustomEvent('opensight:image-selection-changed', {detail: null}));
+    }
+  }
+
   public static goToPreviousImage(): void {
     const currentImageIndex: number = LabelsSelector.getActiveImageIndex();
     ImageActions.goToImageByIndex(currentImageIndex - 1);
@@ -33,9 +54,11 @@ export class ImageActions {
   public static goToImageByIndex(index: number): void {
     if (EditorModel.viewPortActionsDisabled) return;
 
-    const imageCount: number = LabelsSelector.getImagesData().length;
+    const images = LabelsSelector.getImagesData();
+    const direction = index < LabelsSelector.getActiveImageIndex() ? -1 : 1;
+    while (images[index]?.isDeletedFrame) index += direction;
 
-    if (index < 0 || index > imageCount - 1) {
+    if (index < 0 || index > images.length - 1) {
       return;
     } else {
       ViewPortActions.setZoom(1);

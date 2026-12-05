@@ -89,7 +89,13 @@ class LabelsToolkit extends React.Component<IProps, IState> {
         })
     };
 
-    private headerClickHandler = (activeTab: LabelType) => {
+    private headerClickHandler = (index: number) => {
+        let activeTab = this.tabs[index];
+        if (activeTab === this.props.activeLabelViewType) {
+            const adjacent = this.tabs[index + 1] ?? this.tabs[index - 1];
+            if (!adjacent) return;
+            activeTab = adjacent;
+        }
         // 侧栏 tab 总是更新视图过滤器
         this.props.updateActiveLabelViewType(activeTab);
         this.props.updateActiveLabelId(null);
@@ -121,31 +127,33 @@ class LabelsToolkit extends React.Component<IProps, IState> {
             );
 
             const header =
-                <div
+                <button
                     key={"Header_" + index}
+                    type="button"
                     className={getClassName("Header")}
-                    onClick={() => this.headerClickHandler(labelType)}
+                    aria-expanded={isActive}
+                    onClick={() => this.headerClickHandler(index)}
                     style={{height: Settings.TOOLKIT_TAB_HEIGHT_PX}}
                 >
-                    <div className="Marker"/>
-                    <div className="HeaderGroupWrapper">
+                    <span className="Marker"/>
+                    <span className="HeaderGroupWrapper">
                         <img
                             draggable={false}
                             className="Ico"
                             src={tabData.imageSrc}
-                            alt={tabData.imageAlt}
+                            alt=""
                         />
                         {tabData.headerText}
-                    </div>
-                    <div className="HeaderGroupWrapper">
+                    </span>
+                    <span className="HeaderGroupWrapper">
                         <img
                             draggable={false}
                             className="Arrow"
                             src={"ico/down.png"}
-                            alt={"down_arrow"}
+                            alt=""
                         />
-                    </div>
-                </div>;
+                    </span>
+                </button>;
 
             const content =
                 <div

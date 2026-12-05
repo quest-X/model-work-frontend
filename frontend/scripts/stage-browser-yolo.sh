@@ -44,14 +44,39 @@ for model in \
     download "https://github.com/ultralytics/assets/releases/download/v8.4.0/$name" "$staging/$name"
     printf '%s  %s\n' "$digest" "$staging/$name" | shasum -a 256 -c
 done
+mnist_url=https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/mnist/model/mnist-12.onnx
+mnist_sha256=5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd
+download "$mnist_url" "$staging/mnist-12.onnx"
+printf '%s  %s\n' "$mnist_sha256" "$staging/mnist-12.onnx" | shasum -a 256 -c
+
+sam_revision=0a968b695af3aa98829b5daadc574daf7231c778
+sam_base="https://huggingface.co/onnx-community/sam-vit-base-ONNX/resolve/$sam_revision"
+mkdir -p "$staging/sam/onnx"
+for asset in \
+    config.json:a8b2311d38829578962c8e27398bd17796d99efc4a76b958f47024522e149a2e \
+    preprocessor_config.json:de84590cfab4d1514f8b1a04d9c61b14f56c2a9f3af31c656a44b046465b73a5 \
+    onnx/vision_encoder_uint8.onnx:919957399ae8575c0d9b3df47c10a904eaf237f91925a01b1dc47de6a9321ae \
+    onnx/prompt_encoder_mask_decoder_uint8.onnx:4920b9721ca926f5e64b81c7d747869cf10fc31c09936bf74fa47aaa3858d12d; do
+    name=${asset%%:*}
+    digest=${asset#*:}
+    download "$sam_base/$name" "$staging/sam/$name"
+    printf '%s  %s\n' "$digest" "$staging/sam/$name" | shasum -a 256 -c
+done
+sam_license=https://raw.githubusercontent.com/facebookresearch/segment-anything/6fdee8f2727f4506cfbbe553e23b895e27956588/LICENSE
+download "$sam_license" "$staging/sam/LICENSE.txt"
+printf '%s  %s\n' c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 "$staging/sam/LICENSE.txt" | shasum -a 256 -c
+
 ort_archive="$staging/ort.tgz"
 download https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz "$ort_archive"
 verify_npm_archive "$ort_archive" 'q0y+JrrtukXSzsBWEMccVfqX25LRmosXHF+CaRJmg8pZClzcV7svNc4rKY3jL02Vb7QmRMDs1SigqR4CXAfKYQ=='
 mkdir "$staging/ort"
-# Match the CPU runtime selected by BrowserObjectDetector.
-for file in ort.wasm.min.js ort-wasm-simd-threaded.{mjs,wasm}; do
+# Keep the WASM and WebGPU depth runtimes matched to this archive.
+for file in ort.wasm.min.{js,mjs} ort-wasm-simd-threaded.{mjs,wasm} \
+    ort.webgpu.min.mjs ort-wasm-simd-threaded.asyncify.{mjs,wasm}; do
     tar -xOf "$ort_archive" "package/dist/$file" > "$staging/ort/$file"
 done
+# The Ultralytics browser SDK loads the classic runtime in the page.
+printf '\nort.env.wasm.numThreads = 1;\n' >> "$staging/ort/ort.wasm.min.js"
 
 ocr_model_base=https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0
 ocr_det=PP-OCRv5_mobile_det_onnx_infer.tar
@@ -75,6 +100,13 @@ Task models: yolo26n-seg/depth/pose/obb.onnx from the same v8.4.0 release; verif
 License: AGPL-3.0, see Ultralytics-AGPL-3.0.txt
 License information: https://www.ultralytics.com/license
 
+ONNX Model Zoo MNIST-12 handwritten digit classifier
+Model: $mnist_url
+SHA-256: $mnist_sha256
+Source and MIT model license: https://github.com/onnx/models/blob/main/validated/vision/classification/mnist/README.md#license
+CNTK training tutorial: https://github.com/microsoft/CNTK/blob/master/Tutorials/CNTK_103D_MNIST_ConvolutionalNeuralNetwork.ipynb
+MIT license text: https://github.com/microsoft/CNTK/blob/master/LICENSE.md
+
 Ultralytics browser inference 0.0.63
 Source: https://github.com/ultralytics/inference/tree/c7a579755dc450735bb1da2c2bdd4edb0e7281bc
 Package: https://www.npmjs.com/package/@ultralytics/yolo/v/0.0.63
@@ -88,9 +120,9 @@ Third-party notices: https://github.com/microsoft/onnxruntime/blob/main/ThirdPar
 
 Meta Segment Anything (SAM ViT-B) weights converted to ONNX by ONNX Community
 Model: https://huggingface.co/onnx-community/sam-vit-base-ONNX/tree/0a968b695af3aa98829b5daadc574daf7231c778
-The browser fetches the uint8 encoder and decoder from the pinned revision on first use.
+The browser loads the uint8 encoder and decoder from models/sam/$sam_revision/ with a fallback to Hugging Face.
 Source: https://github.com/facebookresearch/segment-anything
-License: Apache-2.0, https://github.com/facebookresearch/segment-anything/blob/main/LICENSE
+License: Apache-2.0, see models/sam/$sam_revision/LICENSE.txt
 Transformers.js 3.8.1: https://github.com/huggingface/transformers.js (Apache-2.0, see Transformers-js-Apache-2.0.txt)
 SAM runtime: ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4 (MIT)
 d3-contour 4.0.2: https://github.com/d3/d3-contour (ISC, see d3-contour-ISC.txt)
@@ -140,6 +172,9 @@ install -m 0644 "$staging/ort/"* "$output/models/ort/"
 mkdir -p "$output/models/sam-ort"
 # Transformers.js uses the JSEP build even when executing on the CPU.
 install -m 0644 node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.{mjs,wasm} "$output/models/sam-ort/"
+mkdir -p "$output/models/sam/$sam_revision/onnx"
+install -m 0644 "$staging/sam/"*.json "$staging/sam/LICENSE.txt" "$output/models/sam/$sam_revision/"
+install -m 0644 "$staging/sam/onnx/"*.onnx "$output/models/sam/$sam_revision/onnx/"
 
 mkdir -p "$output/models/ocr" "$output/models/ocr-ort"
 install -m 0644 "$staging/$ocr_det" "$staging/$ocr_rec" "$output/models/ocr/"

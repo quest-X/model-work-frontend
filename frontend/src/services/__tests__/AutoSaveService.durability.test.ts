@@ -125,6 +125,37 @@ describe('AutoSaveService durability', () => {
         expect(buildPersistenceSignature(signatureState(1, 'steel', 30))).not.toBe(initial);
     });
 
+    it('persists an image-level depth map and treats its change as a new save', async () => {
+        const state = signatureState();
+        state.queue.activeQueueItemId = 'video-1';
+        state.queue.items = [{id: 'video-1', name: 'video.mp4', type: QueueItemType.VIDEO,
+            status: QueueItemStatus.COMPLETED, uploadedAt: 1, file: state.video.activeVideo.fileData}];
+        const previous = buildPersistenceSignature(state);
+        const samples = new Uint16Array(3840).fill(7);
+        const depthEstimate = {preview: 'data:image/jpeg;base64,depth', modelName: 'yolo26n-depth.onnx',
+            range: [1, 8] as [number, number], sourceWidth: 640, sourceHeight: 426,
+            resultWidth: 640, resultHeight: 6, depthSamples: samples,
+            visualization: {colormap: 'jet', depthViz: 'disparity', depthAlpha: .65}};
+        state.labels.imagesData[0].depthEstimate = depthEstimate;
+        const withDepth = buildPersistenceSignature(state);
+        expect(withDepth).not.toBe(previous);
+        expect(withDepth.length).toBeLessThan(10000);
+        state.labels.imagesData[0].depthEstimate = {...depthEstimate};
+        expect(buildPersistenceSignature(state)).toBe(withDepth);
+        const replacement = samples.slice();
+        replacement[0] = 8;
+        state.labels.imagesData[0].depthEstimate = {...depthEstimate, depthSamples: replacement};
+        expect(buildPersistenceSignature(state)).not.toBe(withDepth);
+        jest.spyOn(store, 'getState').mockReturnValue(state);
+        const saveProject = jest.spyOn(IndexedDBManager, 'saveProject').mockResolvedValue(true);
+
+        await AutoSaveService['saveProjectData']();
+
+        const saved = saveProject.mock.calls[0][0];
+        expect(saved.images[0].depthEstimate?.depthSamples).toBe(replacement);
+        expect(saved.queueAnnotationSnapshots?.[0].frames[0].depthEstimate?.depthSamples).toBe(replacement);
+    });
+
     it('persists zero-byte video frames as indexed annotation records and stores the source once', async () => {
         const placeholder = new File([], 'frame_000042.jpg', {type: 'image/jpeg'});
         const source = new File(['video-source'], 'coil.mp4', {type: 'video/mp4'});

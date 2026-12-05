@@ -79,20 +79,19 @@
         &.with-browser-result {
             .VideoPlayerLayer,
             .AnnotationLayer {
-                width: calc((100% - 2px) / 2);
-            }
-
-            > .BrowserTaskOriginalLabel {
-                width: calc((100% - 2px) / 2);
+                width: 50%;
             }
 
             > .BrowserTaskResultPane {
                 position: absolute;
-                top: 0;
-                right: 0;
-                bottom: 0;
-                width: calc((100% - 2px) / 2);
-                z-index: 3;
+                inset: 0 0 0 auto;
+                width: 50%;
+            }
+
+            > .depth-result .BrowserTaskResultHeader {
+                position: absolute;
+                inset: 0 0 auto;
+                background: #171717e6;
             }
         }
 

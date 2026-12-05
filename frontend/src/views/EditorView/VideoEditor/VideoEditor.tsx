@@ -1,4 +1,4 @@
-import {createVideoFramePlaceholders, getPlaybackFrame} from './VideoFrameState';
+import {createVideoFramePlaceholders, findPlayableFrame, getPlaybackFrame} from './VideoFrameState';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { connect } from 'react-redux';
 import './VideoEditor.scss';
@@ -8,7 +8,7 @@ import VideoTimeline from '../VideoTimeline/VideoTimeline';
 import Editor from '../Editor/Editor';
 import { AppState } from '../../../store';
 import { VideoData } from '../../../store/video/types';
-import { ImageData } from '../../../store/labels/types';
+import { DepthEstimate, ImageData } from '../../../store/labels/types';
 import { ISize } from '../../../interfaces/ISize';
 import {
     updateVideoCurrentFrame as updateVideoCurrentFrameAction,
@@ -30,8 +30,20 @@ import {store} from '../../../index';
 // causing FramePlayer's useCallback chain (loadFrameImage → drawFrame → play effect)
 // to churn and re-run the play effect per frame, triggering end-of-play frame 0 reset bug.
 const EMPTY_FRAMES: File[] = [];
-const canvasWidthForResult = (width: number, hasResult: boolean): number =>
-    hasResult ? (width - 2) / 2 : width;
+
+type RenderDepthFrame = (depth: DepthEstimate | undefined, frame: number) => React.ReactNode;
+export type ComparisonPane = 'original' | 'result';
+
+// Keep per-frame updates in the preview so playback controls retain their throttled redraws.
+const VideoDepthFrames = React.forwardRef<(frame: number) => void, {
+    initialFrame: number;
+    images: ImageData[];
+    renderFrame: RenderDepthFrame;
+}>(({initialFrame, images, renderFrame}, ref) => {
+    const [frame, setFrame] = useState(initialFrame);
+    React.useImperativeHandle(ref, () => setFrame, []);
+    return <>{renderFrame(images[frame]?.depthEstimate, frame)}</>;
+});
 
 interface IProps {
     activeVideo: VideoData | null;
@@ -40,6 +52,9 @@ interface IProps {
     language: Language;
     editorSize: ISize;
     resultPane?: React.ReactNode;
+    renderDepthFrame?: RenderDepthFrame;
+    activeComparisonPane?: ComparisonPane;
+    onComparisonInteraction?: React.ReactEventHandler<HTMLDivElement>;
     updateVideoCurrentFrame: (videoId: string, frameNumber: number, timestamp: number) => void;
     updateVideoPlayingStatus: (videoId: string, isPlaying: boolean) => void;
     updateVideoMetadata: (videoId: string, duration: number, fps: number, totalFrames: number, videoSize: ISize) => void;
@@ -57,6 +72,9 @@ export const VideoEditor: React.FC<IProps> = ({
     language,
     editorSize,
     resultPane,
+    renderDepthFrame,
+    activeComparisonPane,
+    onComparisonInteraction,
     updateVideoCurrentFrame,
     updateVideoPlayingStatus,
     updateVideoMetadata,
@@ -66,6 +84,8 @@ export const VideoEditor: React.FC<IProps> = ({
     addImageData
 }) => {
     const [isPlaying, setIsPlaying] = useState(false);
+    const [playbackSeek, setPlaybackSeek] = useState<{videoId: string; frame: number; commit: boolean}>();
+    const scrubFrameRef = React.useRef<number | null>(null);
     const [videoUrl, setVideoUrl] = useState<string>('');
     useEffect(() => {
         setIsPlaying(activeVideo?.isPlaying || false);
@@ -80,6 +100,11 @@ export const VideoEditor: React.FC<IProps> = ({
     // 否则 batchApplyResults dispatch 后第一次播放回调读到的是旧数组
     const imagesDataRef = React.useRef<ImageData[]>(imagesData);
     imagesDataRef.current = imagesData;
+    const hasVisibleFrames = useMemo(() => imagesData.some(image => !image.isDeletedFrame), [imagesData]);
+    const frameForPlayback = useCallback((frame: number, direction: 1 | -1) => {
+        const images = imagesDataRef.current;
+        return images.length ? findPlayableFrame(images, frame, direction) : frame;
+    }, []);
 
     // Ref 模式：存储播放回调中频繁变化的值，使 handleVideoTimeUpdate 的身份稳定。
     // activeVideo 每帧通过 Redux 创建新对象，如果放在 useCallback deps 中会导致
@@ -135,14 +160,17 @@ export const VideoEditor: React.FC<IProps> = ({
     
     // 确保视频加载后第一帧被选中（如果 activeImageIndex 为 null 或无效）
     useEffect(() => {
-        if (activeVideo && imagesData.length > 0) {
+        if (activeVideo && hasVisibleFrames) {
             // 如果 activeImageIndex 为 null 或无效，设置为 0（第一帧）
-            if (activeImageIndex === null || activeImageIndex < 0 || activeImageIndex >= imagesData.length) {
-                updateActiveImageIndex(0);
-                updateVideoCurrentFrame(activeVideo.id, 0, 0);
+            if (activeImageIndex === null || !imagesData[activeImageIndex] || imagesData[activeImageIndex].isDeletedFrame) {
+                const index = Math.max(0, activeImageIndex ?? 0);
+                const next = frameForPlayback(index, 1);
+                const frame = next >= 0 ? next : frameForPlayback(imagesData.length - 1, -1);
+                updateActiveImageIndex(frame);
+                updateVideoCurrentFrame(activeVideo.id, frame, frame / activeVideo.fps);
             }
         }
-    }, [activeVideo, imagesData.length, activeImageIndex, updateActiveImageIndex, updateVideoCurrentFrame]);
+    }, [activeVideo, imagesData, hasVisibleFrames, frameForPlayback, activeImageIndex, updateActiveImageIndex, updateVideoCurrentFrame]);
 
     // 确保当前帧的图像和标注数据始终同步
     // 关键：playbackImageData 必须始终指向 currentFrame 对应的 imageData，
@@ -159,7 +187,7 @@ export const VideoEditor: React.FC<IProps> = ({
                 ? Math.round(EditorModel.videoElement.currentTime * activeVideo.fps)
                 : activeVideo.currentFrame;
             const frameData = imagesData[decodedFrame];
-            EditorModel.playbackImageData = frameData || null;
+            EditorModel.playbackImageData = frameData?.isDeletedFrame ? null : frameData || null;
 
             const frameChanged = activeVideo.currentFrame !== lastFrameForImageRef.current;
             const playStateChanged = isPlaying !== lastIsPlayingRef.current;
@@ -437,10 +465,20 @@ export const VideoEditor: React.FC<IProps> = ({
     );
 
     // 跳转到指定帧的统一入口：time 从 frame 推导，避免双 dispatch 互相踩踏
-    // 使用场景：时间轴点击/拖动、方向键快捷键、缩略图点击
+    // Playback reports frame positions to Redux too. Only user seeks command the players.
     const handleFrameChange = useCallback(
-        (frameNumber: number) => {
+        (frameNumber: number, commit = false) => {
+            const activeVideo = store.getState().video?.activeVideo ?? activeVideoRef.current;
             if (!activeVideo) return;
+            const direction = frameNumber < activeVideo.currentFrame ? -1 : 1;
+            const target = frameForPlayback(frameNumber, direction);
+            const frame = target >= 0 ? target : frameForPlayback(frameNumber, direction === 1 ? -1 : 1);
+            if (frame < 0) return;
+            frameNumber = frame;
+            if (activeVideo.isPlaying) {
+                setPlaybackSeek({videoId: activeVideo.id, frame: frameNumber, commit});
+                lastFrameRef.current = -1;
+            }
             // 同帧跳过，不触发 Redux 更新和 effect 级联
             if (frameNumber === activeVideo.currentFrame) return;
             const timestamp = frameNumber / activeVideo.fps;
@@ -451,22 +489,53 @@ export const VideoEditor: React.FC<IProps> = ({
             updateVideoCurrentFrame(activeVideo.id, frameNumber, timestamp);
             updateActiveImageIndex(frameNumber);
         },
-        [activeVideo, updateVideoCurrentFrame, updateActiveImageIndex]
+        [frameForPlayback, updateVideoCurrentFrame, updateActiveImageIndex]
     );
+
+    const displayedFrame = React.useRef<{videoId: string; frame: number} | null>(null);
+    const handleFrameStep = useCallback((offset: number) => {
+        const video = store.getState().video?.activeVideo ?? activeVideoRef.current;
+        if (!video || video.totalFrames < 1) return;
+        const shown = displayedFrame.current;
+        const currentFrame = video.isPlaying && shown?.videoId === video.id ? shown.frame : video.currentFrame;
+        if (video.isPlaying) {
+            setIsPlaying(false);
+            updateVideoPlayingStatus(video.id, false);
+        }
+        handleFrameChange(Math.max(0, Math.min(video.totalFrames - 1, currentFrame + offset)));
+    }, [handleFrameChange, updateVideoPlayingStatus]);
+    const showDepthFrame = React.useRef<(frame: number) => void>(null);
+    const presentDepthFrame = useCallback((frame: number) => {
+        const videoId = activeVideoRef.current?.id;
+        if (!videoId || imagesDataRef.current[frame]?.isDeletedFrame ||
+            (displayedFrame.current?.videoId === videoId && displayedFrame.current.frame === frame)) return;
+        displayedFrame.current = {videoId, frame};
+        showDepthFrame.current?.(frame);
+    }, []);
 
     const handleFrameDrawn = useCallback((frame: number) => {
         EditorModel.playbackImageData = getPlaybackFrame(imagesDataRef.current, EditorModel.latestImagesData, frame);
-    }, []);
+        presentDepthFrame(frame);
+        if (isPlayingRef.current) {
+            ViewPortActions.resizeViewPortContent();
+            EditorActions.fullRender();
+        }
+    }, [presentDepthFrame]);
 
     // 处理视频时间更新
     const lastFrameRef = React.useRef<number>(-1);
     const frameSkipCountRef = React.useRef<number>(0);
 
+    const readPlaybackTime = useCallback(() => {
+        const video = activeVideoRef.current;
+        if (video?.fileData?.size) return EditorModel.videoElement?.currentTime ?? null;
+        return video?.fps && lastFrameRef.current >= 0 ? lastFrameRef.current / video.fps : null;
+    }, []);
 
 
     // 处理播放/暂停
     const handlePlayPause = useCallback(async () => {
-        if (!activeVideo) return;
+        if (!activeVideo || !hasVisibleFrames) return;
         const newPlayingStatus = !isPlaying;
 
         setIsPlaying(newPlayingStatus);
@@ -483,7 +552,7 @@ export const VideoEditor: React.FC<IProps> = ({
             updateVideoCurrentFrame(activeVideo.id, finalFrame, finalFrame / safeFps);
             updateActiveImageIndex(finalFrame);
         }
-    }, [activeVideo, isPlaying, updateVideoPlayingStatus, activeImageIndex, updateActiveImageIndex]);
+    }, [activeVideo, hasVisibleFrames, isPlaying, updateVideoPlayingStatus, activeImageIndex, updateActiveImageIndex]);
 
     // 处理静音切换
     const handleToggleMute = useCallback(() => {
@@ -495,7 +564,8 @@ export const VideoEditor: React.FC<IProps> = ({
         (time: number, frame: number) => {
             // 从 ref 读取最新值，使此回调身份稳定（deps 仅含稳定的 action creators）
             const currentActiveVideo = activeVideoRef.current;
-            if (!currentActiveVideo) return;
+            if (!currentActiveVideo || imagesDataRef.current[frame]?.isDeletedFrame) return;
+            if (isPlayingRef.current && currentActiveVideo.fileData?.size) presentDepthFrame(frame);
             const frameChanged = frame !== lastFrameRef.current;
 
             // 检测跳帧：如果播放中且帧号跳跃超过阈值，输出警告
@@ -544,21 +614,23 @@ export const VideoEditor: React.FC<IProps> = ({
                 lastSidebarUpdateRef.current = now;
             }
         },
-        [updateVideoCurrentFrame, updateActiveImageIndex]
+        [presentDepthFrame, updateVideoCurrentFrame, updateActiveImageIndex]
     );
 
     // 计算各部分尺寸
     const timelineHeight = 80;
     const videoAndAnnotationHeight = editorSize.height - timelineHeight; // 视频+标注区域占据除时间轴外的所有空间
-    const canvasWidth = canvasWidthForResult(editorSize.width, Boolean(resultPane));
 
+    const hasResultPane = Boolean(renderDepthFrame || resultPane);
+    const comparisonInteraction = hasResultPane ? onComparisonInteraction : undefined;
+    const imageWidth = hasResultPane ? editorSize.width / 2 : editorSize.width;
     const videoPlayerSize: ISize = {
-        width: canvasWidth,
+        width: imageWidth,
         height: videoAndAnnotationHeight
     };
 
     const canvasEditorSize: ISize = {
-        width: canvasWidth,
+        width: imageWidth,
         height: videoAndAnnotationHeight
     };
 
@@ -582,13 +654,19 @@ export const VideoEditor: React.FC<IProps> = ({
     // During playback, imagesData doesn't change (no new annotations), so this is free.
     const annotatedFrames = useMemo(() => {
         return imagesData.reduce<number[]>((acc, img, index) => {
-            if (img.labelRects.length > 0 || img.labelPoints.length > 0 ||
-                img.labelPolygons.length > 0 || img.labelLines.length > 0) {
+            if (!img.isDeletedFrame && (img.labelRects.length > 0 || img.labelPoints.length > 0 ||
+                img.labelPolygons.length > 0 || img.labelLines.length > 0 || img.depthEstimate)) {
                 acc.push(index);
             }
             return acc;
         }, []);
     }, [imagesData]);
+
+    const deletedFrames = useMemo(() => imagesData.flatMap((image, index) =>
+        image.isDeletedFrame ? [index] : []), [imagesData]);
+    const lastPlayableFrame = useMemo(() => imagesData.length
+        ? findPlayableFrame(imagesData, activeVideo.totalFrames - 1, -1)
+        : activeVideo.totalFrames - 1, [imagesData, activeVideo.totalFrames]);
 
     // Memoize keyframes: only recompute when activeVideo.frames changes
     const keyframes = useMemo(() => {
@@ -598,11 +676,20 @@ export const VideoEditor: React.FC<IProps> = ({
     }, [activeVideo.frames]);
 
     const currentImageData = imagesData[activeVideo.currentFrame];
+    const activePlaybackSeek = playbackSeek?.videoId === activeVideo.id ? playbackSeek : undefined;
+    if (imagesData.length && !hasVisibleFrames) {
+        return <div className="VideoEditor"><div className="NoVideoMessage">
+            {language === Language.CHINESE ? '没有剩余视频帧' : 'No video frames remaining'}
+        </div></div>;
+    }
 
     return (
         <div className="VideoEditor">
             {/* 合并的视频播放和标注区域 */}
-            <div className={`VideoAnnotationSection ${resultPane ? 'with-browser-result' : ''}`}
+            <div className={`VideoAnnotationSection${hasResultPane ? ' with-browser-result' : ''}`}
+                data-active-pane={hasResultPane ? activeComparisonPane : undefined}
+                onPointerDownCapture={comparisonInteraction}
+                onFocusCapture={comparisonInteraction}
                 style={{ height: videoAndAnnotationHeight }}>
                 {/* 原视频始终显示在标注层下方；提取帧模式暂停时由标注画布显示。 */}
                 <div className="VideoPlayerLayer" style={{ visibility: isPlaying || activeVideo.fileData?.size ? 'visible' : 'hidden' }}>
@@ -619,10 +706,13 @@ export const VideoEditor: React.FC<IProps> = ({
                             videoSize={activeVideo.videoSize}
                             currentTime={activeVideo.currentTime}
                             currentFrame={activeVideo.currentFrame}
+                            playbackSeek={activePlaybackSeek}
                             isPlaying={isPlaying}
                             onTimeUpdate={handleVideoTimeUpdate}
                             onLoadedMetadata={handleVideoMetadataLoaded}
                             onFirstFrameDrawn={handleFirstFrameDrawn}
+                            onFrameDrawn={presentDepthFrame}
+                            frameForPlayback={frameForPlayback}
                             onPlayPause={handlePlayPause}
                             onFrameReady={handleFrameReady}
                         />
@@ -631,10 +721,13 @@ export const VideoEditor: React.FC<IProps> = ({
                             language={language}
                             videoSrc={videoUrl}
                             onFrameDrawn={handleFrameDrawn}
+                            frameForPlayback={frameForPlayback}
                             totalFrames={activeVideo.totalFrames}
                             currentTime={activeVideo.currentTime}
                             currentFrame={activeVideo.currentFrame}
+                            playbackSeek={activePlaybackSeek}
                             fps={activeVideo.fps}
+                            scrubFrameRef={scrubFrameRef}
                             size={videoPlayerSize}
                             onTimeUpdate={handleVideoTimeUpdate}
                             onLoadedMetadata={handleVideoMetadataLoaded}
@@ -647,10 +740,12 @@ export const VideoEditor: React.FC<IProps> = ({
                                 setIsPlaying(false);
                                 if (activeVideo) {
                                     updateVideoPlayingStatus(activeVideo.id, false);
-                                    const safeFps = activeVideo.fps || (console.warn('[VideoEditor] fps 缺失，使用默认值 30'), 30);
-                                    const finalFrame = Math.min(activeVideo.totalFrames - 1,
-                                        Math.round((EditorModel.videoElement?.currentTime ?? activeVideo.currentTime) * safeFps));
-                                    updateVideoCurrentFrame(activeVideo.id, finalFrame, finalFrame / safeFps);
+                                    const finalFrame = frameForPlayback(activeVideo.totalFrames - 1, -1);
+                                    if (finalFrame < 0) return;
+                                    const endTime = finalFrame === activeVideo.totalFrames - 1
+                                        ? EditorModel.videoElement?.currentTime ?? activeVideo.duration
+                                        : finalFrame / activeVideo.fps;
+                                    updateVideoCurrentFrame(activeVideo.id, finalFrame, endTime);
                                     updateActiveImageIndex(finalFrame);
                                 }
                                 // playbackImageData 由 currentFrame effect 统一管理
@@ -665,34 +760,38 @@ export const VideoEditor: React.FC<IProps> = ({
 
                 {/* 顶层：标注编辑器 */}
                 <div className={`AnnotationLayer ${isPlaying ? 'video-playing' : ''} ${activeVideo.fileData?.size ? 'native-video-visible' : ''}`}>
-                    {currentImageData && activeVideo.videoSize.width > 0 && (
+                    {currentImageData && !currentImageData.isDeletedFrame && activeVideo.videoSize.width > 0 && (
                         <Editor
                             size={canvasEditorSize}
                             imageData={currentImageData}
                         />
                     )}
                 </div>
-                {resultPane && <>
-                    <span className='BrowserTaskOriginalLabel'>
-                        {language === Language.CHINESE ? '原图' : 'Original'}
-                    </span>
-                    {resultPane}
-                </>}
+                {renderDepthFrame ? <VideoDepthFrames key={activeVideo.id} ref={showDepthFrame}
+                    initialFrame={displayedFrame.current?.videoId === activeVideo.id
+                        ? displayedFrame.current.frame : activeVideo.currentFrame}
+                    images={imagesData} renderFrame={renderDepthFrame}/> : resultPane}
             </div>
 
             {/* 底部：时间轴 */}
             <div className="TimelineSection" style={{ height: timelineHeight }}>
                 <VideoTimeline
+                    key={activeVideo.id}
                     duration={activeVideo.duration}
                     currentTime={activeVideo.currentTime}
                     frames={activeVideo.totalFrames}
                     currentFrame={activeVideo.currentFrame}
                     fps={activeVideo.fps}
                     onFrameChange={handleFrameChange}
+                    scrubFrameRef={scrubFrameRef}
+                    onFrameStep={handleFrameStep}
                     size={timelineSize}
                     isPlaying={isPlaying}
+                    readPlaybackTime={readPlaybackTime}
                     keyframes={keyframes}
                     annotatedFrames={annotatedFrames}
+                    deletedFrames={deletedFrames}
+                    lastPlayableFrame={lastPlayableFrame}
                     onPlayPause={handlePlayPause}
                     isMuted={isMuted}
                     onToggleMute={handleToggleMute}

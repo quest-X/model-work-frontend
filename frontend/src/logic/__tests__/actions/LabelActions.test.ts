@@ -1,7 +1,8 @@
 import { LabelActions } from '../../actions/LabelActions';
 import { store } from '../../../index';
-import { updateLabelNames } from '../../../store/labels/actionCreators';
+import { updateImageData, updateLabelNames } from '../../../store/labels/actionCreators';
 import { updateSegmentationResults } from '../../../store/ai/actionCreators';
+import { ImageDataUtil } from '../../../utils/ImageDataUtil';
 import { LabelUtil } from '../../../utils/LabelUtil';
 import { SegmentationResult } from '../../../store/ai/types';
 
@@ -125,7 +126,7 @@ describe('LabelActions', () => {
             expect(remainingResults[0].class_name).toBe('bike');
         });
 
-        it('should remove matching results from every image cache', () => {
+        it('should remove matching results from the current task and retain caches for other tasks', () => {
             const deletedLabel = LabelUtil.createLabelName('Person');
             const retainedLabel = LabelUtil.createLabelName('bike');
             store.dispatch(updateLabelNames([deletedLabel, retainedLabel]));
@@ -144,6 +145,10 @@ describe('LabelActions', () => {
                 bbox: { x1: 60, y1: 60, x2: 100, y2: 100, width: 40, height: 40 },
                 mask: null
             };
+            store.dispatch(updateImageData(['image-1', 'image-2'].map(id => ({
+                ...ImageDataUtil.createImageDataFromFileData(new File(['image'], id)), id,
+            }))));
+            store.dispatch(updateSegmentationResults([personResult], 'another-task-image'));
             store.dispatch(updateSegmentationResults([personResult, bikeResult], 'image-1'));
             store.dispatch(updateSegmentationResults([personResult], 'image-2'));
 
@@ -151,6 +156,7 @@ describe('LabelActions', () => {
 
             expect(store.getState().ai.imageSegmentationResults.get('image-1')).toEqual([bikeResult]);
             expect(store.getState().ai.imageSegmentationResults.get('image-2')).toEqual([]);
+            expect(store.getState().ai.imageSegmentationResults.get('another-task-image')).toEqual([personResult]);
             expect(store.getState().ai.segmentationResults).toEqual([]);
         });
     });

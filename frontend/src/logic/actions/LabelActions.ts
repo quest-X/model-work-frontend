@@ -2,13 +2,68 @@ import {LabelsSelector} from '../../store/selectors/LabelsSelector';
 import {ImageData, LabelLine, LabelName, LabelPoint, LabelPolygon, LabelRect} from '../../store/labels/types';
 import {filter} from 'lodash';
 import {store} from '../../index';
-import {updateImageData, updateImageDataById} from '../../store/labels/actionCreators';
+import {updateActiveLabelId, updateImageData, updateImageDataById, updateSelectedLabelIds} from '../../store/labels/actionCreators';
 import {LabelType} from '../../data/enums/LabelType';
 import {LabelUtil} from '../../utils/LabelUtil';
 import {removeSegmentationResultsByClassNames} from '../../store/ai/actionCreators';
 import {EditorModel} from '../../staticModels/EditorModel';
+import {EditorActions} from './EditorActions';
 
 export class LabelActions {
+    public static deleteLabelsFromSelectedMedia(previewImageId?: string): void {
+        const {labels, video, ai} = store.getState();
+        const clearedCaches = new Map<string, null>();
+        let clearLatest = false;
+        let changed = false;
+        const updated = labels.imagesData.map(image => {
+            if (!image.isSelected || image.isDeletedFrame) return image;
+            const cached = ai.imageSegmentationResults.get(image.id);
+            if (cached?.length) {
+                clearedCaches.set(image.id, null);
+                if (cached === ai.segmentationResults) clearLatest = true;
+            }
+            if (!(image.labelRects.length || image.labelPoints.length || image.labelLines.length ||
+                image.labelPolygons.length || image.labelNameIds.length || image.depthEstimate ||
+                image.digitClassification || cached?.length || image.id === previewImageId)) return image;
+
+            changed = true;
+            return {...image, labelRects: [], labelPoints: [], labelLines: [], labelPolygons: [], labelNameIds: [],
+                depthEstimate: undefined, digitClassification: undefined,
+                annotationClearRevision: (image.annotationClearRevision ?? 0) + 1};
+        });
+        if (!changed) return;
+
+        store.dispatch(updateImageData(updated, true, clearedCaches.size
+            ? {byImage: clearedCaches, latest: clearLatest ? [] : undefined} : undefined));
+        store.dispatch(updateSelectedLabelIds([]));
+        store.dispatch(updateActiveLabelId(null));
+        if (video.isVideoMode) EditorModel.refreshVideoAnnotations(store.getState().labels.imagesData);
+        EditorActions.fullRender();
+    }
+
+    public static deleteSelectedLabels(): void {
+        const state = store.getState().labels;
+        const image = state.imagesData[state.activeImageIndex];
+        if (!image) return;
+        const ids = new Set([...state.selectedLabelIds, ...(state.activeLabelId ? [state.activeLabelId] : [])]);
+        if (!ids.size) return;
+        const poseGroups = new Set(image.labelRects.filter(rect => ids.has(rect.id) && rect.poseGroupId)
+            .map(rect => rect.poseGroupId));
+        const updated = {...image,
+            labelRects: image.labelRects.filter(label => !ids.has(label.id)),
+            labelPoints: image.labelPoints.filter(label => !ids.has(label.id) &&
+                (!label.poseGroupId || !poseGroups.has(label.poseGroupId))),
+            labelPolygons: image.labelPolygons.filter(label => !ids.has(label.id)),
+            labelLines: image.labelLines.filter(label => !ids.has(label.id))};
+        store.dispatch(updateImageDataById(image.id, updated));
+        store.dispatch(updateSelectedLabelIds([]));
+        store.dispatch(updateActiveLabelId(null));
+        if (EditorModel.playbackImageData?.id === image.id) {
+            EditorModel.playbackImageData = updated;
+            EditorModel.latestImagesData = store.getState().labels.imagesData;
+        }
+    }
+
     public static deleteActiveLabel() {
         const activeImageData: ImageData = LabelsSelector.getActiveImageData();
         const activeLabelId: string = LabelsSelector.getActiveLabelId();
@@ -152,7 +207,7 @@ export class LabelActions {
             return LabelActions.removeLabelNamesFromImageData(imageData, removedLabelIds);
         });
         store.dispatch(updateImageData(newImagesData));
-        store.dispatch(removeSegmentationResultsByClassNames(removedLabelNames));
+        store.dispatch(removeSegmentationResultsByClassNames(removedLabelNames, imagesData.map(image => image.id)));
     }
 
     private static removeLabelNamesFromImageData(

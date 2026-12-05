@@ -79,6 +79,10 @@ export function updateSmartAnnotationActiveStatus(smartAnnotationActive: boolean
     };
 }
 
+export function updateActiveDemoModelName(activeDemoModelName: string): GeneralActionTypes {
+    return {type: Action.UPDATE_ACTIVE_DEMO_MODEL_NAME, payload: {activeDemoModelName}};
+}
+
 export function updateCrossHairVisible(crossHairVisible: boolean): GeneralActionTypes {
     return {
         type: Action.UPDATE_CROSS_HAIR_VISIBLE,

@@ -18,9 +18,12 @@ import {COCO_SKELETON_EDGES} from '../../data/Pose';
 import {LabelStatus} from '../../data/enums/LabelStatus';
 import {DrawUtil} from '../../utils/DrawUtil';
 import {ImageData, LabelPoint} from '../../store/labels/types';
+import {IPoint} from '../../interfaces/IPoint';
+import {IRect} from '../../interfaces/IRect';
 import {PosePointRenderUtil} from './PosePointRenderUtil';
-import {updateActiveLabelId, updateImageDataById} from '../../store/labels/actionCreators';
+import {updateActiveLabelId, updateImageDataById, updateSelectedLabelIds} from '../../store/labels/actionCreators';
 import {RectUtil} from '../../utils/RectUtil';
+import {CanvasUtil} from '../../utils/CanvasUtil';
 
 /**
  * 全部标签渲染引擎
@@ -38,7 +41,11 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     private eraserStart: {x: number; y: number} | null = null;
     private eraserDragging: boolean = false;
     private draggingPosePointId: string | null = null;
+    private draggingPoseOffset: {x: number; y: number} = {x: 0, y: 0};
     private editingShape: 'rect' | 'polygon' | null = null;
+    private selectionStart: IPoint | null = null;
+    private selectionEnd: IPoint | null = null;
+    private selectionDragging = false;
     /** 笔刷半径（canvas 像素） */
     private readonly BRUSH_RADIUS = 20;
 
@@ -61,6 +68,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         // 智能标注模式：事件路由到 rectEngine（保留 SAM prompt 劫持）
         if (GeneralSelector.getSmartAnnotationActiveStatus()) {
             this.cancelPoseDrag();
+            this.cancelSelectionDrag();
             this.rectEngine.update(data);
             return;
         }
@@ -68,6 +76,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         // 目标跟踪模式：同样路由到 rectEngine，让它的 mouseUpHandler 劫持 bbox 打开 popup
         if (GeneralSelector.getTrackingMode()) {
             this.cancelPoseDrag();
+            this.cancelSelectionDrag();
             this.rectEngine.update(data);
             return;
         }
@@ -75,18 +84,17 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         // 橡皮擦模式
         if (GeneralSelector.getEraserMode()) {
             this.cancelPoseDrag();
+            this.cancelSelectionDrag();
             this.updateEraser(data);
             return;
         }
 
-        // 默认是选择和编辑模式。平移交给中键，空白处不创建标签也不拖动画布。
+        // 默认是选择和编辑模式。左键拖拽框选标签，平移交给中键。
         const event = data.event as MouseEvent | undefined;
         if (event?.type === 'mousedown' && event.button === 0) {
             const point = this.getPosePointUnderMouse(data);
             if (point) {
-                this.draggingPosePointId = point.id;
-                store.dispatch(updateActiveLabelId(point.id));
-                EditorActions.setViewPortActionsDisabledStatus(true);
+                this.startPosePointDrag(point.id, data);
                 return;
             }
         }
@@ -97,7 +105,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
                 this.draggingPosePointId = null;
                 EditorActions.setViewPortActionsDisabledStatus(false);
                 if (image && data.viewPortContentImageRect) {
-                    const snapped = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
+                    const snapped = this.getPoseDragPosition(data);
                     const position = RenderEngineUtil.transferPointFromViewPortContentToImage(snapped, data);
                     store.dispatch(updateImageDataById(image.id, {
                         ...image,
@@ -120,6 +128,10 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     }
 
     private updateSelection(data: EditorData, event?: MouseEvent): void {
+        if (this.selectionStart) {
+            this.updateSelectionDrag(data, event);
+            return;
+        }
         if (event?.type !== 'mousedown' || event.button !== 0 || !RenderEngineUtil.isMouseOverImage(data)) return;
         const rect = this.rectEngine.getEditableRectUnderMouse(data);
         if (rect?.onEdge) {
@@ -136,12 +148,122 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             return;
         }
         store.dispatch(updateActiveLabelId(polygonId || rect?.id || null));
+        this.selectionStart = {...data.mousePositionOnViewPortContent};
+        this.selectionEnd = this.selectionStart;
+    }
+
+    private updateSelectionDrag(data: EditorData, event?: MouseEvent): void {
+        if (event?.type === 'mousemove' && data.viewPortContentImageRect) {
+            this.selectionEnd = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
+            this.selectionDragging = Math.hypot(this.selectionEnd.x - this.selectionStart.x,
+                this.selectionEnd.y - this.selectionStart.y) >= 4;
+        } else if (event?.type === 'mouseup') {
+            if (data.viewPortContentImageRect && Math.hypot(
+                data.mousePositionOnViewPortContent.x - this.selectionStart.x,
+                data.mousePositionOnViewPortContent.y - this.selectionStart.y) >= 4) {
+                const end = RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect);
+                const bounds = this.rectBetween(this.selectionStart, end);
+                const ids = this.getSelectableLabels(data)
+                    .filter(label => this.rectsIntersect(bounds, label.bounds)).map(label => label.id);
+                store.dispatch(updateActiveLabelId(ids[0] || null));
+                store.dispatch(updateSelectedLabelIds(ids));
+            }
+            this.cancelSelectionDrag();
+        }
+    }
+
+    private cancelSelectionDrag(): void {
+        this.selectionStart = null;
+        this.selectionEnd = null;
+        this.selectionDragging = false;
+    }
+
+    private rectBetween(start: IPoint, end: IPoint): IRect {
+        return {x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+            width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y)};
+    }
+
+    private rectsIntersect(a: IRect, b: IRect): boolean {
+        return a.x <= b.x + b.width && b.x <= a.x + a.width &&
+            a.y <= b.y + b.height && b.y <= a.y + a.height;
+    }
+
+    private boundsOfPoints(points: IPoint[]): IRect {
+        const xs = points.map(point => point.x), ys = points.map(point => point.y);
+        return {x: Math.min(...xs), y: Math.min(...ys),
+            width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys)};
+    }
+
+    private getSelectableLabels(data: EditorData): Array<{id: string; bounds: IRect}> {
+        const image = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
+        if (!image) return [];
+        const ai = store.getState().ai.imageAIStates.get(image.id);
+        const view = LabelsSelector.getActiveLabelViewType();
+        const visible = (label: {isVisible: boolean; status: LabelStatus}) =>
+            label.isVisible && label.status === LabelStatus.ACCEPTED;
+        const toView = (point: IPoint) => RenderEngineUtil.transferPointFromImageToViewPortContent(point, data);
+        const labels: Array<{id: string; bounds: IRect}> = [];
+        if ((view === LabelType.ALL || view === LabelType.RECT) && ai?.aiLabelsVisible !== false) {
+            image.labelRects.filter(rect => visible(rect) && !rect.isPrompt).forEach(rect => {
+                const {x, y, width, height} = rect.rect;
+                labels.push({id: rect.id, bounds: this.boundsOfPoints([
+                    toView({x, y}), toView({x: x + width, y: y + height})])});
+            });
+        }
+        if ((view === LabelType.ALL || view === LabelType.POLYGON) && ai?.segmentationLabelsVisible !== false) {
+            image.labelPolygons.filter(polygon => visible(polygon) && polygon.vertices.length > 0)
+                .forEach(polygon => labels.push({id: polygon.id,
+                    bounds: this.boundsOfPoints(polygon.vertices.map(toView))}));
+        }
+        if ((view === LabelType.ALL || view === LabelType.POINT) && ai?.aiLabelsVisible !== false) {
+            image.labelPoints.filter(visible).forEach(point => {
+                const {x, y} = toView(point.point);
+                labels.push({id: point.id, bounds: {x: x - 5, y: y - 5, width: 10, height: 10}});
+            });
+        }
+        if ((view === LabelType.ALL || view === LabelType.LINE) && ai?.aiLabelsVisible !== false) {
+            image.labelLines.filter(visible).forEach(line => labels.push({id: line.id,
+                bounds: this.boundsOfPoints([toView(line.line.start), toView(line.line.end)])}));
+        }
+        return labels;
     }
 
     private cancelPoseDrag(): void {
         if (!this.draggingPosePointId) return;
         this.draggingPosePointId = null;
         EditorActions.setViewPortActionsDisabledStatus(false);
+    }
+
+    public startPosePointDrag(pointId: string, data: EditorData): void {
+        const point = LabelsSelector.getActiveImageData()?.labelPoints.find(candidate =>
+            candidate.id === pointId && candidate.poseGroupId && candidate.keypointIndex !== undefined &&
+            candidate.isVisible && candidate.status === LabelStatus.ACCEPTED);
+        if (!point || !data.mousePositionOnViewPortContent) return;
+        const position = RenderEngineUtil.transferPointFromImageToViewPortContent(point.point, data);
+        this.draggingPoseOffset = {
+            x: position.x - data.mousePositionOnViewPortContent.x,
+            y: position.y - data.mousePositionOnViewPortContent.y,
+        };
+        this.draggingPosePointId = pointId;
+        store.dispatch(updateActiveLabelId(pointId));
+        EditorActions.setViewPortActionsDisabledStatus(true);
+    }
+
+    public startPosePointDragFromLabel(pointId: string, clientX: number, clientY: number): void {
+        const data = {
+            ...EditorActions.getEditorData(),
+            mousePositionOnViewPortContent: CanvasUtil.getMousePositionOnCanvasFromEvent(
+                {clientX, clientY} as MouseEvent, this.canvas),
+        };
+        this.startPosePointDrag(pointId, data);
+    }
+
+    private getPoseDragPosition(data: EditorData): {x: number; y: number} {
+        const mouse = data.mousePositionOnViewPortContent;
+        return RectUtil.snapPointToRect({
+            x: mouse.x + this.draggingPoseOffset.x,
+            y: mouse.y + this.draggingPoseOffset.y,
+        }, data.viewPortContentImageRect);
     }
 
     private getPosePointUnderMouse(data: EditorData): LabelPoint | null {
@@ -227,6 +349,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         }
 
         this.renderLabels(data, isSmart, isTracking, isEraser);
+        if (!isSmart && !isTracking && !isEraser) this.drawSelection(data);
 
         // 拖动时显示局部擦除范围。
         if (isEraser && this.eraserDragging) {
@@ -236,16 +359,41 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
         this.updateAllCursor(data, isSmart, isEraser);
     }
 
+    private drawSelection(data: EditorData): void {
+        const ctx = this.canvas.getContext('2d');
+        if (!ctx) return;
+        const selected = new Set(store.getState().labels.selectedLabelIds || []);
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        if (selected.size) {
+            ctx.strokeStyle = '#00c8ff';
+            this.getSelectableLabels(data).filter(label => selected.has(label.id)).forEach(({bounds}) =>
+                ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height));
+        }
+        if (this.selectionDragging && this.selectionStart && this.selectionEnd) {
+            const bounds = this.rectBetween(this.selectionStart, this.selectionEnd);
+            ctx.strokeStyle = '#ffffff';
+            ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
+        }
+        ctx.restore();
+    }
+
 
     private renderLabels(data: EditorData, isSmart: boolean, isTracking: boolean, isEraser: boolean): void {
         // 按 viewType 过滤：检测标签只画矩形，分割标签只画多边形，查看全部都画
         // 智能标注 / 橡皮擦 / 检索模式下强制显示全部，避免侧栏 tab 过滤导致标签"消失"
         const forceAll = isSmart || isEraser || isTracking;
         const viewType = LabelsSelector.getActiveLabelViewType();
-        const showRects = forceAll || viewType === LabelType.ALL || viewType === LabelType.RECT;
-        const showPolygons = forceAll || viewType === LabelType.ALL || viewType === LabelType.POLYGON;
+        this.drawRectLabels(data, isSmart, isTracking, forceAll, viewType);
+        this.drawPolygonLabels(data, forceAll, viewType);
+        this.drawPointAndLineLabels(data, isSmart, forceAll, viewType);
+        this.drawPoseForView(data, forceAll, viewType);
+    }
 
-        if (showRects) {
+    private drawRectLabels(data: EditorData, isSmart: boolean, isTracking: boolean,
+        forceAll: boolean, viewType: LabelType): void {
+        if (forceAll || viewType === LabelType.ALL || viewType === LabelType.RECT) {
             if (isSmart) {
                 // 智能标注：完整 rectEngine.render（带 cursor 逻辑 + in-progress 矩形）
                 this.rectEngine.render(data);
@@ -257,13 +405,27 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
                 this.rectEngine.drawExistingRects(data);
             }
         }
+    }
 
+    private drawPolygonLabels(data: EditorData, forceAll: boolean, viewType: LabelType): void {
         // 绘制多边形和当前顶点编辑预览，不触发光标状态更新。
-        if (showPolygons && (EditorModel.playbackImageData || LabelsSelector.getActiveImageData())) {
+        if ((forceAll || viewType === LabelType.ALL || viewType === LabelType.POLYGON) &&
+            (EditorModel.playbackImageData || LabelsSelector.getActiveImageData())) {
             this.polygonEngine.drawExistingLabelsAndActiveEdit(data);
         }
+    }
 
-        this.drawPoseForView(data, forceAll, viewType);
+    private drawPointAndLineLabels(data: EditorData, isSmart: boolean,
+        forceAll: boolean, viewType: LabelType): void {
+        // 普通点不属于 Pose 骨架，也需要在“查看全部”里显示名称。
+        if ((forceAll || viewType === LabelType.ALL || viewType === LabelType.POINT) &&
+            !(isSmart && viewType === LabelType.ALL)) {
+            this.pointEngine.drawExistingLabels(data);
+        }
+
+        if (forceAll || viewType === LabelType.ALL || viewType === LabelType.LINE) {
+            this.lineEngine.drawExistingLabels(data);
+        }
 
     }
 
@@ -282,10 +444,11 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
             if (!groups.has(point.poseGroupId)) groups.set(point.poseGroupId, new Map());
             const preview = point.id === this.draggingPosePointId && data.viewPortContentImageRect
                 ? {...point, point: RenderEngineUtil.transferPointFromViewPortContentToImage(
-                    RectUtil.snapPointToRect(data.mousePositionOnViewPortContent, data.viewPortContentImageRect), data)}
+                    this.getPoseDragPosition(data), data)}
                 : point;
             groups.get(point.poseGroupId)?.set(point.keypointIndex, preview);
         });
+        const skeletonColor = GeneralSelector.getEnablePerClassColorationStatus() ? '#00e691' : '#ffffff';
         groups.forEach(points => {
             COCO_SKELETON_EDGES.forEach(([from, to]) => {
                 const first = points.get(from), second = points.get(to);
@@ -293,7 +456,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
                 DrawUtil.drawLine(this.canvas,
                     RenderEngineUtil.transferPointFromImageToViewPortContent(first.point, data),
                     RenderEngineUtil.transferPointFromImageToViewPortContent(second.point, data),
-                    '#00e691', 2);
+                    skeletonColor, 2);
             });
             points.forEach(point => PosePointRenderUtil.draw(this.canvas, point, data));
         });
@@ -330,7 +493,7 @@ export class AllLabelsRenderEngine extends BaseRenderEngine {
     }
 
     public isInProgress(): boolean {
-        return this.rectEngine.isInProgress() ||
+        return this.selectionDragging || this.rectEngine.isInProgress() ||
                this.pointEngine.isInProgress() ||
                this.lineEngine.isInProgress();
     }

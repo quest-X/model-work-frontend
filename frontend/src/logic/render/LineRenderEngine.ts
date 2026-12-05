@@ -8,6 +8,7 @@ import {ImageData, LabelLine} from '../../store/labels/types';
 import {IPoint} from '../../interfaces/IPoint';
 import {RectUtil} from '../../utils/RectUtil';
 import {store} from '../../index';
+import {EditorModel} from '../../staticModels/EditorModel';
 import {
     updateActiveLabelId,
     updateFirstLabelCreatedFlag,
@@ -104,10 +105,11 @@ export class LineRenderEngine extends BaseRenderEngine {
         this.updateCursorStyle(data);
     }
 
-    private drawExistingLabels(data: EditorData) {
+    public drawExistingLabels(data: EditorData) {
         const activeLabelId: string = LabelsSelector.getActiveLabelId();
         const highlightedLabelId: string = LabelsSelector.getHighlightedLabelId();
-        const imageData: ImageData = LabelsSelector.getActiveImageData();
+        const imageData: ImageData = EditorModel.playbackImageData || LabelsSelector.getActiveImageData();
+        if (!imageData || store.getState().ai.imageAIStates.get(imageData.id)?.aiLabelsVisible === false) return;
         imageData.labelLines.forEach((labelLine: LabelLine) => {
             if (labelLine.isVisible) {
                 const isActive: boolean = labelLine.id === activeLabelId || labelLine.id === highlightedLabelId;
